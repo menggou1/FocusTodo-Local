@@ -239,6 +239,37 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    await capacity.getByRole('alert').waitFor();assert(!(await capacity.innerText()).includes('/ 1440 g'));
    assert(await page.getByRole('button',{name:'Collect all',exact:true}).isDisabled());
   });
+  await run(browser,engine,'settings search spans tabs, preserves composition and clears on close',async({page})=>{
+   const open=()=>page.locator('[data-view=settings]').click();
+   await open();
+   const search=page.getByRole('searchbox',{name:'Search settings'}),results=page.getByRole('region',{name:'Search results'});
+   await search.fill('DATA');
+   await results.getByRole('button',{name:'Export data'}).waitFor();
+   await results.getByRole('button',{name:'Local data'}).waitFor();
+   assert.equal(await results.locator('mark').first().textContent(),'data');
+   await results.getByRole('button',{name:'Export data'}).click();
+   await page.getByRole('button',{name:'Export data',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
+   await search.fill('<img onerror=alert(1)>');await results.getByText('No matching settings').waitFor();
+   assert.equal(await results.locator('img').count(),0);
+   await search.dispatchEvent('compositionstart');await search.fill('tong');
+   await results.getByText('No matching settings').waitFor();
+   await search.fill('通知');await results.getByText('No matching settings').waitFor();
+   await search.dispatchEvent('compositionend',{data:'通知'});await results.locator('mark').getByText('通知',{exact:true}).waitFor();
+   await search.fill('');assert.equal(await results.count(),0);
+   await search.fill('volume');await page.locator('[data-settings-tab=appearance]').click();
+   assert.equal(await search.inputValue(),'');await page.getByTestId('prototype-theme').waitFor();
+   await search.fill('wallpaper');await results.getByRole('button').first().waitFor();
+   await closePage(page);await open();assert.equal(await search.inputValue(),'');assert.equal(await results.count(),0);
+  });
+  await run(browser,engine,'settings search reaches each category in the Chinese interface',async({page})=>{
+   await page.locator('[data-view=settings]').click();
+   const search=page.getByRole('searchbox',{name:'搜索设置'}),results=page.getByRole('region',{name:'搜索结果'});
+   for(const [tab,query] of [['account','导入数据'],['general','Language'],['pomodoro','volume'],['projects','清单排序'],['appearance','Bing'],['about','第三方声明']]){
+    await search.fill(query);await results.locator('mark').first().waitFor();
+    await results.getByRole('button').first().click();
+    assert.equal(await page.getByTestId('settings-page').getAttribute('data-tab'),tab);assert.equal(await search.inputValue(),'');
+   }
+  },{locale:'zh-CN'});
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');

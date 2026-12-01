@@ -1,3 +1,4 @@
+import { SettingsResults } from './SettingsSearch';
 import { Avatar } from './Avatar';
 import { confirmInApp } from '../../services/confirmation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -31,6 +32,9 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const {prefs,change}=usePreferenceChanges(),data=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot),permission=useSyncExternalStore(services.notifications.subscribe,services.notifications.getSnapshot);
   const profile=useSyncExternalStore(services.settings.subscribeProfile,services.settings.profile);
   const [tab,setTab]=useState(initialTab),[modal,setModal]=useState<'export'|'restore'|'reset'|null>(null),[version,setVersion]=useState(0),[scope,setScope]=useState(true),[format,setFormat]=useState<'json'|'gzip'>(typeof CompressionStream==='undefined'?'json':'gzip'),[file,setFile]=useState<File|null>(null),[countdown,setCountdown]=useState(5),[name,setName]=useState(profile.name),[prepared,setPrepared]=useState<EncodedBackup|null>(null),[inspection,setInspection]=useState<BackupInspection|null>(null),[backupStatus,setBackupStatus]=useState(''),[backupError,setBackupError]=useState(''),[avatarDraft,setAvatarDraft]=useState(''),[notice,setNotice]=useState('');
+  const [draft,setDraft]=useState(''),[query,setQuery]=useState('');
+  const composing=useRef(false);
+  function openTab(key:string){composing.current=false;setDraft('');setQuery('');setTab(key);content.current?.scrollTo(0,0)}
   const content=useRef<HTMLDivElement>(null),themeRequest=useRef(0);
   const selectTheme=async(id:string,url:string)=>{const request=++themeRequest.current,current=services.themes.read();if((current.active||current.theme||'Leaf')===id)return;try{await prepareImage(url);if(request!==themeRequest.current||!mounted.current)return;if(classicThemes[id])await services.wallpaper.classic(id);else await services.wallpaper.select(id)}catch(error){report(error)}};
   useLayoutEffect(()=>{content.current?.scrollTo(0,0)},[tab]);
@@ -62,7 +66,12 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   useEffect(()=>setName(profile.name),[profile.name]);
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const accountButtons=<><button type="button" onClick={()=>openBackup('export')}>{t('导出数据','Export data')}</button><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')}>{t('导入数据','Import data')}</button></>;
-  return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}>{Object.entries(labels).map(([key,label])=><button key={key} data-settings-tab={key} aria-label={key==='account'?t('账号资料','Profile'):key==='projects'?text.manageLists:label} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}><img draggable={false} src={icon('setting-'+navIcons[key]+'.png')} alt=""/><span>{label}</span></button>)}</nav><div ref={content} className="domain-card legacy-settings-content">
+  return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
+    aria-label={t('搜索设置','Search settings')} placeholder={t('搜索设置','Search settings')}
+    onCompositionStart={()=>{composing.current=true}}
+    onCompositionEnd={e=>{composing.current=false;setDraft(e.currentTarget.value);setQuery(e.currentTarget.value)}}
+    onChange={e=>{setDraft(e.target.value);if(!composing.current)setQuery(e.target.value)}}/>{Object.entries(labels).map(([key,label])=><button key={key} data-settings-tab={key} aria-label={key==='account'?t('账号资料','Profile'):key==='projects'?text.manageLists:label} aria-current={!query.trim()&&tab===key?'page':undefined} onClick={()=>openTab(key)}><img draggable={false} src={icon('setting-'+navIcons[key]+'.png')} alt=""/><span>{label}</span></button>)}</nav><div ref={content} className="domain-card legacy-settings-content">
+    {query.trim()?<SettingsResults query={query} chinese={services.language.locale.startsWith('zh')} open={openTab}/>:<>
     {tab==='general'&&<>
       <h2 className="workspace-sr">{labels.general}</h2>
       <div className="domain-setting"><span>{text.language}</span><SettingsSelect searchable={false} selectedMark data-testid="prototype-language" aria-label={text.language} value={prefs.language} disabled={busy||blocked} onChange={e=>{void change('language',e.target.value as PreferenceState['language'])}}><option value="auto">{text.auto}</option><option value="zh-CN">简体中文</option><option value="en">English</option></SettingsSelect></div>
@@ -134,6 +143,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
         <p className="legacy-about-note">{t('本地版基于原项目开发。感谢原作者的工作，欢迎通过官方渠道支持正版 Focus To-Do。','This local edition is based on the original project. We thank its creators and encourage you to support Focus To-Do through its official channels.')}</p>
       </div>
     </section>}
+    </>}
   </div>
   {notice&&<div className="legacy-settings-notice" role="status">{notice}</div>}
   <input ref={importInput} type="file" hidden accept=".json,.gz,.gzip,application/json,application/gzip" aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
