@@ -11,7 +11,7 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});const server=createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/';
  const engines=process.env.FOCUS_STANDALONE_ENGINES?.split(',').filter(Boolean)||['chromium','firefox','webkit'];
- async function run(browser,engine,name,fn,options={}){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const h=await contextFor(browser,origin,{locale:'en',...options});try{if(name.startsWith('forest daily'))await h.page.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await h.page.goto(url);await ready(h.page);await fn(h);assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);await assertNoLegacyRuntime(h.page,h.requests);results.push({engine,name,passed:true});console.log('PASS '+engine+': '+name)}catch(error){results.push({engine,name,passed:false,error:error.stack});console.error('FAIL '+engine+': '+name+'\n'+error.stack);await h.page.screenshot({path:path.join(evidence,'domain-failure-'+engine+'-'+results.length+'.png')}).catch(()=>{})}finally{await h.context.close()}}
+ async function run(browser,engine,name,fn,options={}){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const h=await contextFor(browser,origin,{locale:'en',...options});try{if(name.startsWith('forest daily check-in'))await h.context.addInitScript(()=>{if(!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))localStorage.setItem('FocusTodoStandalone.data.Sunlight','35994')});if(name.startsWith('forest daily'))await h.page.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await h.page.goto(url);await ready(h.page);await fn(h);assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);await assertNoLegacyRuntime(h.page,h.requests);results.push({engine,name,passed:true});console.log('PASS '+engine+': '+name)}catch(error){results.push({engine,name,passed:false,error:error.stack});console.error('FAIL '+engine+': '+name+'\n'+error.stack);await h.page.screenshot({path:path.join(evidence,'domain-failure-'+engine+'-'+results.length+'.png')}).catch(()=>{})}finally{await h.context.close()}}
  try{for(const engine of engines){const browser=await launch(engine);versions[engine]=browser.version();try{
   await run(browser,engine,'calendar creates task/schedules atomically, edits, duplicates, resizes and switches day/week/month',async({page})=>{
    await page.clock.setFixedTime(new Date('2026-11-12T08:00:00+08:00'));
@@ -106,8 +106,6 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    // This fixture lives only in the temporary browser context created by run().
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);
    await page.evaluate(async()=>{
-    const key='FocusTodoStandalone.data.FocusTodo.forestState',state=JSON.parse(localStorage.getItem(key));
-    state.fields.Sunlight='35998';state.lifetime=35998;localStorage.setItem(key,JSON.stringify(state));
     await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
      const db=q.result,tx=db.transaction('Pomodoro','readwrite');tx.objectStore('Pomodoro').put({id:'forest-ui',interval:2400,endDate:Date.now()-86400000,state:0});
      tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
@@ -156,6 +154,39 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();
    assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).log.filter(entry=>entry.kind==='collect').map(entry=>entry.amount)),[6]);
   },{reducedMotion:'reduce'});
+  await run(browser,engine,'forest daily equal-gain animations restart and simultaneous tabs share one claim',async({page,context})=>{
+   const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
+   await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.version===2,ledgerKey);
+   await page.evaluate(async()=>{
+    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>resolve(q.result)});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('Pomodoro','readwrite');
+     for(const id of ['one','two','shared'])tx.objectStore('Pomodoro').put({id,interval:180,endDate:Date.now()-86400000,state:0});
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+    });db.close();
+   });
+   await page.reload();await ready(page);await page.locator('[data-view=forest]').click();
+   const sun=(p,id)=>p.locator('[data-reward^="0:'+id+':"]');
+   await sun(page,'one').click();
+   const first=await page.locator('.forest-gain').elementHandle();
+   await sun(page,'one').waitFor({state:'detached'});
+   assert(await first.evaluate(el=>el.isConnected));
+   await sun(page,'two').evaluate(el=>el.click());
+   await page.waitForFunction(old=>{const current=document.querySelector('.forest-gain');return current&&current!==old&&current.textContent==='+3 g'},first);
+   const second=page.locator('.forest-gain');
+   assert(await second.evaluate(el=>el.getAnimations().some(a=>a.animationName==='forest-gain'&&a.currentTime<a.effect.getTiming().duration)));
+   await second.waitFor({state:'detached'});
+   const peer=await context.newPage();
+   try{
+    await peer.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await peer.goto(url);await ready(peer);await peer.locator('[data-view=forest]').click();
+    await Promise.all([sun(page,'shared').waitFor(),sun(peer,'shared').waitFor()]);
+    const readLedger=p=>p.evaluate(key=>JSON.parse(localStorage.getItem(key)),ledgerKey),before=await readLedger(page);
+    await Promise.all([page,peer].map(p=>sun(p,'shared').evaluate(el=>el.click())));
+    await Promise.all([page,peer].map(p=>sun(p,'shared').waitFor({state:'detached'})));
+    const after=await readLedger(page);assert.deepEqual(await readLedger(peer),after);
+    assert.equal(Number(after.fields.Sunlight)-Number(before.fields.Sunlight),3);assert.equal(after.lifetime-before.lifetime,3);
+    assert.deepEqual(after.log.filter(r=>r.kind==='collect').map(r=>r.amount),[3,3,3]);
+   }finally{await peer.close()}
+  },{reducedMotion:'no-preference'});
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');

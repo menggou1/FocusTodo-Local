@@ -28,18 +28,19 @@ export function createForestService({ data, storage, now }) {
                 t.onsuccess=()=>done({Pomodoro:p.result,Task:t.result});
             });
             const migrating=state.version===1;
+            const validLegacyDate=date=>Number.isFinite(date)&&date<=time&&time-date<2*day;
             if(migrating){
                 const total=Number(state.fields.Sunlight)||0;
                 invariant(Number.isSafeInteger(total)&&total>=0,'Invalid legacy sunlight');
                 Object.assign(state,{version:2,baseline:time,lifetime:total,badges:Math.floor(total/329900),focus:{},pending:[],calendar:{},log:[]});
                 state.fields.Sunlight=String(total%329900);
-                const valid=date=>Number.isFinite(date)&&time-date<2*day;
                 const taskClaims=new Set(rows(state.fields.TaskReward).map(row=>row.id));
-                for(const row of records.Task)if(row.state!==-1&&row.isFinished&&valid(row.finishedDate)&&!taskClaims.has(row.id))
+                for(const row of records.Task)if(row.state!==-1&&row.isFinished&&validLegacyDate(row.finishedDate)&&!taskClaims.has(row.id))
                     state.pending.push({itemType:1,id:row.id,date:row.finishedDate,powerValue:5});
                 for(const row of rows(state.fields.LaunchReward)){
+                    if(!Number.isFinite(row.date)||row.date>time)continue;
                     state.calendar[localDay(row.date)]='legacy';
-                    if(!valid(row.date))continue;
+                    if(!validLegacyDate(row.date))continue;
                     if(!row.isGotDailyLoginReward)state.pending.push({itemType:2,id:'',date:row.date,powerValue:30});
                     if(!row.isGotContinueLoginReward)state.pending.push({itemType:3,id:'',date:row.date,powerValue:6*Math.min(row.count,80)});
                 }
@@ -49,8 +50,9 @@ export function createForestService({ data, storage, now }) {
             for(const row of records.Pomodoro.sort((a,b)=>a.endDate-b.endDate||(a.id<b.id?-1:a.id>b.id?1:0))){
                 const id='id:'+row.id;
                 if(Object.hasOwn(state.focus,id)||row.state===-1||!(row.interval>0)||!Number.isFinite(row.endDate))continue;
-                const expired=migrating&&time-row.endDate>=2*day;
-                const grams=expired||claimed.has(row.id)?0:Math.min(room,rules.singleLimit,Math.max(1,Math.floor(row.interval/60)));
+                if(!migrating&&row.endDate>time)continue;
+                const excluded=migrating&&!validLegacyDate(row.endDate);
+                const grams=excluded||claimed.has(row.id)?0:Math.min(room,rules.singleLimit,Math.max(1,Math.floor(row.interval/60)));
                 state.focus[id]=grams;
                 room-=grams;
                 if(grams)state.pending.push({itemType:0,id:row.id,date:row.endDate,powerValue:grams});

@@ -307,3 +307,25 @@ test('old login and task entitlements retain maturity without funding a real str
     h.clock.value+=day;assert.equal((await forest.collectAll(pending)).amount,30);
     assert.equal((await forest.collectAll(pending)).amount,0);
 });
+
+test('migration freezes the half-open legacy reward window and defers new future focus',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const forest=h.app.forest,now=h.clock.value,day=86400000;
+    const ends={future:now+day,now,inside:now-2*day+1,expired:now-2*day};
+    const records=Object.entries(ends).map(([id,endDate])=>({id,endDate,interval:id==='future'?28800:60,state:0}));
+    await seed(h.app.repository,'Pomodoro',records);
+    await seed(h.app.repository,'Task',records.map(r=>({...r,isFinished:true,finishedDate:r.endDate})));
+    h.storage.setItem('FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{
+        Sunlight:'0',LaunchReward:JSON.stringify(records.map(r=>({date:r.endDate,count:1})))
+    }}));
+    const pending=await forest.rewards();
+    assert.deepEqual([...new Set(pending.map(r=>r.date))].sort(),[ends.inside,now].sort());
+    assert.equal(pending.length,8);assert.equal(forest.read().focus['id:future'],0);
+    assert.equal(forest.read().focus['id:expired'],0);
+    await seed(h.app.repository,'Pomodoro',[{id:'later',endDate:now+day,interval:120,state:0}]);
+    await forest.rewards();assert.equal(Object.hasOwn(forest.read().focus,'id:later'),false);
+    h.clock.value+=day;const later=(await forest.rewards()).find(r=>r.id==='later');
+    assert.equal(later.powerValue,2);assert.equal((await forest.collect(later)).amount,0);
+    h.clock.value+=day;assert.equal((await forest.collectAll(await forest.rewards())).amount,86);
+    assert.deepEqual(await forest.rewards(),[]);assert.equal(forest.read().focus['id:future'],0);
+});
