@@ -11,8 +11,8 @@ test('D atomic batches roll back every changed row on stale expected values and 
 test('daily goal changes retain legacy Goals records; launch and reward collection are idempotent',async t=>{
   const h=await createApplication();t.after(h.dispose);const {settings,forest,business}=h.app;
   assert.equal(settings.goals().at(-1).value,180);await settings.setGoal(240);await settings.setGoal(120);assert.equal(settings.goals().length,1);assert.equal(settings.goals()[0].value,120);
-  await forest.dailyLaunch();await forest.dailyLaunch();assert.equal(JSON.parse(forest.get('LaunchReward')).length,1);
+  await forest.dailyLaunch();await forest.dailyLaunch();assert.equal(Object.keys(forest.read().calendar).length,1);assert.equal(forest.get('Sunlight'),4);
   const task=await business.command({type:'addTask',values:{name:'Reward task'}});await business.command({type:'completeTask',id:task.id});
-  h.clock.value+=86400001;await forest.dailyLaunch();const rewards=await forest.rewards();assert.equal(rewards.reduce((n,r)=>n+r.powerValue,0),41);
-  for(const item of rewards){await forest.collect(item);await forest.collect(item)}assert.equal(forest.get('Sunlight'),41);assert.equal((await forest.rewards()).length,0);
+  h.clock.value+=86400001;await forest.dailyLaunch();const rewards=await forest.rewards();assert.deepEqual(rewards,[]);
+  assert.equal(forest.get('Sunlight'),9);assert.equal((await forest.syncAchievements()).reward,20);assert.equal((await forest.syncAchievements()).reward,0);assert.equal((await forest.rewards()).length,0);
 });

@@ -102,26 +102,60 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    await page.getByRole('button',{name:'Completed',exact:true}).click();await page.getByTestId('history-page').locator('.domain-history-row').locator('.legacy-history-record-title').first().click();const editing=page.locator('dialog.legacy-record-modal[open]');await editing.locator('.legacy-record-field>summary').nth(2).click();await editing.getByRole('option',{name:'40 Minutes',exact:true}).click();await editing.locator('form>footer').getByRole('button',{name:'OK',exact:true}).click();await editing.waitFor({state:'hidden'});assert.equal((await store(page,'Pomodoro'))[0].interval,2400);
    await page.reload();await ready(page);await page.locator('[data-view="reports"]').click();await page.getByRole('button',{name:'Goal: 2H',exact:true}).waitFor();
   });
-  await run(browser,engine,'forest daily/streak/task rewards, one-click collection and achievements remain idempotent',async({page})=>{
-   await add(page,'Forest sample');await page.getByRole('checkbox',{name:'Complete task: Forest sample'}).click();await page.waitForFunction(()=>!document.querySelector('.workspace-add-task input').disabled);await page.clock.setFixedTime(new Date('2026-11-09T12:00:00.001+08:00'));
-   await page.locator('[data-view="forest"]').click();
-   const collect = page.getByRole('button',{name:/Collect all \(41 g\)/});
-   await collect.evaluate(button => {
-    window.collectAllDisabled = [];
-    const observer = new MutationObserver(() => window.collectAllDisabled.push(button.disabled));
-    observer.observe(button, { attributes:true, attributeFilter:['disabled','aria-label'] });
+  await run(browser,engine,'forest daily check-in, maturity, level transition, purchases and log survive refresh',async({page})=>{
+   // This fixture lives only in the temporary browser context created by run().
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);
+   await page.evaluate(async()=>{
+    const key='FocusTodoStandalone.data.FocusTodo.forestState',state=JSON.parse(localStorage.getItem(key));
+    state.fields.Sunlight='35998';state.lifetime=35998;localStorage.setItem(key,JSON.stringify(state));
+    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+     const db=q.result,tx=db.transaction('Pomodoro','readwrite');tx.objectStore('Pomodoro').put({id:'forest-ui',interval:2400,endDate:Date.now()-86400000,state:0});
+     tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
+    }});
    });
-   await collect.click();
-   await page.locator('.legacy-forest-sun[aria-busy=true]').first().waitFor();
-   const finished = page.getByRole('button',{name:/Collect all \(0 g\)/});
-   await finished.waitFor();
-   await page.locator('.legacy-forest-sun[aria-busy=true]').first().waitFor({state:'detached'});
-   assert(await finished.isDisabled());
-   const states = await page.evaluate(() => window.collectAllDisabled);
-   assert(states.length > 0 && states.every(Boolean), 'Collect all stays disabled after the first reward is committed');
-   assert.equal(await page.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight)),61);
-   await page.getByRole('button',{name:'Achievements',exact:true}).click();await page.locator('.legacy-forest-activity.expanded').getByText('First step',{exact:true}).waitFor();await page.locator('.legacy-forest-drawer-close').click();await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();assert.equal(await page.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight)),61);
+   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();
+   const button=name=>page.getByRole('button',{name});
+   async function close(){const drawer=page.locator('.legacy-forest-drawer');await drawer.locator('.legacy-forest-drawer-close').click();await drawer.waitFor({state:'detached'})}
+   await page.evaluate(()=>{
+    window.forestProgress=[];const exp=document.querySelector('.legacy-forest-exp span');
+    new MutationObserver(()=>window.forestProgress.push(exp.textContent)).observe(exp,{subtree:true,characterData:true,childList:true});
+   });
+   await button(/Collect all \(40 g\)/).click();await page.getByText('+40 g',{exact:true}).waitFor();await page.locator('.legacy-forest-level-top strong').getByText('LV.11',{exact:true}).waitFor();
+   await page.waitForFunction(()=>window.forestProgress.some(text=>/^360(0[1-9]|[12][0-9])g$/.test(text)));
+   await button('Shop').click();await button(/Buy medal/).click();await page.getByText('Available sunlight · 38 g').waitFor();await button(/Make up yesterday/).click();await page.getByText('Available sunlight · 8 g').waitFor();assert(await button(/Make up yesterday/).isDisabled());await close();
+   await button('Sunlight log').click();await page.getByText('-36000 g',{exact:true}).waitFor();await page.getByText('Available 8 g · Lifetime earned 36038 g').waitFor();await close();
+   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();await page.getByText('Checked in',{exact:true}).waitFor();
+   await page.getByText('Makeup',{exact:true}).waitFor();assert.equal(await page.locator('.legacy-forest-level-top strong').textContent(),'LV.0');
+   assert(await button(/Collect all \(0 g\)/).isDisabled());
   },{reducedMotion:'no-preference'});
+  await run(browser,engine,'forest daily reduced motion, failed batch retry and closing during collection',async({page})=>{
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.calendar);
+   await page.evaluate(async()=>{
+    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+     const db=q.result,tx=db.transaction('Pomodoro','readwrite');
+     for(const id of ['first','second'])tx.objectStore('Pomodoro').put({id,interval:180,endDate:Date.now()-86400000,state:0});
+     tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
+    }});
+   });
+   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();
+   const collect=page.getByRole('button',{name:/Collect all \(6 g\)/});
+   await collect.waitFor();
+   await page.evaluate(()=>{
+    const set=Storage.prototype.setItem;
+    Storage.prototype.setItem=function(key,value){
+     if(key.endsWith('FocusTodo.forestState')&&JSON.parse(value).log.at(-1)?.kind==='collect'){
+      Storage.prototype.setItem=set;window.forestFault=true;throw Error('Injected quota failure');
+     }
+     return set.call(this,key,value);
+    };
+   });
+   await collect.click();await page.waitForFunction(()=>window.forestFault&&!document.querySelector('.legacy-forest-sun.collecting'));
+   assert.equal(await page.locator('.legacy-forest-sun').count(),2);
+   await collect.evaluate(button=>{button.click();button.click();document.querySelector('[data-testid=close-page]').click()});
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).log.some(entry=>entry.kind==='collect'));
+   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).log.filter(entry=>entry.kind==='collect').map(entry=>entry.amount)),[6]);
+  },{reducedMotion:'reduce'});
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');

@@ -260,20 +260,50 @@ test('project visibility/folders/reordering and schedule/record edits preserve u
     await h.app.business.command({type:'addSubtask',values:{id:'child',taskId:'task',name:'Child'}});await h.app.business.command({type:'updateSubtask',id:'child',changes:{name:'Edited'}});await h.app.business.command({type:'removeSubtask',id:'child'});
     assert.equal(h.app.business.getSnapshot().subtasks[0].state,-1);
 });
-test('forest rewards and achievement metrics match the old ledger and remain idempotent',async t=>{
-    const h=await pair(t);h.clock.value=Date.now();
-    vm.runInNewContext(fs.readFileSync(require('../helpers/legacy-runtime.cjs').file('src/js/local-achievements.js'),'utf8'),{window:h.old.window,document:{},setTimeout:()=>0,clearTimeout:()=>{}});
-    const reward={itemType:0,id:'synthetic-reward',date:h.clock.value-86401000,powerValue:5};
-    assert.deepEqual(await h.app.forest.collect(reward),clone(await h.old.data.collectForest(reward)));
-    assert.deepEqual(await h.app.forest.collect(reward),clone(await h.old.data.collectForest(reward)));
-    for(const value of [{id:'a',state:0,endDate:h.clock.value,interval:3600,pomodoroInterval:1500},{id:'deleted',state:-1,endDate:h.clock.value,interval:3600,pomodoroInterval:1500}]){
-        await seed(h.app.repository,'Pomodoro',[value]);await h.old.data.putPomodoro(value);
-    }
-    const actual=await h.app.forest.syncAchievements(),expected=clone(await h.old.data.syncAchievements());
-    const normalize=value=>({...value,earned:Object.fromEntries(Object.keys(value.earned).map(key=>[key,0]))});
-    assert.deepEqual(normalize(actual),normalize(expected));assert.equal((await h.app.forest.syncAchievements()).reward,0);
-    assert.equal(h.app.forest.get('Sunlight'),h.old.data.forestGet('Sunlight'));
-    await h.app.forest.set('DailyTaskReward','[]');assert.equal(h.app.forest.get('DailyTaskReward'),'[]');
-    const before=h.app.forest.read();h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw new Error('quota')};
-    await assert.rejects(h.app.forest.collect({...reward,id:'failed'}),/quota/);assert.deepEqual(h.app.forest.read(),before);
+test('forest migrates balances, clips pending once and posts actual collectible grams atomically',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const forest=h.app.forest,now=h.clock.value,day=86400000;
+    h.storage.setItem('Sunlight','700000');
+    const focus=(id,age,seconds)=>({id,interval:seconds,endDate:now-age,state:0});
+    await seed(h.app.repository,'Pomodoro',[focus('expired',2*day,240),focus('small',day+1,59),...['a','b','c','d'].map(id=>focus(id,day,99999)),focus('fresh',1,120)]);
+    const pending=await forest.rewards(),s=forest.read();
+    assert.equal(s.lifetime,700000);assert.equal(s.badges,2);assert.equal(forest.get('Sunlight'),40200);
+    assert.deepEqual(pending.map(row=>row.powerValue),[1,480,480,479]);assert.equal(s.focus['id:d'],0);assert.equal(s.focus['id:expired'],0);
+    await forest.purchase('badge');assert.equal(forest.get('Sunlight'),4200);assert.equal(forest.read().badges,3);assert.equal(forest.read().lifetime,700000);
+    h.clock.value+=3*day;
+    const before=forest.read();h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    await assert.rejects(forest.collectAll(pending),/quota/);assert.deepEqual(forest.read(),before);
+    h.physicalStorage.fault=()=>{};assert.equal((await forest.collectAll(pending)).amount,1440);
+    assert.equal((await forest.collectAll(pending)).amount,0);assert.deepEqual(await forest.rewards(),[]);
+    await seed(h.app.repository,'Pomodoro',[focus('new',-3*day,119)]);
+    const [immature]=await forest.rewards();assert.equal(immature.powerValue,1);
+    h.clock.value+=day-1;assert.equal((await forest.collect(immature)).amount,0);
+    h.clock.value++;assert.equal((await forest.collect(immature)).amount,1);
+});
+test('real dates are unique across tabs and rollback, makeup cannot earn a real streak achievement',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(other.dispose);
+    h.storage.setItem('Sunlight','100');const forest=h.app.forest,day=86400000,start=h.clock.value;
+    await Promise.all([forest.dailyLaunch(),other.app.forest.dailyLaunch()]);assert.equal(forest.get('Sunlight'),104);
+    h.clock.value+=2*day;await forest.dailyLaunch();assert(await forest.purchase('makeup'));assert.equal(await forest.purchase('makeup'),false);
+    const before=forest.read();h.clock.value=start;await forest.dailyLaunch();assert.deepEqual(forest.read(),before);
+    for(let i=3;i<=361;i++){h.clock.value=start+i*day;await forest.dailyLaunch();if(i===30)assert.equal((await forest.syncAchievements()).metrics.login,29)}
+    const result=await forest.syncAchievements();assert.equal(result.metrics.login,360);assert.deepEqual(result.unlocked,['login-30','login-180','login-360']);assert.equal((await forest.syncAchievements()).reward,0);
+});
+
+test('old login and task entitlements retain maturity without funding a real streak or taking focus capacity',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    h.clock.value=new Date(2026,10,8,0,0,0,0).getTime();
+    const forest=h.app.forest,day=86400000,now=h.clock.value;
+    h.storage.setItem('LaunchReward',JSON.stringify([
+        {date:now-2*day,count:99},{date:now-day,count:80,isGotDailyLoginReward:true},
+        {date:now-1,count:81,isGotContinueLoginReward:true}
+    ]));
+    h.storage.setItem('TaskReward',JSON.stringify([{id:'claimed'}]));
+    await seed(h.app.repository,'Task',['valid','claimed','expired'].map(id=>({id,isFinished:true,state:0,finishedDate:now-(id==='expired'?2:1)*day})));
+    const pending=await forest.rewards();assert.deepEqual(pending.map(x=>x.powerValue),[5,480,30]);
+    assert.equal((await forest.collectAll(pending)).amount,485);
+    await forest.dailyLaunch();assert.equal((await forest.syncAchievements()).metrics.login,1);
+    h.clock.value+=day;assert.equal((await forest.collectAll(pending)).amount,30);
+    assert.equal((await forest.collectAll(pending)).amount,0);
 });

@@ -8,7 +8,8 @@ export const achievementCatalog=[
         {id:'task-50',metric:'tasks',target:50,reward:500,tier:'gold',name:'清单征服者',description:'完成 50 个任务'},
         {id:'days-3',metric:'days',target:3,reward:20,tier:'bronze',name:'三日新芽',description:'在 3 个自然日留下专注记录'},
         {id:'days-7',metric:'days',target:7,reward:100,tier:'silver',name:'七日生长',description:'在 7 个自然日留下专注记录'},
-        {id:'days-30',metric:'days',target:30,reward:500,tier:'gold',name:'三十日树荫',description:'在 30 个自然日留下专注记录'}
+        {id:'days-30',metric:'days',target:30,reward:500,tier:'gold',name:'三十日树荫',description:'在 30 个自然日留下专注记录'},
+        ...[30,180,360].map((target,index)=>({id:"login-"+target,metric:"login",target,reward:[20,100,500][index],tier:["bronze","silver","gold"][index],name:"真实连续签到 "+target+" 天",description:"真实连续签到 "+target+" 天"})),
     ];
 export function achievementMetrics(data){
         let seconds=0;const days=new Set();

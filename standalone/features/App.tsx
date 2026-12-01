@@ -107,7 +107,18 @@ function Workspace() {
   useEffect(()=>{if(!sortOpen)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setSortOpen(false)}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey)},[sortOpen]);
   const timerReturn=useRef<{view:View;selected:string}>({view:{kind:'project',id:'id-deadline-today'},selected:''});
   const quickInput=useRef<HTMLInputElement>(null);
-  useEffect(()=>{void services.forest.dailyLaunch().catch(report)},[services]);
+  useEffect(()=>{
+    let checked='',pending=false,live=true;
+    async function checkDay(){
+      const date=new Date().toDateString();
+      if(!live||document.hidden||pending||date===checked)return;
+      pending=true;
+      try{await services.forest.dailyLaunch();await services.forest.syncAchievements();checked=date}catch(error){report(error)}finally{pending=false}
+    }
+    void checkDay();const interval=setInterval(checkDay,30000);
+    document.addEventListener('visibilitychange',checkDay);
+    return()=>{live=false;clearInterval(interval);document.removeEventListener('visibilitychange',checkDay)};
+  },[services]);
   const achievementKey=snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished).length+'|'+snapshot.records.map(row=>[row.id,row.state,row.endDate,row.interval].join(':')).join(',');
   useEffect(()=>{const timer=setTimeout(()=>{void services.forest.syncAchievements().catch(report)},100);return()=>clearTimeout(timer)},[services,achievementKey]);
   useEffect(() => {

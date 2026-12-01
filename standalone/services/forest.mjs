@@ -1,44 +1,110 @@
 import { invariant } from './errors.mjs';
 import { achievementCatalog, achievementMetrics } from '../domain/achievements.mjs';
-const key = 'FocusTodo.forestState', fields = ['Sunlight','LaunchReward','DailyTaskReward','PomodoroReward','TaskReward'];
+import { forestRules as rules, day, localDay, streak } from '../domain/forest.mjs';
+const key='FocusTodo.forestState',fields=['Sunlight','LaunchReward','DailyTaskReward','PomodoroReward','TaskReward'];
 export function createForestService({ data, storage, now }) {
-    function read() {
-        const raw = storage.getItem(key);
-        if (raw) {
-            const value = JSON.parse(raw);
-            invariant(value?.version === 1 && value.fields && Number.isFinite(value.awarded) && value.awarded >= 0, 'Invalid forest state');
-            if (!Number.isFinite(Number(value.fields.Sunlight))) value.fields.Sunlight = '0'; return value;
+    function read(){
+        const raw=storage.getItem(key);
+        if(raw){
+            const state=JSON.parse(raw);
+            invariant([1,2].includes(state.version)&&state.fields&&Number.isFinite(state.awarded)&&state.awarded>=0,'Invalid forest state');
+            return state;
         }
-        return { version: 1, fields: Object.fromEntries(fields.map(field=>[field,storage.getItem(field)||(field==='Sunlight'?'0':'[]')])), day:'',awarded:0 };
+        return {version:1,fields:Object.fromEntries(fields.map(field=>[field,storage.getItem(field)||(field==='Sunlight'?'0':'[]')])),day:'',awarded:0};
     }
-    const save = value => { storage.setItem(key,JSON.stringify(value));data.changed('achievements'); };
-    return Object.freeze({
-        read,
-        dailyLaunch: () => data.themeStorageOperation(()=>{ const state=read(), rows=JSON.parse(state.fields.LaunchReward||'[]'), date=now(), today=new Date(date).toDateString(), last=rows.at(-1); if(last && new Date(last.date).toDateString()===today)return; const yesterday=new Date(date); yesterday.setDate(yesterday.getDate()-1); rows.push({date,count:last&&new Date(last.date).toDateString()===yesterday.toDateString()?(Number(last.count)||0)+1:1,isGotDailyLoginReward:false,isGotContinueLoginReward:false}); state.fields.LaunchReward=JSON.stringify(rows);save(state); }),
-        async rewards() { const state=read(), claimedP=new Set(JSON.parse(state.fields.PomodoroReward||'[]').map(row=>row.id)),claimedT=new Set(JSON.parse(state.fields.TaskReward||'[]').map(row=>row.id)); const value=await data.read(['Pomodoro','Task'],(tx,done)=>{const p=tx.objectStore('Pomodoro').getAll(),t=tx.objectStore('Task').getAll();t.onsuccess=()=>done({records:p.result,tasks:t.result})}); const items=[]; for(const row of value.records)if(row.state!==-1&&row.interval>0&&!claimedP.has(row.id))items.push({itemType:0,id:row.id,date:row.endDate,powerValue:Math.max(Math.floor(row.interval/60),1)}); for(const row of value.tasks)if(row.state!==-1&&row.isFinished&&!claimedT.has(row.id))items.push({itemType:1,id:row.id,date:row.finishedDate,powerValue:5}); for(const row of JSON.parse(state.fields.LaunchReward||'[]')){if(!row.isGotDailyLoginReward)items.push({itemType:2,id:'',date:row.date,powerValue:30});if(!row.isGotContinueLoginReward)items.push({itemType:3,id:'',date:row.date,powerValue:6*Math.min(row.count,80)})} return items.filter(item=>now()-item.date>=86400000&&now()-item.date<172800000); },
-        get(field) { invariant(fields.includes(field),'Invalid forest field');const value=read().fields[field];return field==='Sunlight'?Number(value)||0:value||'[]'; },
-        set: (field,value) => data.themeStorageOperation(()=>{invariant(fields.includes(field),'Invalid forest field');const state=read();state.fields[field]=String(value);save(state);}),
-        collect: item => data.themeStorageOperation(()=>{
-            const age=now()-Number(item.date),points=Number(item.powerValue);
-            invariant([0,1,2,3].includes(item.itemType)&&Number.isFinite(age)&&age>=86400000&&age<172800000&&Number.isFinite(points)&&points>0,'Invalid forest reward');
-            const state=read();
-            if(item.itemType===0||item.itemType===1){
-                invariant(typeof item.id==='string'&&item.id,'Invalid forest reward ID');const field=item.itemType===0?'PomodoroReward':'TaskReward',values=JSON.parse(state.fields[field]||'[]');
-                if(values.some(row=>row.id===item.id))return{collected:false,reason:'duplicate'};values.push({id:item.id,completedDate:item.date});state.fields[field]=JSON.stringify(values);
-            }else{
-                const values=JSON.parse(state.fields.LaunchReward||'[]'),row=values.find(row=>row.date===item.date),field=item.itemType===2?'isGotDailyLoginReward':'isGotContinueLoginReward';
-                if(!row||row[field])return{collected:false,reason:'duplicate'};row[field]=true;state.fields.LaunchReward=JSON.stringify(values);
-            }
-            state.fields.Sunlight=String((Number(state.fields.Sunlight)||0)+points);save(state);return{collected:true,totalPoints:Number(state.fields.Sunlight)};
-        }),
-        syncAchievements: () => data.themeStorageOperation(async()=>{
-            const values=await data.read(['Pomodoro','Task'],(tx,done)=>{
-                const records=tx.objectStore('Pomodoro').getAll(),tasks=tx.objectStore('Task').getAll();tasks.onsuccess=()=>done({Pomodoro:records.result,Task:tasks.result});
+    function post(state,kind,amount,time){
+        const balance=Number(state.fields.Sunlight)+amount;
+        invariant(Number.isSafeInteger(balance)&&balance>=0&&Number.isSafeInteger(state.lifetime+Math.max(amount,0)),'Invalid sunlight balance');
+        state.fields.Sunlight=String(balance);
+        state.lifetime+=Math.max(amount,0);
+        state.log.push({kind,amount,time});
+    }
+    const rows=state=>JSON.parse(state||'[]');
+    async function update(action){
+        return data.themeStorageOperation(async()=>{
+            const state=read(),before=JSON.stringify(state),time=now();
+            const records=await data.read(['Pomodoro','Task'],(tx,done)=>{
+                const p=tx.objectStore('Pomodoro').getAll(),t=tx.objectStore('Task').getAll();
+                t.onsuccess=()=>done({Pomodoro:p.result,Task:t.result});
             });
-            const metrics=achievementMetrics(values),state=read(),earned=state.achievements||{};let reward=0;const unlocked=[];
-            invariant(earned&&typeof earned==='object'&&!Array.isArray(earned),'Invalid achievement state');
-            for(const achievement of achievementCatalog)if(!Object.hasOwn(earned,achievement.id)&&metrics[achievement.metric]>=achievement.target){earned[achievement.id]=now();reward+=achievement.reward;unlocked.push(achievement.id)}
-            if(unlocked.length){state.achievements=earned;state.fields.Sunlight=String((Number(state.fields.Sunlight)||0)+reward);save(state)}return{metrics,earned,reward,unlocked};
+            const migrating=state.version===1;
+            if(migrating){
+                const total=Number(state.fields.Sunlight)||0;
+                invariant(Number.isSafeInteger(total)&&total>=0,'Invalid legacy sunlight');
+                Object.assign(state,{version:2,baseline:time,lifetime:total,badges:Math.floor(total/329900),focus:{},pending:[],calendar:{},log:[]});
+                state.fields.Sunlight=String(total%329900);
+                const valid=date=>Number.isFinite(date)&&time-date<2*day;
+                const taskClaims=new Set(rows(state.fields.TaskReward).map(row=>row.id));
+                for(const row of records.Task)if(row.state!==-1&&row.isFinished&&valid(row.finishedDate)&&!taskClaims.has(row.id))
+                    state.pending.push({itemType:1,id:row.id,date:row.finishedDate,powerValue:5});
+                for(const row of rows(state.fields.LaunchReward)){
+                    state.calendar[localDay(row.date)]='legacy';
+                    if(!valid(row.date))continue;
+                    if(!row.isGotDailyLoginReward)state.pending.push({itemType:2,id:'',date:row.date,powerValue:30});
+                    if(!row.isGotContinueLoginReward)state.pending.push({itemType:3,id:'',date:row.date,powerValue:6*Math.min(row.count,80)});
+                }
+            }
+            const claimed=migrating?new Set(rows(state.fields.PomodoroReward).map(row=>row.id)):new Set();
+            let room=rules.pendingLimit-state.pending.reduce((n,r)=>n+(r.itemType===0?r.powerValue:0),0);
+            for(const row of records.Pomodoro.sort((a,b)=>a.endDate-b.endDate||(a.id<b.id?-1:a.id>b.id?1:0))){
+                const id='id:'+row.id;
+                if(Object.hasOwn(state.focus,id)||row.state===-1||!(row.interval>0)||!Number.isFinite(row.endDate))continue;
+                const expired=migrating&&time-row.endDate>=2*day;
+                const grams=expired||claimed.has(row.id)?0:Math.min(room,rules.singleLimit,Math.max(1,Math.floor(row.interval/60)));
+                state.focus[id]=grams;
+                room-=grams;
+                if(grams)state.pending.push({itemType:0,id:row.id,date:row.endDate,powerValue:grams});
+            }
+            const result=action(state,time,records);
+            if(JSON.stringify(state)!==before){storage.setItem(key,JSON.stringify(state));data.changed('achievements')}
+            return result;
+        });
+    }
+    function checkin(state,time){
+        const today=localDay(time);
+        if(state.calendar[today])return;
+        state.calendar[today]='real';
+        const count=streak(new Set(Object.keys(state.calendar)),today);
+        post(state,'login',rules.loginBase+Math.min(count,rules.loginBonusCap),time);
+    }
+    function collectAll(items){
+        return update((state,time)=>{
+            const keys=new Set(items.map(item=>JSON.stringify([item.itemType,item.id,item.date])));
+            let amount=0;
+            state.pending=state.pending.filter(item=>{
+                if(time-item.date<day||!keys.has(JSON.stringify([item.itemType,item.id,item.date])))return true;
+                amount+=item.powerValue;
+                return false;
+            });
+            if(amount)post(state,'collect',amount,time);
+            return {collected:amount>0,amount,totalPoints:Number(state.fields.Sunlight)};
+        });
+    }
+    return Object.freeze({
+        read, dailyLaunch:()=>update(checkin),
+        rewards:()=>update(state=>state.pending),
+        get(field){invariant(fields.includes(field),'Invalid forest field');const value=read().fields[field];return field==='Sunlight'?Number(value)||0:value||'[]'},
+        set:(field,value)=>update(state=>{invariant(fields.includes(field)&&field!=='Sunlight','Invalid forest field');state.fields[field]=String(value)}),
+        collectAll,collect:item=>collectAll([item]),
+        purchase:kind=>update((state,time)=>{
+            invariant(['badge','makeup'].includes(kind),'Invalid purchase');
+            const yesterday=localDay(time,-1),price=kind==='badge'?rules.levels.at(-1):rules.makeupPrice;
+            if(Number(state.fields.Sunlight)<price||(kind==='makeup'&&state.calendar[yesterday]))return false;
+            post(state,kind,-price,time);
+            if(kind==='badge')state.badges++;else state.calendar[yesterday]='makeup';
+            return true;
+        }),
+        syncAchievements:()=>update((state,time,records)=>{
+            const metrics=achievementMetrics(records),earned=state.achievements||{};
+            const real=new Set(Object.keys(state.calendar).filter(date=>state.calendar[date]==='real'));
+            metrics.login=0;
+            for(const date of real)if(!real.has(localDay(new Date(date+'T12:00:00'),1)))metrics.login=Math.max(metrics.login,streak(real,date));
+            const unlocked=[];let reward=0;
+            for(const a of achievementCatalog)if(!Object.hasOwn(earned,a.id)&&metrics[a.metric]>=a.target){
+                earned[a.id]=time;unlocked.push(a.id);reward+=a.reward;post(state,a.id,a.reward,time);
+            }
+            state.achievements=earned;
+            return {metrics,earned,reward,unlocked};
         }),
     });
 }
