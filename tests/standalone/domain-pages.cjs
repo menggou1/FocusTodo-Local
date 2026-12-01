@@ -187,6 +187,58 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
     assert.deepEqual(after.log.filter(r=>r.kind==='collect').map(r=>r.amount),[3,3,3]);
    }finally{await peer.close()}
   },{reducedMotion:'no-preference'});
+  await run(browser,engine,'forest focus capacity, exact maturity and ledger filters through the sidebar',async({page})=>{
+   const capacity=page.getByRole('region',{name:'Pending focus sunlight'}),button=name=>page.getByRole('button',{name,exact:true});
+   const openForest=()=>page.locator('[data-view=forest]').click();
+   const summary=async(occupied,ready,maturing)=>{
+    await capacity.getByText('Pending focus sunlight · '+occupied+' / 1440 g',{exact:true}).waitFor();
+    await capacity.getByText('Ready '+ready+' g · Maturing '+maturing+' g',{exact:true}).waitFor();
+   };
+   await openForest();await summary(0,0,0);
+   await button('Sunlight log').click();await button('Expenses').click();await page.getByText('No expenses yet').waitFor();
+   // Leave the running app before seeding an old ledger and its backing records.
+   const fixture=origin+'/forest-capacity-fixture.html';
+   await page.route(fixture,r=>r.fulfill({contentType:'text/html',body:'<title>Forest fixture</title>'}));
+   await page.goto(fixture);
+   const day=86400000,time=await page.evaluate(()=>Date.now());
+   await page.evaluate(async({time,day})=>{
+    localStorage.setItem('FocusTodoStandalone.data.FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{Sunlight:'100'}}));
+    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>resolve(q.result)});
+    await new Promise((resolve,reject)=>{const tx=db.transaction(['Pomodoro','Task'],'readwrite');
+     for(const [id,delay] of [['first',8000],['second',3600000],['third',7200000],['clipped',7300000]])
+      tx.objectStore('Pomodoro').put({id,endDate:time-day+delay,interval:28800,state:0});
+     tx.objectStore('Task').put({id:'legacy-task',state:0,isFinished:true,finishedDate:time-day});
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+    });db.close();
+   },{time,day});
+   await page.goto(url);await ready(page);await openForest();await summary(1440,0,1440);
+   assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+8000).toISOString());
+   await button('Collect all (5 g)').click();await button('Collect all (0 g)').waitFor();await summary(1440,0,1440);
+   await summary(1440,480,960);await button('Collect all (480 g)').click();await summary(960,0,960);
+   assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+3600000).toISOString());
+   await page.reload();await ready(page);await openForest();await summary(960,0,960);
+   await button('Shop').click();await page.getByRole('button',{name:/Make up yesterday/}).click();
+   await page.locator('.legacy-forest-drawer-close').evaluate(el=>el.click());await page.locator('.legacy-forest-drawer').waitFor({state:'detached'});
+   await button('Sunlight log').click();
+   await button('Expenses').click();const log=page.locator('[data-drawer=log].expanded');
+   await log.getByText('-30 g',{exact:true}).waitFor();assert.equal(await log.getByText('+480 g',{exact:true}).count(),0);
+   await button('Income').click();await log.getByText('+5 g',{exact:true}).waitFor();await log.getByText('+480 g',{exact:true}).waitFor();assert.equal(await log.getByText('-30 g',{exact:true}).count(),0);
+   await button('All').click();await log.getByText('-30 g',{exact:true}).waitFor();await log.getByText('+480 g',{exact:true}).waitFor();
+   assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).focus['id:clipped']),0);
+  });
+  await run(browser,engine,'forest focus capacity shows a read failure separately from an empty field',async({page})=>{
+   await page.evaluate(()=>{
+    const getAll=IDBObjectStore.prototype.getAll;
+    IDBObjectStore.prototype.getAll=function(...args){
+     if(this.name==='Pomodoro')throw Error('Synthetic forest read failure');
+     return getAll.apply(this,args);
+    };
+   });
+   await page.locator('[data-view=forest]').click();
+   const capacity=page.getByRole('region',{name:'Pending focus sunlight'});
+   await capacity.getByRole('alert').waitFor();assert(!(await capacity.innerText()).includes('/ 1440 g'));
+   assert(await page.getByRole('button',{name:'Collect all',exact:true}).isDisabled());
+  });
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');

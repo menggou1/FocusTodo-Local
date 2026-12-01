@@ -44,3 +44,4 @@
 .legacy-forest .legacy-forest-sun:focus-visible,.domain-overlay:has(.legacy-forest)>header>button:focus-visible{outline:0;outline-offset:0}
 .legacy-forest-drawer[data-drawer=achievements] .legacy-forest-scroll-container{border-radius:0}
 .forest-tools,.forest-shop{display:flex;gap:8px;padding:8px;flex-wrap:wrap}.forest-shop{flex-direction:column}.forest-tools button,.forest-shop button{background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-line);border-radius:8px;padding:8px;cursor:pointer}.forest-gain{color:#fff;animation:forest-gain 1.45s both}@keyframes forest-gain{80%{opacity:1}100%{opacity:0}}
+.forest-capacity{padding:8px 12px;background:var(--workspace-panel);border-radius:8px;font-size:13px}.forest-capacity p{margin:4px 0}.forest-tools button[aria-pressed=true]{font-weight:600;border-color:currentColor}
