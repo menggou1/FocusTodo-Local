@@ -50,6 +50,7 @@ test('newer client protocol and legacy database names reject writers before muta
     await h.app.business.command({type:'addTask',values:{id:'keep',name:'Original'}});
     await seed(h.app.repository,'LocalMeta',[{id:'client-protocol',protocol:2,family:'FocusTodoStandalone',schemaVersion:3}]);
     await assert.rejects(h.app.business.command({type:'updateTask',id:'keep',changes:{name:'discard'}}),error=>error.code==='incompatible-client');
+    await assert.rejects(h.app.inspectLocalRecords(),error=>error.code==='incompatible-client');
     await assert.rejects(createHarness({indexedDB:h.indexedDB,storage:h.physicalStorage}),error=>error.code==='incompatible-client');
     const {createDataService}=await import('../../standalone/services/data.mjs');let opened=0;
     assert.throws(()=>createDataService({indexedDB:{open(){opened++}},storage:h.storage,databaseName:'PomodoroDB6',timerCore:h.core,backupCodec:h.codec,now:()=>h.clock.value,randomUUID:()=>crypto.randomUUID(),encodeBase64:value=>value}),/isolated/);assert.equal(opened,0);

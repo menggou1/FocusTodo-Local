@@ -117,7 +117,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
     return Object.freeze({
-        repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
+        inspectLocalRecords: data.inspectLocalRecords, repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {
                 invariant(Number.isFinite(start) && Number.isFinite(end) && end > start, 'Invalid calendar range');

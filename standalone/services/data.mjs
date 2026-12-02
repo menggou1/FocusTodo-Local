@@ -715,8 +715,25 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             };
         });
     };
+    function inspectLocalRecords() {
+        // Inspection is available only after normal application startup. Never
+        // open a new database, initialize defaults or recover a journal here.
+        if (!ready || !dbPromise || maintenance || invalidated || disposed)
+            return Promise.reject(new Error(translate('本地数据维护中，请等待完成后刷新。')));
+        const stores = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro'];
+        return read(stores, (tx, done) => {
+            const counts = {};
+            for (const name of stores) {
+                const request = tx.objectStore(name).count();
+                request.onsuccess = () => {
+                    counts[name] = request.result;
+                    if (Object.keys(counts).length === stores.length) done({ schema: tx.db.version, counts });
+                };
+            }
+        });
+    }
     return Object.freeze({ DB_NAME, DB_VERSION, BASE: Object.freeze(BASE), DATA: Object.freeze(DATA), ALL: Object.freeze(ALL),
-        initialize, defaultProjects, validate,
+        initialize, defaultProjects, validate, inspectLocalRecords,
         changed(type) { emit(type + '-changed'); broadcast(type); },
         // Only domain services receive this repository capability. All writes
         // include the maintenance/journal check in their committing transaction.

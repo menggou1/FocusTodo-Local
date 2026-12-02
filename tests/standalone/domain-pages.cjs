@@ -270,6 +270,52 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
     assert.equal(await page.getByTestId('settings-page').getAttribute('data-tab'),tab);assert.equal(await search.inputValue(),'');
    }
   },{locale:'zh-CN'});
+  for(const mode of ['light','dark'])await run(browser,engine,'readonly data check '+mode,async({page})=>{
+   if(mode==='dark')await add(page,'Synthetic inspection task');
+   await page.locator('[data-view=settings]').click();
+   await page.getByRole('button',{name:'Appearance',exact:true}).click();
+   await page.getByTestId('prototype-theme').selectOption(mode);
+   await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   const search=page.getByRole('searchbox',{name:'Search settings'});
+   await search.fill('Data check');await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:'Data check'}).click();
+   await page.setViewportSize({width:375,height:720});
+   const open=page.getByRole('button',{name:'Data check',exact:true}),dialog=page.getByRole('dialog',{name:'Data check'});
+   const snapshot=()=>page.evaluate(async()=>{
+    const dbs={};
+    for(const info of await indexedDB.databases()){
+     const db=await new Promise(resolve=>{const r=indexedDB.open(info.name);r.onsuccess=()=>resolve(r.result)});
+     const stores=[...db.objectStoreNames],tx=db.transaction(stores,'readonly');
+     dbs[info.name]=await Promise.all(stores.map(name=>new Promise(resolve=>{const r=tx.objectStore(name).getAll();r.onsuccess=()=>resolve([name,r.result])})));
+     db.close();
+    }
+    return {dbs,settings:{...localStorage}};
+   });
+   let downloads=0;page.on('download',()=>downloads++);
+   const before=await snapshot();await open.click();
+   await dialog.getByRole('table').waitFor();assert.equal(await dialog.getByRole('row',{name:/^Tasks /}).getByRole('cell').textContent(),mode==='dark'?'1':'0');
+   await dialog.getByText('IndexedDB · Database version 3').waitFor();await dialog.getByText(/Migration readiness is unknown/).waitFor();
+   assert(await dialog.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1}));
+   const columns=await dialog.getByRole('table').evaluate(table=>Array.from(table.rows,row=>{
+    const [label,count]=row.cells,range=document.createRange();
+    range.selectNodeContents(label);const lines=range.getClientRects().length;
+    range.selectNodeContents(count);
+    return {label:label.textContent,lines,countWidth:count.clientWidth,digitWidth:range.getBoundingClientRect().width};
+   }));
+   const widestCount=Math.max(...columns.map(row=>row.digitWidth));
+   assert(columns.every(row=>row.countWidth<=widestCount+12),JSON.stringify(columns));
+   assert.equal(columns.find(row=>row.label==='Focus records').lines,1);
+   assert(columns[0].lines<=2,'The longest label should fit within two lines');
+   fs.writeFileSync(path.join(evidence,'data-check-layout-'+mode+'.json'),JSON.stringify(columns,null,2));
+   await page.screenshot({path:path.join(evidence,'data-check-'+mode+'.png')});
+   await dialog.locator('footer button').click();await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);assert.equal(downloads,0);
+   await page.evaluate(()=>{const count=IDBObjectStore.prototype.count;IDBObjectStore.prototype.count=function(...args){IDBObjectStore.prototype.count=count;throw Error('Synthetic read failure')}});
+   await open.click();await dialog.getByRole('alert').getByText(/Could not read local records/).waitFor();assert.equal(await dialog.getByRole('table').count(),0);
+   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});await open.click();await dialog.getByRole('table').waitFor();
+   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);
+   await page.getByRole('button',{name:'Delete data',exact:true}).click();
+   const reset=page.locator('.legacy-backup-reset');await reset.waitFor();assert(await reset.locator('footer .primary').isDisabled());
+   await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);
+  });
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');

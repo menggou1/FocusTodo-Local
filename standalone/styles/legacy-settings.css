@@ -250,3 +250,6 @@
 .legacy-settings button:disabled,.legacy-settings input:disabled,.legacy-settings select:disabled{opacity:1;color:inherit;-webkit-text-fill-color:currentColor}
 .legacy-settings input.legacy-switch:disabled{opacity:1}
 .legacy-settings>nav .settings-page-search{display:block;width:calc(100% - 32px);max-width:none;margin:0 16px 8px}.settings-results h3{font-size:14px;margin:14px 0 4px}.settings-results button{display:block;width:100%;text-align:left;border:0;border-radius:5px;padding:8px;background:transparent;color:inherit;font:inherit;cursor:pointer}.settings-results button:hover,.settings-results button:focus-visible{background:var(--workspace-selected)}.settings-results mark{background:#ffe6a2;color:#302719}
+.local-data-check{overflow:auto}.local-data-check footer{display:flex;justify-content:flex-end}.local-data-check footer button{padding:6px 16px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
+.local-data-check .legacy-backup-analysis th{width:auto}
+.local-data-check .legacy-backup-analysis td{width:1%}

@@ -103,6 +103,7 @@ export interface AudioService {
     suspend(): void; resume(): void; dispose(): void;
 }
 export interface CoreServices {
+    inspectLocalRecords(): Promise<{schema:number;counts:Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro',number>}>;
     readonly repository: DataRepository;
     readonly timer: SnapshotSource<Readonly<TimerSession> | null> & {
         refresh(): Promise<Readonly<TimerSession> | null>;

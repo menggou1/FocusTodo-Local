@@ -190,6 +190,7 @@ test('repository business reads and writes reject an orphan maintenance marker',
     await assert.rejects(h.data.putPomodoro({ id: 'discard' }), /导入/);
     await assert.rejects(rows(h.data, 'Task'), /维护/);
     await assert.rejects(rows(h.data, 'Pomodoro'), /维护/);
+    await assert.rejects(h.data.inspectLocalRecords(), /维护/);
     assert.deepEqual(await recoveryRows(h.data), [{ id: 'maintenance', operationId: 'orphan', ownerId: 'orphan' }]);
 });
 
