@@ -251,10 +251,22 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    await page.getByRole('button',{name:'Export data',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
    await search.fill('<img onerror=alert(1)>');await results.getByText('No matching settings').waitFor();
    assert.equal(await results.locator('img').count(),0);
-   await search.dispatchEvent('compositionstart');await search.fill('tong');
-   await results.getByText('No matching settings').waitFor();
-   await search.fill('通知');await results.getByText('No matching settings').waitFor();
-   await search.dispatchEvent('compositionend',{data:'通知'});await results.locator('mark').getByText('通知',{exact:true}).waitFor();
+   // Firefox fill() commits its own composition. Model one ongoing IME session explicitly.
+   const updateComposition=value=>search.evaluate((input,data)=>{
+    input.dispatchEvent(new CompositionEvent('compositionupdate',{bubbles:true,data}));
+    // Bypass React's value tracker as a native edit would.
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,data);
+    input.dispatchEvent(new InputEvent('input',{bubbles:true,data,inputType:'insertCompositionText',isComposing:true}));
+   },value);
+   await search.focus();
+   await search.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true})));
+   for(const value of ['tong','通知']){
+    await updateComposition(value);
+    assert.equal(await search.inputValue(),value);
+    await results.getByText('No matching settings').waitFor();
+   }
+   await search.evaluate(input=>input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true,data:input.value})));
+   await results.locator('mark').getByText('通知',{exact:true}).waitFor();
    await search.fill('');assert.equal(await results.count(),0);
    await search.fill('volume');await page.locator('[data-settings-tab=appearance]').click();
    assert.equal(await search.inputValue(),'');await page.getByTestId('prototype-theme').waitFor();
