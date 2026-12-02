@@ -83,7 +83,7 @@ function assertExit(trace) {
     assert(trace.transitions.some(transition => transition.duration === 220 && transition.curve.startsWith('ease-in-out')));
 }
 
-async function inspectGlyphs(page, card, engine, mark) {
+async function inspectGlyphs(page, card, engine, mark, bottomInset = 0) {
     await page.evaluate(() => document.fonts.ready.then(() => {}));
     const title = card.locator('.legacy-event-title>span');
     const box = await card.boundingBox();
@@ -98,14 +98,19 @@ async function inspectGlyphs(page, card, engine, mark) {
     const y = Math.max(Math.floor(box.y + 2),Math.floor(geometry.title.y - 4));
     const clip = {x:Math.floor(box.x + 4),y,width:Math.floor(Math.min(145,box.width - 8)),
         height:Math.floor(Math.min(46,box.y+box.height-y-1))};
-    const actual = await capture(page,engine,mark,{clip});
+    if (bottomInset) await title.evaluate((el,inset) => {
+        el.style.clipPath = `inset(0 0 ${inset}px 0)`;
+    },bottomInset);
+    let actual;
+    try { actual = await capture(page,engine,mark,{clip}); }
+    finally { if (bottomInset) await title.evaluate(el => el.style.removeProperty('clip-path')); }
     // A control from the same rendered card: expose ink falling outside the
     // title box while keeping the font, line box and siblings in place.
     await title.evaluate(el => { el.style.overflow = 'visible'; });
     let reference;
     try { reference = await capture(page,engine,mark+'-unclipped-control',{clip}); }
     finally { await title.evaluate(el => el.style.removeProperty('overflow')); }
-    const pixels = await page.evaluate(async ([actual,reference]) => {
+    const pixels = await page.evaluate(async ({actual,reference,top,bottom}) => {
         async function decode(source) {
             const image = new Image();
             image.src = 'data:image/png;base64,' + source;
@@ -118,14 +123,23 @@ async function inspectGlyphs(page, card, engine, mark) {
         }
         const a = await decode(actual), b = await decode(reference);
         const rows = new Set();
+        // Overflow can change rasterization within the title even when no ink
+        // crosses the clip. Compare at the edges, including the device pixel
+        // that intersects each fractional edge.
+        const firstInteriorRow = Math.ceil(top * devicePixelRatio);
+        const lastInteriorRow = Math.floor(bottom * devicePixelRatio) - 1;
         let different = 0;
+        let edgeDifferences = 0;
         for (let i=0;i<a.data.length;i+=4) {
             if (a.data[i] === b.data[i] && a.data[i+1] === b.data[i+1] && a.data[i+2] === b.data[i+2]) continue;
             different++;
-            rows.add(Math.floor(i / 4 / a.width));
+            const row = Math.floor(i / 4 / a.width);
+            rows.add(row);
+            if (row < firstInteriorRow || row > lastInteriorRow) edgeDifferences++;
         }
-        return {different, rows:[...rows]};
-    },[actual.toString('base64'),reference.toString('base64')]);
+        return {different, edgeDifferences, rows:[...rows], firstInteriorRow, lastInteriorRow};
+    },{actual:actual.toString('base64'), reference:reference.toString('base64'),
+        top:geometry.title.top - clip.y, bottom:geometry.title.bottom - bottomInset - clip.y});
     return {geometry,pixels};
 }
 
@@ -205,10 +219,12 @@ const cases = [
             assert(await card.locator('.legacy-event-start').isVisible());
             await capture(page,engine,mark+'-saved-card',{clip:await card.boundingBox()});
             const inspected = await inspectGlyphs(page,card,engine,mark+'-title-pixels');
+            const clipped = await inspectGlyphs(page,card,engine,mark+'-forced-clip',8);
             fs.writeFileSync(path.join(evidence,`${engine}-${mark}-measurements.json`),
-                JSON.stringify({draft:draftGlyphs,saved:inspected},null,2)+'\n');
-            assert.equal(draftGlyphs.pixels.different,0,JSON.stringify(draftGlyphs));
-            assert.equal(inspected.pixels.different,0,JSON.stringify(inspected));
+                JSON.stringify({draft:draftGlyphs,saved:inspected,forcedClip:clipped},null,2)+'\n');
+            assert.equal(draftGlyphs.pixels.edgeDifferences,0,JSON.stringify(draftGlyphs));
+            assert.equal(inspected.pixels.edgeDifferences,0,JSON.stringify(inspected));
+            assert(clipped.pixels.edgeDifferences > 0, 'The pixel check detects deliberately clipped descenders');
         }
     ]),
 ];
