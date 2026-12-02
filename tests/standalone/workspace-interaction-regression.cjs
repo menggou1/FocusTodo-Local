@@ -338,7 +338,7 @@ async function searchWorkspace({ page }, { task }, zh) {
         Subtask: [{ id: 'search-child', taskId: 'Completed result', name: '中文 Needle', state: 0 }],
     });
 
-    const search = page.getByRole('searchbox'), heading = page.locator('.workspace-view-heading h1');
+    const search = page.locator('.workspace-search').getByRole('searchbox'), heading = page.locator('.workspace-view-heading h1');
     const details = page.locator('.workspace-details');
     await nav(page, alpha.id).click();
     await search.fill(' Needle ');
@@ -374,6 +374,13 @@ async function searchWorkspace({ page }, { task }, zh) {
     await page.waitForTimeout(350);
     assert.equal(await heading.textContent(), 'Alpha');
     assert.equal(await search.inputValue(), '');
+    const settingsPage = page.getByTestId('settings-page');
+    const settingsSearch = settingsPage.getByRole('searchbox', { name: zh ? '搜索设置' : 'Search settings', exact: true });
+    await settingsSearch.fill(zh ? '数据检查' : 'Data check');
+    await settingsPage.getByRole('button', { name: zh ? '数据检查' : 'Data check', exact: true }).waitFor();
+    assert.equal(await search.inputValue(), '');
+    await settingsSearch.fill('');
+    await settingsPage.getByRole('region', { name: zh ? '搜索结果' : 'Search results' }).waitFor({ state: 'hidden' });
     await page.keyboard.press('Escape');
     await page.locator('.legacy-settings').waitFor({ state: 'hidden' });
 

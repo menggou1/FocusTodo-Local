@@ -84,16 +84,17 @@ async function oldHeading(page) { return page.locator('[class*=TaskRegion-projec
     await pair.old.locator('[class*=ProjectEditer-root]').waitFor({ state: 'hidden' }); await pair.new.getByRole('dialog').waitFor({ state: 'hidden' });
 
     // Search waits 300 ms, Escape restores the previous project and clears the query.
+    const taskSearch = pair.new.locator('.workspace-search').getByRole('searchbox');
     await oldRow(pair.old, 'sidebar-a').click(); await newRow(pair.new, 'sidebar-a').click();
-    await pair.old.locator('input[class*=SearchItem-searchInput]').fill('Sidebar'); await pair.new.getByRole('searchbox').fill('Sidebar');
+    await pair.old.locator('input[class*=SearchItem-searchInput]').fill('Sidebar'); await taskSearch.fill('Sidebar');
     await pair.old.waitForTimeout(120); assert.equal(await oldHeading(pair.old), 'Sidebar A'); assert.equal(await heading(pair.new), 'Sidebar A');
     await pair.old.waitForTimeout(300);
     assert.equal(await oldHeading(pair.old), labels.searchResults); assert.equal(await heading(pair.new), labels.searchResults);
     await pair.old.keyboard.press('Escape'); await pair.new.keyboard.press('Escape'); await pair.old.waitForTimeout(80);
     assert.equal(await oldHeading(pair.old), 'Sidebar A'); assert.equal(await heading(pair.new), 'Sidebar A');
-    assert.equal(await pair.old.locator('input[class*=SearchItem-searchInput]').inputValue(), ''); assert.equal(await pair.new.getByRole('searchbox').inputValue(), '');
-    assert.equal(await pair.new.evaluate(() => document.activeElement === document.querySelector('input[type=search]')), true);
-    await pair.old.locator('input[class*=SearchItem-searchInput]').fill('zzz'); await pair.new.getByRole('searchbox').fill('zzz'); await pair.old.waitForTimeout(350);
+    assert.equal(await pair.old.locator('input[class*=SearchItem-searchInput]').inputValue(), ''); assert.equal(await taskSearch.inputValue(), '');
+    assert.equal(await taskSearch.evaluate(input => document.activeElement === input), true);
+    await pair.old.locator('input[class*=SearchItem-searchInput]').fill('zzz'); await taskSearch.fill('zzz'); await pair.old.waitForTimeout(350);
     await pair.old.locator('[class*=SearchItem-clearButton]').click(); await pair.new.getByRole('button', { name: labels.clearSearch, exact: true }).click(); await pair.old.waitForTimeout(80);
     assert.equal(await oldHeading(pair.old), 'Sidebar A'); assert.equal(await heading(pair.new), 'Sidebar A');
 
