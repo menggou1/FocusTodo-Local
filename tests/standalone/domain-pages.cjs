@@ -1,6 +1,7 @@
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
 const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const {gzipSync}=require('node:zlib');
 const results=[],versions={};
 const ready=page=>page.getByTestId('app-shell').waitFor();
 async function store(page,name){return page.evaluate(name=>new Promise((resolve,reject)=>{const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,q=db.transaction(name).objectStore(name).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),name)}
@@ -8,6 +9,16 @@ async function closePage(page){if(await page.getByTestId('close-page').isVisible
 async function add(page,name){await closePage(page);await page.locator('[data-view="tasks"]').click();const input=page.locator('.workspace-add-task input');await input.fill(name);await input.press('Enter');await page.getByRole('button',{name,exact:true}).waitFor()}
 async function formSave(page){const dialog=page.locator('dialog.workspace-dialog[open]').last();await dialog.getByRole('button',{name:'Save',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog.workspace-dialog[open]'))}
 async function detailsSave(page){await page.evaluate(()=>document.activeElement?.blur());await page.waitForFunction(()=>document.querySelector('.workspace-details')?.dataset.pending==='0')}
+function snapshot(page){return page.evaluate(async()=>{
+ const dbs={};
+ for(const info of await indexedDB.databases()){
+  const db=await new Promise(resolve=>{const r=indexedDB.open(info.name);r.onsuccess=()=>resolve(r.result)});
+  const stores=[...db.objectStoreNames],tx=db.transaction(stores,'readonly');
+  dbs[info.name]=await Promise.all(stores.map(name=>new Promise(resolve=>{const r=tx.objectStore(name).getAll();r.onsuccess=()=>resolve([name,r.result])})));
+  db.close();
+ }
+ return {dbs,settings:{...localStorage}};
+})}
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});const server=createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/';
  const engines=process.env.FOCUS_STANDALONE_ENGINES?.split(',').filter(Boolean)||['chromium','firefox','webkit'];
@@ -292,18 +303,9 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    await search.fill('Data check');await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:'Data check'}).click();
    await page.setViewportSize({width:375,height:720});
    const open=page.getByRole('button',{name:'Data check',exact:true}),dialog=page.getByRole('dialog',{name:'Data check'});
-   const snapshot=()=>page.evaluate(async()=>{
-    const dbs={};
-    for(const info of await indexedDB.databases()){
-     const db=await new Promise(resolve=>{const r=indexedDB.open(info.name);r.onsuccess=()=>resolve(r.result)});
-     const stores=[...db.objectStoreNames],tx=db.transaction(stores,'readonly');
-     dbs[info.name]=await Promise.all(stores.map(name=>new Promise(resolve=>{const r=tx.objectStore(name).getAll();r.onsuccess=()=>resolve([name,r.result])})));
-     db.close();
-    }
-    return {dbs,settings:{...localStorage}};
-   });
+
    let downloads=0;page.on('download',()=>downloads++);
-   const before=await snapshot();await open.click();
+   const before=await snapshot(page);await open.click();
    await dialog.getByRole('table').waitFor();assert.equal(await dialog.getByRole('row',{name:/^Tasks /}).getByRole('cell').textContent(),mode==='dark'?'1':'0');
    await dialog.getByText('IndexedDB · Database version 3').waitFor();await dialog.getByText(/Migration readiness is unknown/).waitFor();
    assert(await dialog.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1}));
@@ -319,14 +321,107 @@ async function detailsSave(page){await page.evaluate(()=>document.activeElement?
    assert(columns[0].lines<=2,'The longest label should fit within two lines');
    fs.writeFileSync(path.join(evidence,'data-check-layout-'+mode+'.json'),JSON.stringify(columns,null,2));
    await page.screenshot({path:path.join(evidence,'data-check-'+mode+'.png')});
-   await dialog.locator('footer button').click();await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);assert.equal(downloads,0);
+   await dialog.locator('footer button').click();await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);assert.equal(downloads,0);
    await page.evaluate(()=>{const count=IDBObjectStore.prototype.count;IDBObjectStore.prototype.count=function(...args){IDBObjectStore.prototype.count=count;throw Error('Synthetic read failure')}});
    await open.click();await dialog.getByRole('alert').getByText(/Could not read local records/).waitFor();assert.equal(await dialog.getByRole('table').count(),0);
    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});await open.click();await dialog.getByRole('table').waitFor();
-   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);
+   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
    await page.getByRole('button',{name:'Delete data',exact:true}).click();
    const reset=page.locator('.legacy-backup-reset');await reset.waitFor();assert(await reset.locator('footer .primary').isDisabled());
-   await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(),before);
+   await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
+  });
+  await run(browser,engine,'historical backup check validates V1 and V2 without restoring',async({page})=>{
+   await add(page,'Keep the current task');
+   await page.locator('[data-view=settings]').click();
+   const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});
+   await minutes.selectOption('30');
+   await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
+   await page.getByRole('button',{name:'Appearance',exact:true}).click();
+   await page.getByTestId('prototype-theme').selectOption('light');
+   await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+   const title='Check historical backup', search=page.getByRole('searchbox',{name:'Search settings'});
+   await search.fill(title);
+   await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:title,exact:true}).click();
+   await page.setViewportSize({width:375,height:720});
+   const open=page.getByRole('button',{name:title,exact:true}), dialog=page.getByRole('dialog',{name:title});
+   const choose=dialog.getByRole('button',{name:'Choose backup file'});
+   const close=dialog.getByRole('button',{name:'Close',exact:true});
+   const pick=async files=>{
+    const pending=page.waitForEvent('filechooser');
+    await choose.press('Enter');
+    await (await pending).setFiles(files);
+   };
+   const summary=dialog.getByRole('region',{name:'Backup summary'});
+   const row=(label,value)=>summary.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
+   const image=async theme=>{
+    assert(await dialog.evaluate(el=>{
+     const b=el.getBoundingClientRect(),actions=el.querySelector('footer').getBoundingClientRect();
+     return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1&&
+      actions.bottom<=b.bottom&&el.querySelector('.historical-backup-scroll').scrollLeft===0;
+    }));
+    await page.screenshot({path:path.join(evidence,engine+'-historical-backup-'+theme+'.png')});
+   };
+   const exportDate='2026-11-04T07:08:09.000Z';
+   const backup={meta:{app:'FocusTodo',exportVersion:1,dbVersion:2,exportDate},
+    indexedDB:{Project:[],Task:[{id:'old-task',name:'Hidden file contents',state:-1}],Subtask:[],Pomodoro:[],Schedule:[],Group:[],GroupUser:[],Message:[]},
+    localStorage:{WorkInterval:'600'}};
+   const v1={name:'history.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))};
+   const v2={name:'history.json.gz',mimeType:'application/gzip',buffer:gzipSync(JSON.stringify({
+    ...backup,meta:{...backup.meta,exportVersion:2,dbVersion:3,exportDate:'2026-02-31T00:00:00.000Z'},
+    indexedDB:{...backup.indexedDB,Task:[],TimerSession:[]}
+   }))};
+   let downloads=0;page.on('download',()=>downloads++);
+   const beforeLight=await snapshot(page);
+   await open.click();
+   await pick(v1);
+   await summary.getByText('V1 · JSON',{exact:true}).waitFor();
+   assert.equal(await summary.locator('time').getAttribute('datetime'),exportDate);
+   await row('Tasks','1');await row('Timer sessions','Unknown');
+   await summary.getByText(/Legacy format.*cannot be verified/).waitFor();
+   assert(!(await dialog.innerText()).includes('Hidden file contents'));
+   assert.equal(await dialog.getByRole('button',{name:/restore|import|replace/i}).count(),0);
+   await image('light');
+   await pick([]);
+   await summary.getByText('V1 · JSON',{exact:true}).waitFor();
+   await pick({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{')});
+   await dialog.getByRole('alert').getByText(/Could not read or validate/).waitFor();
+   assert.equal(await summary.count(),0);
+   const oversized=path.join(evidence,engine+'-over-limit.json');
+   try{
+    fs.closeSync(fs.openSync(oversized,'w'));
+    fs.truncateSync(oversized,128000001);
+    await page.evaluate(()=>{
+     const read=File.prototype.arrayBuffer;
+     window.oversizeReads=0;
+     File.prototype.arrayBuffer=function(){
+      if(this.size>128000000){window.oversizeReads++;throw Error('Oversized file must not be read')}
+      return read.call(this);
+     };
+    });
+    await pick(oversized);
+    await dialog.getByRole('alert').getByText(/exceeds the 128 MB size limit/).waitFor();
+    assert.equal(await page.evaluate(()=>window.oversizeReads),0);
+   }finally{if(fs.existsSync(oversized))fs.unlinkSync(oversized)}
+   await close.click();await dialog.waitFor({state:'detached'});
+   assert.deepEqual(await snapshot(page),beforeLight);
+
+   await page.setViewportSize({width:1280,height:900});
+   await page.getByRole('button',{name:'Appearance',exact:true}).click();
+   await page.getByTestId('prototype-theme').selectOption('dark');
+   await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+   await page.getByRole('button',{name:'Profile',exact:true}).click();
+   await page.setViewportSize({width:375,height:720});
+   const beforeDark=await snapshot(page);
+   await open.click();
+   assert.equal(await summary.count(),0);
+   await pick(v2);
+   await summary.getByText('V2 · Gzip',{exact:true}).waitFor();
+   await summary.getByText(/Export time recorded in the backup: Unknown/).waitFor();
+   await row('Timer sessions','0');await row('Tasks','0');
+   await image('dark');
+   await close.click();await dialog.waitFor({state:'detached'});
+   assert.deepEqual(await snapshot(page),beforeDark);
+   assert.equal(downloads,0);
   });
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');

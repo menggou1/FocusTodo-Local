@@ -168,6 +168,7 @@ export interface CoreServices {
     refresh(): Promise<void>; suspend(): void; resume(): void;
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
     readonly backup: {
+        readonly maxBytes: number;
         export(options?: BackupOptions): Promise<EncodedBackup>;
         inspect(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupInspection>;
         reset(): Promise<BackupSnapshot>;

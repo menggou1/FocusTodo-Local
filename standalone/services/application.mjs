@@ -137,7 +137,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return timer.command({ type: timer.getSnapshot()?.taskId === taskId && timer.getSnapshot()?.subtaskId === subtaskId ? 'start' : 'switchTask', taskId, subtaskId, mode,
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
-        backup: Object.freeze({ export: async options => codec.encode(await data.snapshot(), options),
+        backup: Object.freeze({ maxBytes: codec.MAX_BYTES, export: async options => codec.encode(await data.snapshot(), options),
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
             async restore(input, options) { const decoded = await codec.decode(input); wallpaper.cancel(); network.cancel(); audio?.suspend();

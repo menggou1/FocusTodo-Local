@@ -253,3 +253,12 @@
 .local-data-check{overflow:auto}.local-data-check footer{display:flex;justify-content:flex-end}.local-data-check footer button{padding:6px 16px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
 .local-data-check .legacy-backup-analysis th{width:auto}
 .local-data-check .legacy-backup-analysis td{width:1%}
+.local-check-entry{height:auto;padding-block:9px}
+.local-check-entry>.legacy-account-actions{flex:1;min-width:0;flex-wrap:wrap}
+@media(max-width:600px){
+  .local-check-entry{display:grid;gap:8px;justify-items:start}
+}
+.historical-backup-check[open]{display:flex;flex-direction:column;overflow:hidden}
+.historical-backup-check>header,.historical-backup-check>footer{flex:none}
+.historical-backup-scroll{min-height:0;overflow:auto;overscroll-behavior:contain}
+.historical-backup-scroll>p.legacy-meta{padding:0}
