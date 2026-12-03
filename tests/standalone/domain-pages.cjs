@@ -9,6 +9,17 @@ async function closePage(page){if(await page.getByTestId('close-page').isVisible
 async function add(page,name){await closePage(page);await page.locator('[data-view="tasks"]').click();const input=page.locator('.workspace-add-task input');await input.fill(name);await input.press('Enter');await page.getByRole('button',{name,exact:true}).waitFor()}
 async function formSave(page){const dialog=page.locator('dialog.workspace-dialog[open]').last();await dialog.getByRole('button',{name:'Save',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog.workspace-dialog[open]'))}
 async function detailsSave(page){await page.evaluate(()=>document.activeElement?.blur());await page.waitForFunction(()=>document.querySelector('.workspace-details')?.dataset.pending==='0')}
+function assertAvatarPng(rendered,original,side){
+ const png=Buffer.from(rendered.split(',')[1],'base64');
+ assert.equal(png.readUInt32BE(16),side);assert.equal(png.readUInt32BE(20),side);
+ let retained;
+ for(let offset=8;offset+12<=png.length;){
+  const size=png.readUInt32BE(offset),type=png.toString('ascii',offset+4,offset+8);
+  if(type==='foCA')retained=png.subarray(offset+8,offset+8+size);
+  offset+=size+12;
+ }
+ assert.deepEqual(retained,Buffer.concat([Buffer.from([1,0]),original]));
+}
 function snapshot(page){return page.evaluate(async()=>{
  const dbs={};
  for(const info of await indexedDB.databases()){
@@ -329,6 +340,220 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Delete data',exact:true}).click();
    const reset=page.locator('.legacy-backup-reset');await reset.waitFor();assert(await reset.locator('footer .primary').isDisabled());
    await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
+  });
+  for(const [locale,mode] of [['en','light'],['zh-CN','dark']])await run(browser,engine,'avatar crop '+locale+' '+mode,async({page})=>{
+   const zh=locale==='zh-CN';
+   const key='FocusTodoStandalone.data.Portrait';
+   const stored=()=>page.evaluate(key=>localStorage.getItem(key),key);
+   const previous=await page.evaluate(key=>{
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+    const context=canvas.getContext('2d');context.fillStyle='#974bb3';context.fillRect(0,0,64,64);
+    const avatar=canvas.toDataURL();localStorage.setItem(key,avatar);return avatar;
+   },key);
+   await page.reload();await ready(page);
+   const source=await page.evaluate(zh=>{
+    const canvas=document.createElement('canvas');canvas.width=zh?120:360;canvas.height=zh?360:120;
+    const context=canvas.getContext('2d');
+    for(const [index,color] of ['#e00000','#00aa00','#0000e0'].entries()){
+     context.fillStyle=color;context.fillRect(zh?0:index*120,zh?index*120:0,120,120);
+    }
+    return canvas.toDataURL();
+   },zh);
+   const original=Buffer.from(source.split(',')[1],'base64');
+   await page.locator('[data-view=settings]').click();
+   await page.locator('[data-settings-tab=appearance]').click();
+   await page.getByTestId('prototype-theme').selectOption(mode);
+   await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   await page.locator('[data-settings-tab=account]').click();
+   await page.setViewportSize({width:375,height:720});
+   const dialog=page.getByRole('dialog',{name:zh?'裁剪头像':'Crop avatar',exact:true});
+   const preview=dialog.locator('canvas'), confirm=dialog.locator('footer .primary');
+   const select=async (buffer,name='sample.png',mimeType='image/png')=>{
+    const [picker]=await Promise.all([page.waitForEvent('filechooser'),
+     page.getByRole('button',{name:zh?'上传头像':'Upload',exact:true}).click()]);
+    await picker.setFiles({name,mimeType,buffer});
+   };
+   page.on('filechooser',()=>{});
+   const pick=()=>select(original);
+   const sample=()=>preview.evaluate(canvas=>Array.from(canvas.getContext('2d').getImageData(96,96,1,1).data));
+   const before=await snapshot(page);
+   await pick();
+   await preview.waitFor();
+   assert.deepEqual(await sample(),[0,170,0,255]);
+   assert.equal(await page.locator('.domain-avatar').getAttribute('src'),previous);
+   const box=await preview.boundingBox();
+   const center={x:box.x+box.width/2,y:box.y+box.height/2};
+   await page.mouse.move(center.x,center.y);await page.mouse.down();
+   await page.mouse.move(center.x+(zh?0:110),center.y+(zh?110:0),{steps:5});
+   await page.mouse.up();
+   await page.waitForFunction(()=>document.querySelector('.avatar-crop-preview').getContext('2d').getImageData(96,96,1,1).data[0]===224);
+   await dialog.getByRole('button',{name:zh?'取消':'Cancel',exact:true}).click();
+   await dialog.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
+
+   if(!zh){
+    const jpeg=await page.evaluate(()=>{
+     const canvas=document.createElement('canvas');canvas.width=80;canvas.height=40;
+     return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    for(const [buffer,name,type] of [
+     [Buffer.from(jpeg,'base64'),'sample.jpg','image/jpeg'],
+     [Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'),'sample.gif','image/gif'],
+    ]){
+     await select(buffer,name,type);await preview.waitFor();
+     await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    }
+    await select(Buffer.alloc(2*1024*1024+1));
+    await dialog.getByRole('alert').getByText(/no larger than 2 MiB/).waitFor();
+    await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await snapshot(page),before);
+   }
+   await select(original.subarray(0,24));
+   await dialog.getByRole('alert').getByText(zh?/无法打开图片/:/Could not open the image/).waitFor();
+   assert(await confirm.isDisabled());
+   await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});assert.equal(await stored(),previous);
+
+   await pick();await preview.waitFor();
+   const slider=dialog.getByRole('slider',{name:zh?'缩放':'Zoom'});
+   await slider.press('ArrowRight');assert.equal(await slider.inputValue(),'1.05');
+   await preview.focus();
+   for(let n=0;n<8;n++)await page.keyboard.press(zh?'ArrowDown':'ArrowRight');
+   await page.waitForFunction(()=>document.querySelector('.avatar-crop-preview').getContext('2d').getImageData(96,96,1,1).data[0]===224);
+   assert(await dialog.evaluate(el=>{
+    const b=el.getBoundingClientRect(),f=el.querySelector('footer').getBoundingClientRect();
+    return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&f.bottom<=b.bottom&&el.scrollWidth<=el.clientWidth+1;
+   }));
+   await page.screenshot({path:path.join(evidence,engine+'-avatar-crop-'+locale+'-'+mode+'.png')});
+   assert.equal(await stored(),previous);
+   if(!zh){
+    await page.evaluate(key=>{
+     const set=Storage.prototype.setItem;
+     Storage.prototype.setItem=function(name,value){
+      if(name===key){Storage.prototype.setItem=set;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
+      return set.call(this,name,value);
+     };
+    },key);
+    await confirm.click();await dialog.getByText(/Could not save the avatar/).waitFor();
+    assert.equal(await stored(),previous);
+   }
+   await confirm.click();await dialog.waitFor({state:'detached'});
+   const rendered=await stored();
+   assert.notEqual(rendered,previous);
+   assertAvatarPng(rendered,original,64);
+   const savedPixel=await page.evaluate(async rendered=>{
+    const image=new Image();image.src=rendered;await image.decode();
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
+    const context=canvas.getContext('2d');context.drawImage(image,0,0);
+    return Array.from(context.getImageData(32,32,1,1).data);
+   },rendered);
+   assert.deepEqual(savedPixel,[224,0,0,255]);
+   await page.reload();await ready(page);assert.equal(await stored(),rendered);
+   await page.waitForFunction(rendered=>[...document.querySelectorAll('.workspace-avatar')].some(el=>el.src===rendered&&el.naturalWidth===64),rendered);
+
+   if(!zh){
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
+    await page.getByRole('button',{name:'Export data',exact:true}).click();
+    const exporter=page.locator('.legacy-backup-export');
+    await exporter.locator('input[value=json]').check();
+    const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
+    const archive=fs.readFileSync(await download.path());
+    assert.equal(JSON.parse(archive).localStorage.Portrait,rendered);
+    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
+    await page.evaluate(({key,previous})=>localStorage.setItem(key,previous),{key,previous});
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
+    await chooser.setFiles({name:'portrait-backup.json',mimeType:'application/json',buffer:archive});
+    const restore=page.locator('.legacy-backup-restore');
+    await restore.getByRole('button',{name:'Replace data and import',exact:true}).click();
+    await page.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
+    assert.equal(await stored(),rendered);
+   }
+  },{locale});
+  await run(browser,engine,'avatar crop preserves small source pixels through legacy backups',async({page})=>{
+   const key='FocusTodoStandalone.data.Portrait';
+   const stored=()=>page.evaluate(key=>localStorage.getItem(key),key);
+   const source=async (width,height)=>page.evaluate(({width,height})=>{
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d');
+    for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+     context.fillStyle='rgb('+(20+x*4)+','+(40+y*4)+',120)';context.fillRect(x,y,1,1);
+    }
+    return canvas.toDataURL();
+   },{width,height});
+   const legacy=await source(8,8);
+   await page.evaluate(({key,legacy})=>localStorage.setItem(key,legacy),{key,legacy});
+   const decode=rendered=>page.evaluate(async rendered=>{
+    const image=new Image();image.src=rendered;await image.decode();
+    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    const context=canvas.getContext('2d');context.drawImage(image,0,0);
+    return {width:canvas.width,height:canvas.height,first:[...context.getImageData(0,0,1,1).data],
+     last:[...context.getImageData(canvas.width-1,canvas.height-1,1,1).data]};
+   },rendered);
+   const visible=(rendered,side)=>page.waitForFunction(({rendered,side})=>
+    [...document.querySelectorAll('.workspace-avatar')].some(el=>el.src===rendered&&el.naturalWidth===side&&el.naturalHeight===side),{rendered,side});
+   const open=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()};
+   const choose=async (button,payload)=>{
+    const [picker]=await Promise.all([page.waitForEvent('filechooser'),button.click()]);
+    await picker.setFiles(payload);
+   };
+   const crop=page.getByRole('dialog',{name:'Crop avatar',exact:true});
+   const canvas=crop.locator('canvas');
+   page.on('filechooser',()=>{});
+   await page.reload();await ready(page);await visible(legacy,8);
+
+   let rendered,original;
+   for(const [width,height,side,zoom] of [[40,40,40,false],[40,30,30,false],[40,30,7,true],[5,1,1,true]]){
+    const input=await source(width,height);
+    original=Buffer.from(input.split(',')[1],'base64');
+    const payload={name:'small.png',mimeType:'image/png',buffer:original};
+    await open();
+    const upload=page.getByRole('button',{name:'Upload',exact:true});
+    const previous=await stored();
+    await choose(upload,payload);await canvas.waitFor();
+    if(width===40&&height===40){
+     await crop.getByRole('button',{name:'Cancel',exact:true}).click();await crop.waitFor({state:'detached'});
+     assert.equal(await stored(),previous);await visible(previous,8);
+     await choose(upload,payload);await canvas.waitFor();
+    }
+    if(zoom)await crop.getByRole('slider',{name:'Zoom'}).press('End');
+    if(height===1){
+     const bounds=await canvas.boundingBox(),x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
+     await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+40);await page.mouse.up();
+    }
+    assert.equal(await stored(),previous);
+    await crop.locator('footer .primary').click();await crop.waitFor({state:'detached'});
+    rendered=await stored();assertAvatarPng(rendered,original,side);
+    const decoded=await decode(rendered);
+    assert.equal(decoded.width,side);assert.equal(decoded.height,side);
+    if(!zoom){
+     const firstX=(width-side)/2,firstY=(height-side)/2;
+     assert.deepEqual(decoded.first,[20+4*firstX,40+4*firstY,120,255]);
+     assert.deepEqual(decoded.last,[20+4*(firstX+side-1),40+4*(firstY+side-1),120,255]);
+    }else if(height===1)assert.deepEqual(decoded.first,[28,40,120,255]);
+    await page.reload();await ready(page);await visible(rendered,side);
+   }
+
+   await open();await page.getByRole('button',{name:'Export data',exact:true}).click();
+   const exporter=page.locator('.legacy-backup-export');
+   await exporter.locator('input[value=json]').check();
+   const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
+   const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+   assert.equal(exported.localStorage.Portrait,rendered);
+   await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
+   for(const version of [1,2]){
+    const backup=structuredClone(exported);
+    if(version===1){
+     backup.meta.exportVersion=1;backup.meta.dbVersion=2;
+     delete backup.meta.scope;delete backup.indexedDB.TimerSession;
+    }
+    await page.evaluate(({key,legacy})=>localStorage.setItem(key,legacy),{key,legacy});
+    await choose(page.getByRole('button',{name:'Import data',exact:true}),{
+     name:'avatar-v'+version+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))
+    });
+    const restore=page.locator('.legacy-backup-restore');
+    await restore.getByRole('button',{name:'Replace data and import',exact:true}).click();
+    await page.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
+    assert.equal(await stored(),rendered);assertAvatarPng(await stored(),original,1);
+    await visible(rendered,1);
+   }
   });
   await run(browser,engine,'migration storage check measures scoped images and handles missing estimates',async({page})=>{
    await add(page,'Keep this preflight task');

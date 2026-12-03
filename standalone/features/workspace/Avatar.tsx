@@ -1,4 +1,4 @@
-import { useState, type ImgHTMLAttributes } from 'react';
+import { useMemo, useState, type ImgHTMLAttributes } from 'react';
 import defaultAvatar from '../../../public/img/header-portrait.png';
 
 function importedAvatar(src: string | undefined) {
@@ -13,6 +13,6 @@ function importedAvatar(src: string | undefined) {
 /** Every profile surface shares validation and a load-error fallback. */
 export function Avatar({src, ...props}:ImgHTMLAttributes<HTMLImageElement>) {
   const [failed,setFailed]=useState<string>();
-  const candidate=importedAvatar(src)??defaultAvatar;
+  const candidate=useMemo(()=>importedAvatar(src)??defaultAvatar,[src]);
   return <img {...props} src={failed===candidate?defaultAvatar:candidate} onError={()=>setFailed(candidate)} />;
 }

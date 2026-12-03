@@ -120,7 +120,7 @@ export interface CoreServices {
         goals(): readonly {time: number; type: string; value: number; [key: string]: unknown}[]; setGoal(minutes: number): Promise<void>;
         timerConfig(task?: CompatibleRecord): TimerConfig; profile(): {name: string; avatar: string; account: string};
         subscribeProfile(listener: () => void): () => void;
-        initializeIdentity(localName: string): Promise<void>; saveProfile(field: 'name' | 'avatar', value: string): Promise<{name: string; avatar: string; account: string}>;
+        initializeIdentity(localName: string): Promise<void>; saveProfile(field: 'name' | 'avatar', value: string, original?: Uint8Array): Promise<{name: string; avatar: string; account: string}>;
         dispose(): void;
     };
     readonly business: SnapshotSource<Readonly<BusinessSnapshot>> & {

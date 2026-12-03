@@ -1,4 +1,5 @@
 import { invariant, snapshotSource } from './errors.mjs';
+import { retainAvatarSource } from './avatar-source.mjs';
 import { calendarRange } from '../domain/reports.mjs';
 export const preferenceDefinitions = Object.freeze({
     workInterval: ['WorkInterval', 1500], shortBreakInterval: ['ShortBreakInterval', 300], longBreakInterval: ['LongBreakInterval', 900], longBreakPomodoros: ['LongBreakPomodoros', 4],
@@ -103,11 +104,12 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
             });
             profileState.publish(readProfile());
         },
-        async saveProfile(field, value) {
+        async saveProfile(field, value, original) {
             invariant(['name','avatar'].includes(field), 'Unknown profile field');
             if (field === 'name') invariant(typeof value === 'string' && value.trim() && value.trim().length <= 50, 'Name must contain 1–50 characters');
             else invariant(typeof value === 'string' && value.length <= 512 * 1024 && /^data:image\/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+=*$/.test(value), 'Invalid avatar');
-            await data.themeStorageOperation(() => storage.setItem(field === 'name' ? 'cookie.NAME' : 'Portrait', field === 'name' ? encodeBase64(value.trim()) : value));
+            const stored = field === 'name' ? encodeBase64(value.trim()) : original ? retainAvatarSource(value, original) : value;
+            await data.themeStorageOperation(() => storage.setItem(field === 'name' ? 'cookie.NAME' : 'Portrait', stored));
             profileState.publish(readProfile());
             data.changed('settings');
             return profileState.getSnapshot();
