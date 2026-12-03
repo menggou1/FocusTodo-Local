@@ -143,7 +143,7 @@ export interface CoreServices {
     };
     readonly wallpaper: { read(): Record<string, CompatibleRecord>; fresh(value: CompatibleRecord): boolean; cancel(): void;
         subscribe(listener: () => void): () => void; getSnapshot(): Readonly<{ loading: boolean; version: number }>;
-        add(blob: Blob, name?: string): Promise<string>; select(id: string): Promise<void>; classic(id: string): Promise<void>;
+        add(blob: Blob, name?: string, crop?: {x:number;y:number;width:number;height:number}): Promise<string>; select(id: string): Promise<void>; classic(id: string): Promise<void>;
         remove(id: string): Promise<void>; bing(): Promise<CompatibleRecord>; dispose(): void };
     readonly audio: AudioService | undefined;
     readonly forest: { dailyLaunch(): Promise<void>; rewards(): Promise<{itemType: 0 | 1 | 2 | 3; id: string; date: number; powerValue: number}[]>; read(): CompatibleRecord; get(field: string): string | number; set(field: string, value: string | number): Promise<void>;

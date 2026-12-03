@@ -75,7 +75,7 @@ export function createBackupCodec({ compression = {}, translate = value => value
         let imageBytes = 0, imageCount = 0;
         Object.values(themes).forEach(theme => {
             if (!theme || typeof theme !== 'object') return;
-            ['dataUrl', 'thumbnail'].forEach(key => {
+            ['dataUrl', 'thumbnail', 'originalDataUrl'].forEach(key => {
                 if (typeof theme[key] === 'string') { imageBytes += jsonBytes(theme[key]); imageCount++; }
             });
         });

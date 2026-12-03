@@ -1,7 +1,7 @@
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
 const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
-const {gzipSync}=require('node:zlib');
+const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
 const ready=page=>page.getByTestId('app-shell').waitFor();
 async function store(page,name){return page.evaluate(name=>new Promise((resolve,reject)=>{const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,q=db.transaction(name).objectStore(name).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),name)}
@@ -555,6 +555,150 @@ function snapshot(page){return page.evaluate(async()=>{
     await visible(rendered,1);
    }
   });
+  for(const [locale,mode] of [['en','light'],['zh-CN','dark']])await run(browser,engine,'wallpaper crop '+locale+' '+mode,async({page})=>{
+   const zh=locale==='zh-CN', prefix='FocusTodoStandalone.data.';
+   const fixture=(width,height)=>page.evaluate(({width,height})=>{
+    const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
+    const context=canvas.getContext('2d');
+    for(const [i,color] of ['#e00000','#00aa00','#0000e0'].entries()){
+     context.fillStyle=color;
+     if(width>height)context.fillRect(i*width/3,0,width/3,height);
+     else context.fillRect(0,i*height/3,width,height/3);
+    }
+    return canvas.toDataURL();
+   },{width,height});
+   const previous=await fixture(24,16);
+   const previousRow={dataUrl:previous,thumbnail:previous,originalName:'Previous wallpaper',type:'custom'};
+   await page.evaluate(({prefix,previousRow,previous})=>{
+    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_previous:previousRow}));
+    localStorage.setItem(prefix+'lexible-active-custom-theme','custom_previous');
+    localStorage.setItem(prefix+'Theme','custom_previous');
+    localStorage.setItem(prefix+'Portrait',previous);
+   },{prefix,previousRow,previous});
+   const state=()=>page.evaluate(prefix=>({
+    library:JSON.parse(localStorage.getItem(prefix+'lexible-custom-themes')||'{}'),
+    active:localStorage.getItem(prefix+'lexible-active-custom-theme'),
+    theme:localStorage.getItem(prefix+'Theme'),avatar:localStorage.getItem(prefix+'Portrait')
+   }),prefix);
+   await page.reload();await ready(page);
+   const open=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=appearance]').click()};
+   await open();
+   await page.getByTestId('prototype-theme').selectOption(mode);
+   await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   await page.setViewportSize({width:375,height:720});
+   const dialog=page.getByRole('dialog',{name:zh?'裁剪背景':'Crop background',exact:true});
+   const preview=dialog.locator('canvas'),confirm=dialog.locator('footer .primary');
+   const cancel=async()=>{
+    await dialog.getByRole('button',{name:zh?'取消':'Cancel',exact:true}).click();
+    await dialog.waitFor({state:'detached'});
+   };
+   const select=async (buffer,name='landscape.png')=>{
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.locator('.legacy-upload').click()]);
+    await chooser.setFiles({name,mimeType:'image/png',buffer});
+   };
+   const original=Buffer.from((await fixture(zh?180:540,zh?540:180)).split(',')[1],'base64');
+   page.on('filechooser',()=>{});
+   const before=await snapshot(page);
+   await select(original);await preview.waitFor();
+   const pixel=()=>preview.evaluate(canvas=>[...canvas.getContext('2d').getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data]);
+   assert.deepEqual(await pixel(),[0,170,0,255]);
+   const bounds=await preview.boundingBox();
+   const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+(zh?0:130),y+(zh?170:0),{steps:5});await page.mouse.up();
+   assert.deepEqual(await pixel(),[224,0,0,255]);
+   await cancel();assert.deepEqual(await snapshot(page),before);
+   await select(Buffer.from('broken'));
+   await dialog.getByRole('alert').waitFor();assert(await confirm.isDisabled());await cancel();
+   assert.deepEqual(await snapshot(page),before);
+
+   // A valid private PNG chunk brings the untouched source close to the existing library budget.
+   const padded=(png,length)=>{
+    const chunk=Buffer.alloc(length-png.length);
+    chunk.writeUInt32BE(chunk.length-12);chunk.write('teST',4,'ascii');
+    chunk.writeUInt32BE(crc32(chunk.subarray(4,-4)),chunk.length-4);
+    return Buffer.concat([png.subarray(0,-12),chunk,png.subarray(-12)]);
+   };
+   const retained=zh?original:padded(original,Math.floor(2*1024*1024*3/4)-36*1024);
+   await select(retained);await preview.waitFor();
+   const zoom=dialog.getByRole('slider',{name:zh?'缩放':'Zoom'});
+   await zoom.press('ArrowRight');assert.equal(await zoom.inputValue(),'1.05');
+   await preview.focus();
+   for(let n=0;n<9;n++)await page.keyboard.press(zh?'ArrowDown':'ArrowRight');
+   assert.deepEqual(await pixel(),[224,0,0,255]);
+   assert(await dialog.evaluate(el=>{
+    const b=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();
+    return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&footer.bottom<=b.bottom&&el.scrollWidth<=el.clientWidth+1;
+   }));
+   await page.screenshot({path:path.join(evidence,engine+'-wallpaper-crop-'+locale+'-'+mode+'.png')});
+   if(!zh){
+    await page.evaluate(prefix=>{
+     const set=Storage.prototype.setItem;
+     Storage.prototype.setItem=function(key,value){
+      if(key===prefix+'lexible-custom-themes'){Storage.prototype.setItem=set;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
+      return set.call(this,key,value);
+     };
+    },prefix);
+    await confirm.click();await dialog.getByText(/Could not save the background/).waitFor();
+    assert.deepEqual(await snapshot(page),before);
+   }
+   await confirm.click();await dialog.waitFor({state:'detached'});
+   const saved=await state(),row=saved.library[saved.active];
+   assert.notEqual(saved.active,'custom_previous');assert.equal(saved.active,saved.theme);
+   assert.deepEqual(saved.library.custom_previous,previousRow);assert.equal(saved.avatar,previous);
+   assert.deepEqual(Buffer.from(row.originalDataUrl.split(',')[1],'base64'),retained);
+   const dimensions=data=>page.evaluate(async src=>{
+    const image=new Image();image.src=src;await image.decode();
+    return [image.naturalWidth,image.naturalHeight];
+   },data);
+   assert.deepEqual(await dimensions(row.dataUrl),zh?[171,123]:[238,171]);
+   const savedCenter=await page.evaluate(async src=>{
+    const image=new Image();image.src=src;await image.decode();
+    const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
+    const context=canvas.getContext('2d');context.drawImage(image,0,0);
+    return [...context.getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data];
+   },row.dataUrl);
+   assert(savedCenter[0]>200&&savedCenter[1]<20&&savedCenter[2]<20,JSON.stringify(savedCenter));
+   await page.reload();await ready(page);assert.deepEqual(await state(),saved);
+   await page.getByTestId('timer-floating').hover();
+   await page.locator('.legacy-timer-float-expand').click();
+   const timer=page.locator('.domain-full-timer');
+   await timer.waitFor();
+   const background=await timer.evaluate(el=>({image:el.style.backgroundImage,size:getComputedStyle(el).backgroundSize}));
+   assert(background.image.includes(row.dataUrl));assert.equal(background.size,'cover');
+   await timer.locator('.legacy-timer-close').click();await timer.waitFor({state:'detached'});
+   await open();await page.getByRole('button',{name:'Previous wallpaper',exact:true}).click();
+   await page.waitForFunction(prefix=>localStorage.getItem(prefix+'Theme')==='custom_previous',prefix);
+   if(!zh){
+    const remaining=await snapshot(page);
+    await select(retained,'over-budget.png');await preview.waitFor();
+    await confirm.click();await dialog.getByText(/Could not save the background/).waitFor();await cancel();
+    assert.deepEqual(await snapshot(page),remaining);
+   }else{
+    const small=Buffer.from((await fixture(12,5)).split(',')[1],'base64');
+    await select(small,'small.png');await preview.waitFor();await confirm.click();await dialog.waitFor({state:'detached'});
+    const current=await state(),newRow=current.library[current.active];
+    assert.deepEqual(await dimensions(newRow.dataUrl),[6,5]);assert.deepEqual(await dimensions(newRow.thumbnail),[6,5]);
+    assert.deepEqual(Buffer.from(newRow.originalDataUrl.split(',')[1],'base64'),small);
+   }
+   if(!zh){
+    await page.locator('[data-settings-tab=account]').click();
+    await page.getByRole('button',{name:'Export data',exact:true}).click();
+    const exporter=page.locator('.legacy-backup-export');
+    await exporter.locator('input[value=json]').check();
+    const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
+    const buffer=fs.readFileSync(await download.path()), backup=JSON.parse(buffer);
+    assert.deepEqual(JSON.parse(backup.localStorage['lexible-custom-themes']),saved.library);
+    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
+    await page.evaluate(({prefix,previousRow})=>localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_previous:previousRow})),{prefix,previousRow});
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
+    await chooser.setFiles({name:'wallpaper-backup.json',mimeType:'application/json',buffer});
+    const restore=page.locator('.legacy-backup-restore');
+    await restore.getByRole('button',{name:'Replace data and import',exact:true}).click();
+    await page.locator('.legacy-task-delete .primary').click();await restore.waitFor({state:'detached'});
+    assert.deepEqual((await state()).library,saved.library);
+    assert.equal((await state()).avatar,previous);
+   }
+  },{locale});
   await run(browser,engine,'migration storage check measures scoped images and handles missing estimates',async({page})=>{
    await add(page,'Keep this preflight task');
    await page.locator('[data-view=settings]').click();
