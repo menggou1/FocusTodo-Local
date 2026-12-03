@@ -331,6 +331,9 @@ function snapshot(page){return page.evaluate(async()=>{
    await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
   });
   await run(browser,engine,'historical backup check validates V1 and V2 without restoring',async({page})=>{
+   // Keep interception enabled for this page instead of toggling Firefox's
+   // file chooser subscription between successive button activations.
+   page.on('filechooser',()=>{});
    await add(page,'Keep the current task');
    await page.locator('[data-view=settings]').click();
    const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});
@@ -346,10 +349,12 @@ function snapshot(page){return page.evaluate(async()=>{
    const open=page.getByRole('button',{name:title,exact:true}), dialog=page.getByRole('dialog',{name:title});
    const choose=dialog.getByRole('button',{name:'Choose backup file'});
    const close=dialog.getByRole('button',{name:'Close',exact:true});
+   const input=dialog.getByLabel(title,{exact:true});
    const pick=async files=>{
-    const pending=page.waitForEvent('filechooser');
-    await choose.press('Enter');
-    await (await pending).setFiles(files);
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),choose.press('Enter')]);
+    const openedInput=chooser.element();
+    assert(await openedInput.evaluate(el=>el.matches('.historical-backup-check input[type=file]')));
+    await chooser.setFiles(files);
    };
    const summary=dialog.getByRole('region',{name:'Backup summary'});
    const row=(label,value)=>summary.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
@@ -381,8 +386,11 @@ function snapshot(page){return page.evaluate(async()=>{
    assert(!(await dialog.innerText()).includes('Hidden file contents'));
    assert.equal(await dialog.getByRole('button',{name:/restore|import|replace/i}).count(),0);
    await image('light');
-   await pick([]);
-   await summary.getByText('V1 · JSON',{exact:true}).waitFor();
+   // Exercise the DOM cancellation contract without opening an OS picker.
+   assert.equal(await input.inputValue(),'');
+   const beforeCancel=await summary.innerText();
+   await input.evaluate(element=>element.dispatchEvent(new Event('cancel',{bubbles:true})));
+   assert.equal(await summary.innerText(),beforeCancel);
    await pick({name:'broken.json',mimeType:'application/json',buffer:Buffer.from('{')});
    await dialog.getByRole('alert').getByText(/Could not read or validate/).waitFor();
    assert.equal(await summary.count(),0);
