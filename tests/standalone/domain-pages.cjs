@@ -330,6 +330,109 @@ function snapshot(page){return page.evaluate(async()=>{
    const reset=page.locator('.legacy-backup-reset');await reset.waitFor();assert(await reset.locator('footer .primary').isDisabled());
    await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
   });
+  await run(browser,engine,'migration storage check measures scoped images and handles missing estimates',async({page})=>{
+   await add(page,'Keep this preflight task');
+   await page.locator('[data-view=settings]').click();
+   const title='Migration storage check', dialog=page.getByRole('dialog',{name:title});
+   const open=page.getByRole('button',{name:title,exact:true});
+   const row=(label,value)=>dialog.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
+   const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
+   const imageBytes=Buffer.byteLength(image);
+   await page.evaluate(image=>{
+    const prefix='FocusTodoStandalone.data.';
+    localStorage.setItem(prefix+'Portrait',image);
+    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({
+     custom_preflight:{dataUrl:image,thumbnail:image},
+     __bing_daily__:{dataUrl:image}
+    }));
+    localStorage.setItem(prefix+'UnrelatedImage',image);
+   },image);
+   const search=page.getByRole('searchbox',{name:'Search settings'});
+   const appearance=page.getByRole('button',{name:'Appearance',exact:true});
+   const estimates=await page.evaluateHandle(()=>{
+    const prototype=Object.getPrototypeOf(navigator.storage);
+    const original=Object.getOwnPropertyDescriptor(prototype,'estimate');
+    return mode=>{
+     // WebKit can recreate the navigator.storage wrapper after collection.
+     if(mode==='native'){
+      if(original)Object.defineProperty(prototype,'estimate',original);
+      else delete prototype.estimate;
+      return;
+     }
+     Object.defineProperty(prototype,'estimate',{configurable:true,value:
+      mode==='unavailable'?undefined:async()=>{
+       if(mode==='failed')throw new Error('Synthetic failure');
+       if(mode==='partial')return {usage:700};
+       if(mode==='exceeded')return {usage:900,quota:800};
+       return {usage:700,quota:800};
+      }
+     });
+    };
+   });
+   let downloads=0;page.on('download',()=>downloads++);
+   const verify=async (mode,checks)=>{
+    await estimates.evaluate((estimate,mode)=>estimate(mode),mode);
+    const before=await snapshot(page);
+    await open.click();
+    await checks();
+    await dialog.getByText(/Disk free space is unknown/).waitFor();
+    await dialog.getByText(/Save a backup from the old version before migration/).waitFor();
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();
+    await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await snapshot(page),before);
+   };
+   for(const theme of ['light','dark']){
+    await page.setViewportSize({width:1280,height:900});
+    await appearance.click();
+    await page.getByTestId('prototype-theme').selectOption(theme);
+    await page.waitForFunction(theme=>document.documentElement.dataset.theme===theme,theme);
+    await search.fill(title);
+    await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:title,exact:true}).click();
+    await page.setViewportSize({width:375,height:720});
+    await verify('low',async()=>{
+     await row('Avatar',imageBytes+' B');
+     await row('Wallpapers and thumbnails',3*imageBytes+' B');
+     await row('Usage','700 B');await row('Quota','800 B');await row('Estimated remaining','100 B');
+     await dialog.getByRole('alert').getByText(/remaining quota is below the measured image data size/).waitFor();
+     assert(await dialog.evaluate(el=>{
+      const box=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();
+      const content=el.querySelector('.migration-storage-scroll');
+      return box.left>=0&&box.right<=innerWidth+1&&box.top>=0&&box.bottom<=innerHeight+1&&
+       footer.bottom<=box.bottom&&content.scrollWidth<=content.clientWidth+1;
+     }));
+     await page.screenshot({path:path.join(evidence,engine+'-storage-preflight-'+theme+'.png')});
+    });
+   }
+   await verify('native',async()=>{
+    await dialog.getByText('Reading browser storage estimate…',{exact:true}).waitFor({state:'hidden'});
+    const usage=dialog.getByRole('row',{name:/^Usage /}).getByRole('cell');
+    const quota=dialog.getByRole('row',{name:/^Quota /}).getByRole('cell');
+    assert.match(await usage.textContent(),/^\d.* (?:B|kB|MB|GB)$/);
+    assert.match(await quota.textContent(),/^\d.* (?:B|kB|MB|GB)$/);
+   });
+   await verify('unavailable',async()=>{
+    await row('Avatar',imageBytes+' B');await row('Estimated remaining','Unknown');
+    await dialog.getByRole('status').getByText(/Storage estimates are unavailable/).waitFor();
+   });
+   await verify('failed',async()=>{
+    await row('Usage','Unknown');await dialog.getByRole('status').getByText(/Could not read the browser storage estimate/).waitFor();
+   });
+   await page.evaluate(()=>{
+    localStorage.removeItem('FocusTodoStandalone.data.Portrait');
+    localStorage.setItem('FocusTodoStandalone.data.lexible-custom-themes','{');
+   });
+   await verify('partial',async()=>{
+    await row('Avatar','0 B');await row('Wallpapers and thumbnails','Unknown');
+    await row('Usage','700 B');await row('Quota','Unknown');await row('Estimated remaining','Unknown');
+    await dialog.getByRole('status').getByText(/incomplete storage estimate/).waitFor();
+    assert.equal(await dialog.getByRole('alert').count(),0);
+   });
+   await verify('exceeded',async()=>{
+    await row('Estimated remaining','0 B');
+    await dialog.getByRole('alert').getByText(/no remaining quota/).waitFor();
+   });
+   assert.equal(downloads,0);
+  });
   await run(browser,engine,'historical backup check validates V1 and V2 without restoring',async({page})=>{
    // Keep interception enabled for this page instead of toggling Firefox's
    // file chooser subscription between successive button activations.

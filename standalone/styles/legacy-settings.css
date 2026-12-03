@@ -262,3 +262,9 @@
 .historical-backup-check>header,.historical-backup-check>footer{flex:none}
 .historical-backup-scroll{min-height:0;overflow:auto;overscroll-behavior:contain}
 .historical-backup-scroll>p.legacy-meta{padding:0}
+.migration-storage-check[open]{display:flex;flex-direction:column;overflow:hidden}
+.migration-storage-check>header,.migration-storage-check>footer{flex:none}
+.migration-storage-scroll{min-height:0;overflow:auto;overscroll-behavior:contain}
+.migration-storage-scroll>p{font-size:13px;line-height:1.55}
+.migration-storage-scroll>p[role=alert]{color:var(--workspace-accent)}
+.migration-storage-scroll .legacy-backup-analysis:first-child{margin-top:0}

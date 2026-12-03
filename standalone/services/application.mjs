@@ -9,6 +9,7 @@ import { createLanguageService } from './language.mjs';
 import { createBusinessService } from './business.mjs';
 import { createNetworkService } from './network.mjs';
 import { createWallpaperService } from './wallpaper.mjs';
+import { measureStoredImages } from './images.mjs';
 import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
 import { createForestService } from './forest.mjs';
@@ -117,7 +118,9 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
     return Object.freeze({
-        inspectLocalRecords: data.inspectLocalRecords, repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
+        inspectLocalRecords: data.inspectLocalRecords,
+        inspectStoredImages: () => measureStoredImages(() => storage.getItem('Portrait'), wallpaper.read),
+        repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {
                 invariant(Number.isFinite(start) && Number.isFinite(end) && end > start, 'Invalid calendar range');
