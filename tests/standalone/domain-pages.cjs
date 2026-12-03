@@ -584,7 +584,9 @@ function snapshot(page){return page.evaluate(async()=>{
    const open=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=appearance]').click()};
    await open();
    await page.getByTestId('prototype-theme').selectOption(mode);
-   await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   // The effective theme can already be light while the explicit choice is still saving.
+   await page.waitForFunction(({mode,prefix})=>document.documentElement.dataset.theme===mode&&
+    localStorage.getItem(prefix+'DarkMode')===String(mode==='dark'),{mode,prefix});
    await page.setViewportSize({width:375,height:720});
    const dialog=page.getByRole('dialog',{name:zh?'裁剪背景':'Crop background',exact:true});
    const preview=dialog.locator('canvas'),confirm=dialog.locator('footer .primary');
