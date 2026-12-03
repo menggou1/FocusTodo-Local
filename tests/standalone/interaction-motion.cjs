@@ -300,11 +300,34 @@ const cases = [
         const ghost = await drag(page, widgets.first(), widgets.last());
         await page.mouse.up();
         await motionStart(page, initial[0], ghost.y);
-        assert.deepEqual(await widgets.evaluateAll(elements => elements.map(element => element.dataset.widgetType)), [...initial.slice(1), initial[0]]);
-        await widgets.last().locator('button').focus();
+        const dragged = [...initial.slice(1), initial[0]];
+        const widgetOrder = () => widgets.evaluateAll(elements => elements.map(element => element.dataset.widgetType));
+        assert.deepEqual(await widgetOrder(), dragged);
+        const moved = widgets.and(editor.locator(`[data-widget-type="${initial[0]}"]`));
+        await page.waitForFunction(id => !Array.from(document.querySelectorAll('.legacy-widget-editor [data-reorder-active]'))
+            .some(element => element.dataset.widgetType === id), initial[0]);
+        await moved.locator('button').focus();
+        // Reversal at time zero can already be at the destination and need no
+        // animation. Hold the first keyboard move at a real intermediate point.
+        await page.evaluate(id => {
+            window.onRowMotion = (animation, frame) => {
+                if (frame.id !== id) return;
+                window.onRowMotion = undefined;
+                animation.pause();
+                animation.currentTime = 60;
+            };
+        }, initial[0]);
         await page.keyboard.press('ArrowUp');
+        await page.waitForFunction(id => window.motions.filter(frame => frame.id === id).length >= 2, initial[0]);
+        assert.deepEqual(await widgetOrder(), [...initial.slice(1, -1), initial[0], initial.at(-1)]);
         await page.keyboard.press('ArrowDown');
         await page.waitForFunction(id => window.motions.filter(frame => frame.id === id).length >= 3, initial[0]);
+        assert.deepEqual(await widgetOrder(), dragged);
+        const reverse = await page.evaluate(id => {
+            const frame = window.motions.filter(frame => frame.id === id).at(-1);
+            return { from: frame.resting + new DOMMatrixReadOnly(frame.start).m42, interruptedAt: frame.interruptedAt };
+        }, initial[0]);
+        assert(Math.abs(reverse.from - reverse.interruptedAt) < 1, JSON.stringify(reverse));
         await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
         await editor.waitFor({ state: 'detached' });
         assert.deepEqual(await page.evaluate(() => Object.entries(localStorage).filter(([key]) => /widget/i.test(key))), before);
