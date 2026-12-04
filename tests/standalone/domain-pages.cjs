@@ -188,11 +188,14 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.equal(await stage.inputValue(),'4');await waitPaint('forest-scene-snowy-foothills-4-');
     await select.selectOption('meadow');
     await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
-    await waitPaint('forest-bg-3-');
-    if(width===375&&scheme==='light')for(const value of ['1','2','3','4']){
-     await stage.selectOption(value);await waitPaint('forest-bg-'+(Number(value)-1)+'-');
+    await waitPaint('forest-scene-meadow-4-');
+    for(const value of ['1','2','3','4']){
+     await stage.selectOption(value);await waitPaint('forest-scene-meadow-'+value+'-');
+     assert(requests.some(url=>url.includes('forest-scene-meadow-'+value+'-')&&new URL(url).pathname.endsWith('.jpg')));
+     assert.equal(await forest.locator('.domain-tree').getAttribute('src'),treeSource);
+     if(value==='4') await page.screenshot({path:path.join(evidence,engine+'-forest-'+scheme+'-'+width+'-meadow-4.png')});
     }
-    await stage.selectOption('auto');await waitPaint('forest-bg-0-');
+    await stage.selectOption('auto');await waitPaint('forest-scene-meadow-1-');
     assert.equal(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),original);
 
     for(const [button,drawer] of [[label('商店','Shop'),'shop'],[label('阳光日志','Sunlight log'),'log']]){
@@ -215,7 +218,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.reload();await ready(page);await open();
     assert.equal(await select.inputValue(),'meadow');
     assert.equal(await stage.inputValue(),'auto');
-    assert.match(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),/forest-bg-/);
+    assert.match(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),/forest-scene-meadow-1-/);
    },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
   }
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{

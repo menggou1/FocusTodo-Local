@@ -1,4 +1,5 @@
 const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
 const phrase = 'synthetic V3 restore test phrase';
@@ -184,6 +185,7 @@ async function read(page) {
         assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
         assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
         console.log('PASS production V3 download, isolated preview, cancellation, confirmed rollback and restore, byte-preserving reload');
+        await forestBackupPreferences(browser, origin, url, { clock, phrase, profile });
     } catch (error) {
         await target.page.screenshot({path:path.join(evidence,'v3-restore-failure.png')}).catch(()=>{});
         throw error;

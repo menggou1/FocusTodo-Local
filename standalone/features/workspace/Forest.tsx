@@ -3,8 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { useWorkspace } from './Context';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
 
-const artwork=import.meta.glob<string>('../../../public/img/{tree-*,forest-bg-*,forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,sun-timer,sun-hand,sun,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
-const backgrounds=import.meta.glob<string>('../../../public/img/forest-bg-*.jpg',{query:'?url',import:'default',eager:true});
+const artwork=import.meta.glob<string>('../../../public/img/{tree-*,forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,sun-timer,sun-hand,sun,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
+const meadow=import.meta.glob<string>('../../../public/img/forest-scene-meadow-*.jpg',{query:'?url',import:'default',eager:true});
 const scenes=import.meta.glob<string>('../../../public/img/forest-scene-*.webp',{query:'?url',import:'default',eager:true});
 const sceneNames:Record<ForestScene,readonly [string,string]>={
  meadow:['晴空原野','Sunny meadow'],
@@ -80,7 +80,7 @@ export function Forest() {
  const scale=[.15,.22,.22,.22,.34,.34,.34,.41,.41,.5,.66,.84][level];
  const stage=forestBackgroundStage(accountLevel,forestStage);
  const sceneUrl=forestScene===defaultForestScene?
-  backgrounds['../../../public/img/forest-bg-'+(stage-1)+'.jpg']:
+  meadow['../../../public/img/forest-scene-meadow-'+stage+'.jpg']:
   scenes['../../../public/img/forest-scene-'+forestScene+'-'+stage+'.webp'];
  const paintedScene=usePaintedBackground(sceneUrl);
  const calendar=(state.calendar||{}) as Record<string,string>,today=localDay(Date.now()),yesterday=localDay(Date.now(),-1);
