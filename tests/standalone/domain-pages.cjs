@@ -124,6 +124,76 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Completed',exact:true}).click();await page.getByTestId('history-page').locator('.domain-history-row').locator('.legacy-history-record-title').first().click();const editing=page.locator('dialog.legacy-record-modal[open]');await editing.locator('.legacy-record-field>summary').nth(2).click();await editing.getByRole('option',{name:'40 Minutes',exact:true}).click();await editing.locator('form>footer').getByRole('button',{name:'OK',exact:true}).click();await editing.waitFor({state:'hidden'});assert.equal((await store(page,'Pomodoro'))[0].interval,2400);
    await page.reload();await ready(page);await page.locator('[data-view="reports"]').click();await page.getByRole('button',{name:'Goal: 2H',exact:true}).waitFor();
   });
+  for(const [scheme,width,locale] of [['light',375,'en'],['dark',375,'zh-CN'],['light',1280,'en']]){
+   await run(browser,engine,'forest scenes navigation '+scheme+' '+width,async({page,requests})=>{
+    const zh=locale==='zh-CN',key='FocusTodoStandalone.data.ForestScene',ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
+    const label=(cn,en)=>zh?cn:en,forest=page.getByTestId('forest-page');
+    const scene=forest.locator('.domain-forest-scene'),select=forest.getByRole('combobox',{name:label('森林背景','Forest background')});
+    const open=()=>page.locator('[data-view=forest]').click();
+    await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
+    await page.evaluate(async()=>{await new Promise((resolve,reject)=>{
+     const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+      const db=q.result,tx=db.transaction('Pomodoro','readwrite');
+      tx.objectStore('Pomodoro').put({id:'fixture-forest-scene',interval:120,pomodoroInterval:120,endDate:Date.now()-86400001,state:0});
+      tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
+     };
+    })});
+    await page.reload();await ready(page);await open();
+    await forest.locator('[data-mature=true]').waitFor();
+    await forest.getByText(label('真实签到','Checked in'),{exact:true}).waitFor();
+    assert.equal(await select.inputValue(),'meadow');
+    assert.equal(await select.locator('option:checked').textContent(),label('晴空原野','Sunny meadow'));
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
+    assert.equal(requests.filter(url=>/forest-scene-.*\.webp/.test(url)).length,0);
+    const original=await scene.evaluate(el=>getComputedStyle(el).backgroundImage);
+    const ledger=await page.evaluate(key=>localStorage.getItem(key),ledgerKey);
+    const ids=['creek-dusk','wind-carved-yardang','rainforest-valley','misty-cliffs','snowy-foothills'];
+    for(const id of ids){
+     const loaded=page.waitForResponse(res=>res.url().includes('forest-scene-'+id+'-')&&res.url().endsWith('.webp')&&res.ok());
+     await select.selectOption(id);
+     await loaded;
+     await scene.locator('..').locator('[data-scene="'+id+'"]').waitFor();
+     assert(await scene.evaluate(el=>{
+      const bounds=el.getBoundingClientRect(),tree=el.querySelector('.domain-tree').getBoundingClientRect();
+      const sun=el.querySelector('.legacy-forest-sun').getBoundingClientRect();
+      const dialog=el.closest('dialog'),body=dialog.querySelector('.domain-overlay-body');
+      return tree.bottom<bounds.bottom&&tree.bottom>=bounds.top+bounds.height*.8&&
+       Math.abs((tree.left+tree.right)/2-(bounds.left+bounds.right)/2)<=1&&
+       [tree,sun].every(box=>box.left>=bounds.left-1&&box.right<=bounds.right+1&&box.top>=bounds.top&&box.bottom<=bounds.bottom)&&
+       dialog.getBoundingClientRect().width<=innerWidth&&body.scrollWidth<=body.clientWidth+1;
+     }));
+     if(width===375||id==='misty-cliffs'){
+      await scene.scrollIntoViewIfNeeded();
+      await page.screenshot({path:path.join(evidence,engine+'-forest-'+scheme+'-'+width+'-'+id+'.png')});
+     }
+    }
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),ledgerKey),ledger);
+    await closePage(page);await forest.waitFor({state:'detached'});await open();assert.equal(await select.inputValue(),'snowy-foothills');
+    await page.reload();await ready(page);await open();assert.equal(await select.inputValue(),'snowy-foothills');
+    await select.selectOption('meadow');
+    await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
+    assert.equal(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),original);
+
+    for(const [button,drawer] of [[label('商店','Shop'),'shop'],[label('阳光日志','Sunlight log'),'log']]){
+     await forest.getByRole('button',{name:button,exact:true}).click();
+     const panel=forest.locator('.legacy-forest-drawer[data-drawer="'+drawer+'"]');
+     await panel.locator('header').getByText(button,{exact:true}).waitFor();
+     const close=panel.getByRole('button',{name:label('关闭','Close'),exact:true});
+     await close.scrollIntoViewIfNeeded();
+     if(width===375)await page.screenshot({path:path.join(evidence,engine+'-forest-'+scheme+'-'+drawer+'.png')});
+     await close.click();await panel.waitFor({state:'detached'});
+    }
+    const sun=forest.locator('[data-mature=true]');
+    await sun.click();
+    await forest.locator('.forest-gain').getByText('+2 g',{exact:true}).waitFor();
+    await sun.waitFor({state:'detached'});
+    await closePage(page);await forest.waitFor({state:'detached'});
+    await page.evaluate(key=>localStorage.setItem(key,'unknown-scene'),key);
+    await page.reload();await ready(page);await open();
+    assert.equal(await select.inputValue(),'meadow');
+    assert.match(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),/forest-bg-/);
+   },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
+  }
   await run(browser,engine,'forest daily check-in, maturity, level transition, purchases and log survive refresh',async({page})=>{
    // This fixture lives only in the temporary browser context created by run().
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);

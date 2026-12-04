@@ -1,11 +1,12 @@
 import { invariant, snapshotSource } from './errors.mjs';
 import { retainAvatarSource } from './avatar-source.mjs';
 import { calendarRange } from '../domain/reports.mjs';
+import { defaultForestScene, forestSceneIds } from '../domain/forest.mjs';
 export const preferenceDefinitions = Object.freeze({
     workInterval: ['WorkInterval', 1500], shortBreakInterval: ['ShortBreakInterval', 300], longBreakInterval: ['LongBreakInterval', 900], longBreakPomodoros: ['LongBreakPomodoros', 4],
     autoWorkEnabled: ['AutoWork', false], autoBreakEnabled: ['AutoBreak', false], banBreakEnabled: ['BanBreak', false],
     completeSoundEnabled: ['TskCmpSnd', true], newTaskOnTop: ['NewTskOnTop', true], isCountdown: ['Countdown', true],
-    showFinishedTasksInToday: ['ShowFinishedTasksInToday', true], forestEnabled: ['Forest', true],
+    showFinishedTasksInToday: ['ShowFinishedTasksInToday', true], forestEnabled: ['Forest', true], forestScene: ['ForestScene', defaultForestScene],
     workAlarm: ['WorkAlarm', 'alm_Timer'], breakAlarm: ['BreakAlarm', 'alm_Timer'], bgMusic: ['BgMusic', 'bgm_Mute'],
     ringtoneVolume: ['RtnVol', 100], whiteNoiseVolume: ['WNVol', 100], projectRegionWidth: ['ProjectRegionWidth', 280],
     language: ['FocusTodo.language', 'auto'], externalNetwork: ['FocusTodo.externalNetwork', false], isDarkMode: ['DarkMode', null],
@@ -25,6 +26,7 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
             const raw = storage.getItem(key);
             let value = raw;
             if (field === 'widgetOrder' || field === 'visibleWidgets') value = raw === null || field==='widgetOrder'&&!raw ? [...fallback] : [...new Set(String(raw).split(',').filter(value=>value!=='').map(Number).filter(value=>[0,1,2].includes(value)))];
+            else if (field === 'forestScene') value = forestSceneIds.includes(raw) ? raw : fallback;
             else if (field === 'isDarkMode') value = raw ? raw === 'true' : null;
             else if (typeof fallback === 'boolean') value = !raw ? fallback : raw === 'true';
             else if (typeof fallback === 'number') {
@@ -48,6 +50,7 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
     const refresh = () => { profileState.publish(readProfile()); state.publish(read()); return state.getSnapshot(); };
     const set = async (field, value) => {
         const definition = preferenceDefinitions[field]; invariant(definition || field === 'defaultDeadline', 'Unknown preference');
+        if (field === 'forestScene') invariant(forestSceneIds.includes(value), 'Unsupported forest scene');
         if (field === 'language') invariant(['auto','en','zh-CN'].includes(value), 'Unsupported language');
         if (typeof definition?.[1] === 'boolean') invariant(typeof value === 'boolean', 'Boolean preference required');
         if (['workInterval','shortBreakInterval','longBreakInterval'].includes(field)) invariant(Number.isInteger(value) && value >= 1 && value <= 28800, 'Invalid timer duration');
@@ -60,7 +63,7 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
         if (field === 'widgetOrder' || field === 'visibleWidgets') invariant(Array.isArray(value) && value.every(item=>[0,1,2].includes(item)) && new Set(value).size===value.length, 'Invalid timer widgets');
         if (Object.is(state.getSnapshot()[field], value)) return state.getSnapshot();
         onIntent(field, value);
-        await data.themeStorageOperation(() => value === null ? storage.removeItem(definition[0]) : storage.setItem(definition?.[0] || 'DefaultDeadline', Array.isArray(value)?value.join(','):String(value)));
+        await data.themeStorageOperation(() => value === null || field === 'forestScene' && value === defaultForestScene ? storage.removeItem(definition[0]) : storage.setItem(definition?.[0] || 'DefaultDeadline', Array.isArray(value)?value.join(','):String(value)));
         const result = refresh(); data.changed('settings'); return result;
     };
     const readProfile = () => {

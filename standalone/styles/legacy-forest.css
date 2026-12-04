@@ -45,3 +45,24 @@
 .legacy-forest-drawer[data-drawer=achievements] .legacy-forest-scroll-container{border-radius:0}
 .forest-tools,.forest-shop{display:flex;gap:8px;padding:8px;flex-wrap:wrap}.forest-shop{flex-direction:column}.forest-tools button,.forest-shop button{background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-line);border-radius:8px;padding:8px;cursor:pointer}.forest-gain{color:#fff;animation:forest-gain 1.45s both}@keyframes forest-gain{80%{opacity:1}100%{opacity:0}}
 .forest-capacity{padding:8px 12px;background:var(--workspace-panel);border-radius:8px;font-size:13px}.forest-capacity p{margin:4px 0}.forest-tools button[aria-pressed=true]{font-weight:600;border-color:currentColor}
+
+.forest-scene-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 0 0;font-size:12px}
+.forest-scene-choice select{min-width:0;width:100%;max-width:100%;padding:5px 6px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);color:var(--workspace-text);font:inherit}
+.legacy-forest-user{background:#f3f8ff}
+.legacy-forest-user strong{color:#226139}
+.legacy-forest-exp span{color:#573b00;font-size:11px}
+.legacy-forest-level-top .forest-gain{color:#256a3b}
+.legacy-forest .legacy-forest-sun strong{color:#472e00}
+.legacy-forest .legacy-forest-sun small{padding:0 3px;border-radius:7px;background:#292820e8}
+.legacy-forest .legacy-forest-sun:not(:disabled):not(.collecting)[data-mature=false]{opacity:.9}
+.legacy-forest .legacy-forest-sun:focus-visible,.domain-overlay:has(.legacy-forest)>header>button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:2px}
+
+@media(max-width:730px){
+ .domain-overlay:has([data-testid=forest-page]){width:calc(100vw - 16px);height:calc(100dvh - 16px);max-height:calc(100dvh - 16px)}
+ .domain-overlay:has([data-testid=forest-page])>.domain-overlay-body{overflow-x:hidden;overflow-y:auto}
+ .legacy-forest{flex-direction:column;min-width:0;height:auto;margin:10px;gap:10px}
+ .legacy-forest .domain-forest-scene{width:100%;height:auto;min-height:320px;aspect-ratio:380/447}
+ .legacy-forest>.legacy-forest-activity{flex:none;height:390px}
+ .legacy-forest-drawer{width:100%;height:390px;top:auto;bottom:0;z-index:6;transform:none;opacity:0;transition:opacity .2s ease}
+ .legacy-forest-drawer[data-visible=true]{transform:none;opacity:1}
+}

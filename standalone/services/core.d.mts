@@ -105,6 +105,7 @@ export interface PreferenceState {
     newTaskOnTop: boolean; isCountdown: boolean; showFinishedTasksInToday: boolean; forestEnabled: boolean;
     workAlarm: string; breakAlarm: string; bgMusic: string; ringtoneVolume: number; whiteNoiseVolume: number;
     projectRegionWidth: number; language: 'auto' | 'en' | 'zh-CN'; externalNetwork: boolean; isDarkMode: boolean | null; defaultDeadline: number;
+    forestScene: import('../domain/forest.mjs').ForestScene;
     widgetOrder: readonly number[]; visibleWidgets: readonly number[]; widgetExpanded: boolean;
     groupEnabled: false; rankingListEnabled: false;
 }
