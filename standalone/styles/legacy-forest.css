@@ -1,6 +1,6 @@
 @font-face{font-family:DINCond-Black;src:url('../../public/font/DINCond-Black.otf') format('opentype');font-display:swap}
 .legacy-forest{display:flex;gap:12px;margin:16px 20px;height:447px;min-width:668px;position:relative}
-.legacy-forest .domain-forest-scene{flex:none;width:380px;height:447px;max-height:none;margin:0;background-size:cover;background-position:center;border-radius:12px;position:relative;overflow:hidden}
+.legacy-forest .domain-forest-scene{flex:none;width:380px;height:447px;max-height:none;margin:0;background-color:#b5dafa;background-size:cover;background-position:center;border-radius:12px;position:relative;overflow:hidden}
 .legacy-forest .domain-tree{position:absolute;left:50%;transform:translateX(-50%);height:auto;object-fit:contain;top:auto;max-height:none}
 .legacy-forest-user{position:absolute;top:32px;left:0;width:148px;height:44px;border-radius:0 25px 25px 0;background:#d7e9ff;display:flex;align-items:center;padding:0 5px 0 8px;z-index:3}
 .legacy-forest-user>div{flex:1;margin:0 8px 4px 0}.legacy-forest-user strong{font:16px DINCond-Black;color:#3fa94b;display:block;margin:4px 0 0 2px}.legacy-forest-user>img{width:36px;height:36px;border:1px solid #fff;border-radius:50%;object-fit:cover}

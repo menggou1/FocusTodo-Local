@@ -130,6 +130,9 @@ function snapshot(page){return page.evaluate(async()=>{
     const label=(cn,en)=>zh?cn:en,forest=page.getByTestId('forest-page');
     const scene=forest.locator('.domain-forest-scene'),select=forest.getByRole('combobox',{name:label('森林背景','Forest background')});
     const open=()=>page.locator('[data-view=forest]').click();
+    const stageKey='FocusTodoStandalone.data.ForestStage';
+    const stage=forest.getByRole('combobox',{name:label('底图阶段','Background stage')});
+    const waitPaint=url=>page.waitForFunction(fragment=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(fragment),url);
     await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
     await page.evaluate(async()=>{await new Promise((resolve,reject)=>{
      const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
@@ -142,17 +145,26 @@ function snapshot(page){return page.evaluate(async()=>{
     await forest.locator('[data-mature=true]').waitFor();
     await forest.getByText(label('真实签到','Checked in'),{exact:true}).waitFor();
     assert.equal(await select.inputValue(),'meadow');
+    assert.equal(await stage.inputValue(),'auto');
+    assert.equal(await stage.locator('option:checked').textContent(),label('随等级变化','Follow level'));
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),stageKey),null);
     assert.equal(await select.locator('option:checked').textContent(),label('晴空原野','Sunny meadow'));
     assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
     assert.equal(requests.filter(url=>/forest-scene-.*\.webp/.test(url)).length,0);
     const original=await scene.evaluate(el=>getComputedStyle(el).backgroundImage);
     const ledger=await page.evaluate(key=>localStorage.getItem(key),ledgerKey);
     const ids=['creek-dusk','wind-carved-yardang','rainforest-valley','misty-cliffs','snowy-foothills'];
+    const treeSource=await forest.locator('.domain-tree').getAttribute('src');
     for(const id of ids){
-     const loaded=page.waitForResponse(res=>res.url().includes('forest-scene-'+id+'-')&&res.url().endsWith('.webp')&&res.ok());
      await select.selectOption(id);
-     await loaded;
-     await scene.locator('..').locator('[data-scene="'+id+'"]').waitFor();
+     if(id!==ids[0]){
+      assert.equal(await stage.inputValue(),'4');
+      await waitPaint('forest-scene-'+id+'-4-');
+     }
+     for(const value of scheme==='light'&&width===375?['1','2','3','4']:['1','4']){
+      await stage.selectOption(value);
+      await waitPaint('forest-scene-'+id+'-'+value+'-');
+      assert.equal(await scene.getAttribute('data-stage'),value);
      assert(await scene.evaluate(el=>{
       const bounds=el.getBoundingClientRect(),tree=el.querySelector('.domain-tree').getBoundingClientRect();
       const sun=el.querySelector('.legacy-forest-sun').getBoundingClientRect();
@@ -162,16 +174,25 @@ function snapshot(page){return page.evaluate(async()=>{
        [tree,sun].every(box=>box.left>=bounds.left-1&&box.right<=bounds.right+1&&box.top>=bounds.top&&box.bottom<=bounds.bottom)&&
        dialog.getBoundingClientRect().width<=innerWidth&&body.scrollWidth<=body.clientWidth+1;
      }));
-     if(width===375||id==='misty-cliffs'){
-      await scene.scrollIntoViewIfNeeded();
-      await page.screenshot({path:path.join(evidence,engine+'-forest-'+scheme+'-'+width+'-'+id+'.png')});
+      assert.equal(await forest.locator('.domain-tree').getAttribute('src'),treeSource);
+      if(width===375||id==='misty-cliffs'){
+       await scene.scrollIntoViewIfNeeded();
+       await page.screenshot({path:path.join(evidence,engine+'-forest-'+scheme+'-'+width+'-'+id+'-'+value+'.png')});
+      }
      }
     }
     assert.equal(await page.evaluate(key=>localStorage.getItem(key),ledgerKey),ledger);
     await closePage(page);await forest.waitFor({state:'detached'});await open();assert.equal(await select.inputValue(),'snowy-foothills');
+    assert.equal(await stage.inputValue(),'4');await waitPaint('forest-scene-snowy-foothills-4-');
     await page.reload();await ready(page);await open();assert.equal(await select.inputValue(),'snowy-foothills');
+    assert.equal(await stage.inputValue(),'4');await waitPaint('forest-scene-snowy-foothills-4-');
     await select.selectOption('meadow');
     await page.waitForFunction(key=>localStorage.getItem(key)===null,key);
+    await waitPaint('forest-bg-3-');
+    if(width===375&&scheme==='light')for(const value of ['1','2','3','4']){
+     await stage.selectOption(value);await waitPaint('forest-bg-'+(Number(value)-1)+'-');
+    }
+    await stage.selectOption('auto');await waitPaint('forest-bg-0-');
     assert.equal(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),original);
 
     for(const [button,drawer] of [[label('商店','Shop'),'shop'],[label('阳光日志','Sunlight log'),'log']]){
@@ -188,12 +209,77 @@ function snapshot(page){return page.evaluate(async()=>{
     await forest.locator('.forest-gain').getByText('+2 g',{exact:true}).waitFor();
     await sun.waitFor({state:'detached'});
     await closePage(page);await forest.waitFor({state:'detached'});
-    await page.evaluate(key=>localStorage.setItem(key,'unknown-scene'),key);
+    await page.evaluate(({key,stageKey})=>{
+     localStorage.setItem(key,'unknown-scene');localStorage.setItem(stageKey,'unknown-stage');
+    },{key,stageKey});
     await page.reload();await ready(page);await open();
     assert.equal(await select.inputValue(),'meadow');
+    assert.equal(await stage.inputValue(),'auto');
     assert.match(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),/forest-bg-/);
    },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
   }
+  await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
+   const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
+   const forest=page.getByTestId('forest-page'),pick=forest.getByRole('combobox',{name:'Background stage'});
+   const open=()=>page.locator('[data-view=forest]').click();
+   const current=()=>forest.locator('.legacy-forest-level-top strong');
+   const waitPaint=fragment=>page.waitForFunction(value=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(value),fragment);
+   await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
+   async function seed(balance,id){
+    await page.evaluate(async({ledgerKey,balance,id})=>{
+     const ledger=JSON.parse(localStorage.getItem(ledgerKey));
+     ledger.fields.Sunlight=String(balance);ledger.lifetime=Math.max(ledger.lifetime,balance);
+     localStorage.setItem(ledgerKey,JSON.stringify(ledger));
+     if(!id)return;
+     await new Promise((resolve,reject)=>{
+      const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);
+      request.onsuccess=()=>{
+       const db=request.result,tx=db.transaction('Pomodoro','readwrite');
+       tx.objectStore('Pomodoro').put({id,interval:120,pomodoroInterval:120,endDate:Date.now()-86400001,state:0});
+       tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
+      };
+     });
+    },{ledgerKey,balance,id});
+    await page.reload();await ready(page);await open();
+   }
+   await seed(1599,'stage-automatic-focus');
+   await forest.getByRole('combobox',{name:'Forest background'}).selectOption('creek-dusk');
+   await waitPaint('forest-scene-creek-dusk-1-');
+   await forest.getByRole('button',{name:'Collect all (2 g)',exact:true}).click();
+   await current().getByText('LV.3',{exact:true}).waitFor();await waitPaint('forest-scene-creek-dusk-2-');
+   let release;
+   const held=new Promise(resolve=>{release=resolve});
+   await page.route('**/forest-scene-creek-dusk-4-*.webp',async route=>{await held;await route.continue()});
+   try{
+    const requested=page.waitForRequest(req=>req.url().includes('forest-scene-creek-dusk-4-'));
+    await pick.selectOption('4');await requested;
+    await waitPaint('forest-scene-creek-dusk-2-');
+    await pick.selectOption('3');await waitPaint('forest-scene-creek-dusk-3-');
+    const received=page.waitForResponse(res=>res.url().includes('forest-scene-creek-dusk-4-')&&res.ok());
+    release();await (await received).finished();
+    await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+    const image=await forest.locator('.domain-forest-scene').evaluate(el=>getComputedStyle(el).backgroundImage);
+    assert.match(image,/forest-scene-creek-dusk-3-/);
+   }finally{release();await page.unroute('**/forest-scene-creek-dusk-4-*.webp')}
+
+   async function spend(){
+    await forest.getByRole('button',{name:'Shop',exact:true}).click();
+    await forest.getByRole('button',{name:/Buy medal/}).click();
+    await current().getByText('LV.0',{exact:true}).waitFor();
+    await forest.locator('.legacy-forest-drawer-close').click();
+    await forest.locator('.legacy-forest-drawer').waitFor({state:'detached'});
+   }
+   await seed(35998,'stage-fixed-focus');
+   assert.equal(await pick.inputValue(),'3');await waitPaint('forest-scene-creek-dusk-3-');
+   await current().getByText('LV.10',{exact:true}).waitFor();
+   await forest.getByRole('button',{name:'Collect all (2 g)',exact:true}).click();
+   await current().getByText('LV.11',{exact:true}).waitFor();await waitPaint('forest-scene-creek-dusk-3-');
+   await spend();await waitPaint('forest-scene-creek-dusk-3-');
+   await pick.selectOption('auto');await waitPaint('forest-scene-creek-dusk-1-');
+   await seed(36000);
+   await waitPaint('forest-scene-creek-dusk-4-');
+   await spend();await waitPaint('forest-scene-creek-dusk-1-');
+  });
   await run(browser,engine,'forest daily check-in, maturity, level transition, purchases and log survive refresh',async({page})=>{
    // This fixture lives only in the temporary browser context created by run().
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);

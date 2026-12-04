@@ -19,7 +19,7 @@ const excluded = new Set([
 const settings = new Set([
     'WorkInterval', 'ShortBreakInterval', 'LongBreakInterval', 'LongBreakPomodoros',
     'AutoWork', 'AutoBreak', 'BanBreak', 'TskCmpSnd', 'NewTskOnTop', 'Countdown',
-    'ShowFinishedTasksInToday', 'Forest', 'ForestScene', 'WorkAlarm', 'BreakAlarm', 'BgMusic', 'RtnVol',
+    'ShowFinishedTasksInToday', 'Forest', 'ForestScene', 'ForestStage', 'WorkAlarm', 'BreakAlarm', 'BgMusic', 'RtnVol',
     'WNVol', 'ProjectRegionWidth', 'FocusTodo.language', 'DarkMode', 'AllWidgets', 'Widgets', 'WidgetExpanded',
     'cookie.NAME', 'Portrait', 'Theme', 'lexible-custom-themes', 'lexible-active-custom-theme',
     'DefaultDeadline', 'Goals', 'FocusTodo.taskRemindersRead', 'FocusTodo.forestState',

@@ -82,6 +82,8 @@ async function read(page) {
         await sender.locator('[data-view=forest]').click();
         await sender.getByRole('combobox',{name:'Forest background'}).selectOption('misty-cliffs');
         await sender.waitForFunction(() => localStorage.getItem('ForestScene') === 'misty-cliffs');
+        await sender.getByRole('combobox',{name:'Background stage'}).selectOption('3');
+        await sender.waitForFunction(() => localStorage.getItem('ForestStage') === '3');
         await sender.getByTestId('close-page').click();
         await sender.getByTestId('forest-page').waitFor({state:'detached'});
         await profile(sender);
@@ -171,12 +173,13 @@ async function read(page) {
         await ready(recipient);
         const restored = await read(recipient);
         for (const table of ['Task','Subtask','Pomodoro']) assert.deepEqual(restored.rows[table], expected.rows[table]);
-        for (const key of ['ForestScene','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
+        for (const key of ['ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
             assert.equal(restored.settings[key], expected.settings[key], key);
         }
         assert(!Object.values(restored.settings).includes(phrase));
         await recipient.locator('[data-view=forest]').click();
         assert.equal(await recipient.getByRole('combobox',{name:'Forest background'}).inputValue(),'misty-cliffs');
+        assert.equal(await recipient.getByRole('combobox',{name:'Background stage'}).inputValue(),'3');
         assert(!restored.rows.LocalMeta.some(row=>['maintenance','settings-journal'].includes(row.id)));
         assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
         assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
