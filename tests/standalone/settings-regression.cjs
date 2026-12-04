@@ -35,6 +35,8 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   }
   await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]');
   const importButton=p.getByTestId('settings-page').getByRole('button',{name:'导入数据',exact:true});
+  // Keep Firefox chooser interception enabled between selections.
+  p.on('filechooser',()=>{});
   async function openImportChooser(){
    const [chooser]=await Promise.all([p.waitForEvent('filechooser'),importButton.click()]);
    return chooser;
