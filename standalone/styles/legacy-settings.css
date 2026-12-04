@@ -281,3 +281,5 @@
 .v3-backup-dialog form>label{display:grid;gap:4px;margin-block:10px}
 .v3-backup-dialog input[type=password]{width:100%;min-width:0;box-sizing:border-box}
 .v3-backup-dialog form>button{border:1px solid var(--workspace-line);padding:5px 10px}
+
+.legacy-recovery-summary code,.legacy-backup-restore .legacy-backup-error{overflow-wrap:anywhere}

@@ -1,5 +1,6 @@
 /* Codec extracted from local-backup.js at 139d0f9; UI/download stays outside. */
 import { preferenceDefinitions } from './preferences.mjs';
+import { readLegacyJson } from './legacy-json-keys.mjs';
 
 export function createBackupCodec({ compression = {}, translate = value => value } = {}) {
     const MAX_BYTES = 128 * 1000 * 1000;
@@ -141,7 +142,7 @@ export function createBackupCodec({ compression = {}, translate = value => value
         if (result.byteLength > limit) throw new Error(translate('备份文件超过大小限制。'));
         return result;
     }
-    async function decode(input, options) {
+    async function decodeDocument(input, options) {
         const limit = options && options.maxBytes !== undefined ? options.maxBytes : MAX_BYTES;
         if (!Number.isFinite(limit) || limit < 1 || limit > MAX_BYTES) throw new Error(translate('无效的备份大小限制。'));
         let raw = await inputBytes(input, limit), format = 'json';
@@ -151,15 +152,28 @@ export function createBackupCodec({ compression = {}, translate = value => value
             catch (error) { throw new Error(translate('Gzip 解压失败：') + error.message); }
             format = 'gzip';
         }
-        let text, data;
-        try { text = new TextDecoder('utf-8', { fatal: true }).decode(raw); data = JSON.parse(text); }
-        catch (_) { throw new Error(translate('备份不是有效的 UTF-8 JSON，或文件已损坏。')); }
-        const scope = validateScope(data);
-        return { data, format, scope, decodedBytes: raw.byteLength };
+        let text, data, repeated;
+        try {
+            text = new TextDecoder('utf-8', { fatal: true }).decode(raw);
+            if (options?.inspectLegacyKeys) {
+                const legacy = readLegacyJson(text);
+                data = legacy.data;
+                repeated = legacy.report;
+            } else data = JSON.parse(text);
+        } catch (error) {
+            if (error.code === 'legacy-depth') throw error;
+            throw new Error(translate('备份不是有效的 UTF-8 JSON，或文件已损坏。'));
+        }
+        return { data, format, decodedBytes: raw.byteLength, repeated };
+    }
+    async function decode(input, options) {
+        const decoded = await decodeDocument(input, options);
+        const { data, format, decodedBytes } = decoded;
+        return { data, format, decodedBytes, scope: validateScope(data) };
     }
     function filename(encoded, prefix, now) {
         return (prefix || 'FocusTodo-backup') + (encoded.scope === 'without-wallpapers' ? '-without-wallpapers' : '-full') +
             '-' + (now || new Date()).toISOString().replace(/[:.]/g, '-') + encoded.extension;
     }
-    return Object.freeze({ MAX_BYTES, THEMES_KEY, ACTIVE_KEY, prepare, validateScope, analyze, encode, decode, filename, compressionSupported });
+    return Object.freeze({ MAX_BYTES, THEMES_KEY, ACTIVE_KEY, prepare, validateScope, analyze, encode, decode, decodeDocument, filename, compressionSupported });
 }

@@ -8,7 +8,7 @@ import { AvatarCrop } from './AvatarCrop';
 import { WallpaperCrop } from './WallpaperCrop';
 import { confirmInApp } from '../../services/confirmation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { WritablePreference, PreferenceState, EncodedBackup, BackupInspection } from '../../services/core.mjs';
+import type { WritablePreference, PreferenceState, EncodedBackup, LegacyImportInspection, BackupRecovery } from '../../services/core.mjs';
 import { useWorkspace } from './Context';
 import { Dialog } from './Dialog';
 import { SoundSettings, SettingsSelect } from './SoundSettings';
@@ -37,7 +37,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const {services,text,run,busy,blocked,report}=useWorkspace(),lt=(value:string)=>services.language.text(value) as string,legacy=services.language.legacyText,t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
   const {prefs,change}=usePreferenceChanges(),data=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot),permission=useSyncExternalStore(services.notifications.subscribe,services.notifications.getSnapshot);
   const profile=useSyncExternalStore(services.settings.subscribeProfile,services.settings.profile);
-  const [tab,setTab]=useState(initialTab),[modal,setModal]=useState<'export'|'restore'|'reset'|null>(null),[version,setVersion]=useState(0),[scope,setScope]=useState(true),[format,setFormat]=useState<'json'|'gzip'>(typeof CompressionStream==='undefined'?'json':'gzip'),[file,setFile]=useState<File|null>(null),[countdown,setCountdown]=useState(5),[name,setName]=useState(profile.name),[prepared,setPrepared]=useState<EncodedBackup|null>(null),[inspection,setInspection]=useState<BackupInspection|null>(null),[backupStatus,setBackupStatus]=useState(''),[backupError,setBackupError]=useState(''),[avatarFile,setAvatarFile]=useState<File|null>(null),[notice,setNotice]=useState('');
+  const [tab,setTab]=useState(initialTab),[modal,setModal]=useState<'export'|'restore'|'reset'|null>(null),[version,setVersion]=useState(0),[scope,setScope]=useState(true),[format,setFormat]=useState<'json'|'gzip'>(typeof CompressionStream==='undefined'?'json':'gzip'),[file,setFile]=useState<File|null>(null),[countdown,setCountdown]=useState(5),[name,setName]=useState(profile.name),[prepared,setPrepared]=useState<EncodedBackup|null>(null),[inspection,setInspection]=useState<LegacyImportInspection|null>(null),[backupStatus,setBackupStatus]=useState(''),[backupError,setBackupError]=useState(''),[avatarFile,setAvatarFile]=useState<File|null>(null),[notice,setNotice]=useState('');
   const [draft,setDraft]=useState(''),[query,setQuery]=useState('');
   const composing=useRef(false);
   function openTab(key:string){composing.current=false;setDraft('');setQuery('');setTab(key);content.current?.scrollTo(0,0)}
@@ -61,7 +61,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(timer)},[notice]);
   useEffect(()=>{if(modal!=='reset')return;setCountdown(5);const timer=setInterval(()=>setCountdown(n=>Math.max(0,n-1)),1000);return()=>clearInterval(timer)},[modal]);
   useEffect(()=>{if(modal!=='export')return;let active=true;setPrepared(null);void services.backup.export({format:'json',includeWallpapers:scope}).then(result=>{if(active)setPrepared(result)},report);return()=>{active=false}},[modal,scope,services]);
-  useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspect(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
+  useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspectImport(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
   const labels:Record<string,string>={account:legacy('usr_acct'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),about:legacy('abt')};
   const navIcons:Record<string,string>={account:'account',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
@@ -159,7 +159,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     </>}
   </div>
   {notice&&<div className="legacy-settings-notice" role="status">{notice}</div>}
-  <input ref={importInput} type="file" hidden accept=".json,.gz,.gzip,application/json,application/gzip" aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
+  <input ref={importInput} type="file" hidden aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
   {tab==='account'&&avatarFile&&<AvatarCrop file={avatarFile} close={()=>setAvatarFile(null)}/>}
   {tab==='appearance'&&wallpaperFile&&<WallpaperCrop file={wallpaperFile} close={()=>setWallpaperFile(null)}/>}
   {checking&&<LocalDataCheck close={()=>setChecking(false)}/>}
@@ -177,11 +177,11 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       form.scrollTo({top:event.key==='Home'?0:form.scrollHeight-form.clientHeight,behavior:'instant'});
     }:undefined} onSubmit={async e=>{e.preventDefault();setBackupError('');if(await run(async()=>{
     if(modal==='export'){const result=await services.backup.export({format,includeWallpapers:scope}),filename='FocusTodo-backup-'+(result.scope==='without-wallpapers'?'without-wallpapers':'full')+'-'+new Date().toISOString().replace(/[:.]/g,'-')+result.extension;download(result.bytes,result.mime,filename);setBackupStatus(lt('已发起')+(result.format==='gzip'?lt(' Gzip 压缩'):lt('普通 JSON'))+lt('下载：')+filename+lt('，实际文件 ')+formatBytes(result.size)+lt('。请在浏览器下载列表确认文件已保存。'))}
-    else if(modal==='restore'&&file)await services.backup.restore(file);
+    else if(modal==='restore'&&file&&inspection)await services.backup.restoreImport(file);
     else if(modal==='reset')await services.backup.reset();
   })&&modal!=='export') {dismiss();setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}}>
-    {modal==='export'?<><label className="workspace-check legacy-backup-scope"><input type="checkbox" checked={scope} disabled={busy} onChange={e=>setScope(e.target.checked)}/>{lt('包含壁纸图片（完整备份，默认）')}</label><p className="legacy-meta">{lt(scope?'保留全部任务、历史、设置和壁纸。':'不含壁纸：任务和专注明细保留；导入后使用默认 Leaf 主题。导入前和删除前自动备份始终包含全部壁纸。')}</p><fieldset className="legacy-backup-formats"><legend>{lt('文件格式')}</legend><label className="workspace-check"><input type="radio" name="format" value="gzip" checked={format==='gzip'} disabled={busy||typeof CompressionStream==='undefined'} onChange={()=>setFormat('gzip')}/>{lt('Gzip 压缩（.json.gz，推荐）')}</label><label className="workspace-check"><input type="radio" name="format" value="json" checked={format==='json'} disabled={busy} onChange={()=>setFormat('json')}/>{lt('普通紧凑 JSON（.json，兼容旧版）')}</label></fieldset><p className="legacy-meta">{lt(typeof CompressionStream==='undefined'?'当前浏览器不支持压缩 API，将导出普通 JSON。':'新版可读取旧 JSON；旧版需先解压 .json.gz，或使用普通 JSON。')}</p>{prepared&&<BackupAnalysis data={prepared.data} totalBytes={prepared.rawBytes}/>}<p className="legacy-meta" role="status">{backupStatus||(prepared?lt('数据快照已准备，可选择范围和格式后生成文件。'):lt('正在读取一致数据快照…'))}</p></>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）')+'。':'')}</p>{inspection&&<><BackupAnalysis data={inspection.data} totalBytes={inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
-    <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='export'?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='export'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='export'?lt('生成并下载'):lt('确认覆盖并导入')}</button></footer>
+    {modal==='export'?<><label className="workspace-check legacy-backup-scope"><input type="checkbox" checked={scope} disabled={busy} onChange={e=>setScope(e.target.checked)}/>{lt('包含壁纸图片（完整备份，默认）')}</label><p className="legacy-meta">{lt(scope?'保留全部任务、历史、设置和壁纸。':'不含壁纸：任务和专注明细保留；导入后使用默认 Leaf 主题。导入前和删除前自动备份始终包含全部壁纸。')}</p><fieldset className="legacy-backup-formats"><legend>{lt('文件格式')}</legend><label className="workspace-check"><input type="radio" name="format" value="gzip" checked={format==='gzip'} disabled={busy||typeof CompressionStream==='undefined'} onChange={()=>setFormat('gzip')}/>{lt('Gzip 压缩（.json.gz，推荐）')}</label><label className="workspace-check"><input type="radio" name="format" value="json" checked={format==='json'} disabled={busy} onChange={()=>setFormat('json')}/>{lt('普通紧凑 JSON（.json，兼容旧版）')}</label></fieldset><p className="legacy-meta">{lt(typeof CompressionStream==='undefined'?'当前浏览器不支持压缩 API，将导出普通 JSON。':'新版可读取旧 JSON；旧版需先解压 .json.gz，或使用普通 JSON。')}</p>{prepared&&<BackupAnalysis data={prepared.data} totalBytes={prepared.rawBytes}/>}<p className="legacy-meta" role="status">{backupStatus||(prepared?lt('数据快照已准备，可选择范围和格式后生成文件。'):lt('正在读取一致数据快照…'))}</p></>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+(inspection.recovery?'':lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）'))+'。':'')}</p>{inspection&&<>{inspection.recovery&&<LegacyRecoverySummary recovery={inspection.recovery}/>}<BackupAnalysis data={inspection.data} totalBytes={inspection.recovery ? new TextEncoder().encode(JSON.stringify(inspection.data)).length : inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
+    <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='export'?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='export'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='export'?lt('生成并下载'):inspection?.recovery?.kind==='defaults'?t('确认恢复默认','Confirm restore defaults'):inspection?.recovery?.kind==='recovered'&&inspection.recovery.conflicts?t('继续尽力恢复','Continue best-effort recovery'):lt('确认覆盖并导入')}</button></footer>
   </form>;
   return scrollable?<div className="legacy-backup-scroll">{form}</div>:form;
   }}</Dialog>}
@@ -196,4 +196,37 @@ function BackupAnalysis({data,totalBytes}:{data:EncodedBackup['data'];totalBytes
   const taskCount=(db.Task?.length||0)+(db.Subtask?.length||0),taskSize=size(db.Task||[])+size(db.Subtask||[]);
   const other=Object.entries(db).filter(([key])=>!['Task','Subtask','Pomodoro'].includes(key)),otherSettings=Object.fromEntries(Object.entries(settings).filter(([key])=>key!=='lexible-custom-themes')),resources=Object.values(themes).flatMap(row=>[row.dataUrl,row.thumbnail,row.originalDataUrl]).filter(Boolean);
   return <><table className="legacy-backup-analysis"><caption>{lt('紧凑 JSON 体积分析')}</caption><tbody><tr><th>{t('任务及子任务','Tasks and subtasks')}</th><td>{taskCount}{t(' 条',' records')}</td><td>{kb(taskSize)}</td></tr><tr><th>{t('专注记录','Focus records')}</th><td>{db.Pomodoro?.length||0}{t(' 条',' records')}</td><td>{kb(size(db.Pomodoro||[]))}</td></tr><tr><th>{t('其他数据','Other data')}</th><td>{other.reduce((n,[,rows])=>n+(rows?.length||0),0)}{t(' 条记录 / ',' records / ')}{Object.keys(otherSettings).length}{t(' 项设置',' settings')}</td><td>{kb(size({meta:data.meta,indexedDB:Object.fromEntries(other),localStorage:otherSettings}))}</td></tr><tr><th>{t('壁纸图片','Wallpaper images')}</th><td>{Object.keys(themes).length}{t(' 个主题 / ',' themes / ')}{resources.length}{lt(' 张原图及缩略图')}</td><td>{kb(resources.reduce((n,row)=>n+size(row),0))}</td></tr></tbody></table><p className="legacy-meta">{lt('紧凑 JSON 合计 ')}{kb(totalBytes)}{lt('。分项按字段序列化估算，图片为 data URL 编码体积，含缩略图；不含容器开销，分项不直接相加。')}</p></>;
+}
+
+function LegacyRecoverySummary({recovery}:{recovery:BackupRecovery}) {
+  const {services}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
+  if(recovery.kind==='defaults')return <p><strong>{t('空 JSON 对象将恢复默认。','The empty JSON object will restore defaults.')}</strong>{' '}{t('确认后会替换全部任务、专注记录、森林账目和设置。','Confirming replaces all tasks, focus records, forest accounts and settings.')}</p>;
+  const omitted=Object.entries(recovery.omitted);
+  const label={default:t('使用默认值','Used default'),link:t('按关联补齐','Filled from a related field'),
+    repeat:t('折叠相同重复项','Folded identical repeat'),conflict:t('证据冲突，未选任何候选','Conflicting evidence, no candidate chosen'),
+    selectedConflict:t('仅保留符合字段约束的候选','Kept the only candidate that meets the field rules'),
+    mergedConflict:t('合并了可独立确认的分区','Merged independently verifiable sections'),
+    omittedConflict:t('无法确定唯一候选，省略此字段','Omitted this field because no unique candidate could be verified'),
+    invalid:t('无法补齐，留在原文件','Unable to repair, kept in original'),invalidField:t('无效可选字段已省略','Invalid optional field omitted'),
+    orphan:t('原关联保留，未修复','Unresolved link retained'),missing:t('缺失或不可读','Missing or unreadable'),ignored:t('未导入','Skipped')};
+  return <section className="legacy-recovery-summary"  aria-label={t('旧备份恢复报告','Legacy recovery report')}>
+    <p><strong>{t('此旧备份存在缺失或异常。请保留原文件。','This legacy backup is incomplete or has issues. Keep the original file.')}</strong></p>
+    {recovery.conflicts>0&&<p>{t(`检测到 ${recovery.conflicts} 处冲突。建议重新导出 JSON 或选择正确备份。若只剩此文件，可继续尽力恢复。`,`Found ${recovery.conflicts} conflict${recovery.conflicts===1?'':'s'}. Export a new JSON file or choose the correct backup if possible. You can continue best-effort recovery with this file.`)}</p>}
+    {recovery.preserveForest&&<p>{t('原文件的阳光结算无法确认。本次保留当前森林账目，跳过原文件中的专注和计时会话。','The file’s sunlight settlement could not be verified. This import keeps the current forest accounts and skips focus records and timer sessions from the file.')}</p>}
+    <ul>
+      {recovery.linked>0&&<li>{t(`按关联补齐 ${recovery.linked} 项。`,`Filled ${recovery.linked} fields from verified links.`)}</li>}
+      {recovery.defaulted>0&&<li>{t(`按默认值补齐或修正 ${recovery.defaulted} 项。`,`Filled or corrected ${recovery.defaulted} fields with defaults.`)}</li>}
+      {recovery.removedInvalid>0&&<li>{t(`保留记录，清除 ${recovery.removedInvalid} 个无效可选字段。`,`Kept the records and removed ${recovery.removedInvalid} invalid optional fields.`)}</li>}
+      {recovery.orphaned>0&&<li>{t(`保留 ${recovery.orphaned} 条孤立或关联冲突记录，原关联仍在。`,`Kept ${recovery.orphaned} orphaned records or records with conflicting links and retained their links.`)}</li>}
+      {recovery.missingTables.length>0&&<li>{t('缺失或不可读的数据表：','Missing or unreadable tables: ')}{recovery.missingTables.join(', ')}</li>}
+      {omitted.length>0&&<li>{t('以下记录或分区只保留在原文件中：','These records or sections remain only in the original file: ')}{omitted.map(([table,total])=>table+' ('+total+')').join(', ')}</li>}
+      {!!recovery.unknownSections&&<li>{t(`原文件另有 ${recovery.unknownSections} 条未知分区记录或内容，未导入。`,`Left ${recovery.unknownSections} unrecognized rows or sections in the original file.`)}</li>}
+      {recovery.ignoredSettings>0&&<li>{t(`不导入 ${recovery.ignoredSettings} 项未知或设备级设置。`,`Skipped ${recovery.ignoredSettings} unknown or device-specific settings.`)}</li>}
+    </ul>
+    {recovery.details.length>0&&<details>
+      <summary>{t(`查看 ${recovery.detailCount} 条字段与记录详情`,`Show ${recovery.detailCount} field and record details`)}</summary>
+      <ul>{recovery.details.map((row,index)=><li key={index}>{label[row.kind]} · <code>{row.position}</code>{row.source&&<> ← <code>{row.source}</code></>}{row.selected!==undefined?<>{' · '}{t('保留值','Kept value')} <code>{row.selected}</code></>:row.kind==='selectedConflict'?' · '+t('值已隐藏','Value hidden'):null}</li>)}</ul>
+      {recovery.detailCount>recovery.details.length&&<p>{t('这里只显示前 100 项，完整原始内容仍在源文件。','Showing the first 100 items. The original file retains the complete source.')}</p>}
+    </details>}
+  </section>;
 }

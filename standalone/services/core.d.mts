@@ -38,6 +38,13 @@ export interface BackupOptions { format?: 'json' | 'gzip'; includeWallpapers?: b
 export interface BackupInspection {
     data: BackupSnapshot; format: 'json' | 'gzip'; scope: 'full' | 'without-wallpapers'; decodedBytes: number;
 }
+export type BackupRecovery = { kind: 'defaults' } | {
+    kind: 'recovered'; defaulted: number; linked: number; removedInvalid: number;
+    missingTables: string[]; omitted: Record<string, number>; ignoredSettings: number; unknownSections?: number; orphaned: number;
+    details: { kind: 'default' | 'link' | 'repeat' | 'conflict' | 'selectedConflict' | 'omittedConflict' | 'mergedConflict' | 'invalid' | 'invalidField' | 'orphan' | 'missing' | 'ignored'; position: string; source?: string; selected?: string }[];
+    detailCount: number; conflicts: number; preserveForest: boolean;
+};
+export interface LegacyImportInspection extends BackupInspection { recovery?: BackupRecovery }
 export interface EncodedBackup {
     data: BackupSnapshot; bytes: Uint8Array; rawBytes: number; size: number;
     format: 'json' | 'gzip'; fallback: boolean; extension: '.json' | '.json.gz';
@@ -177,6 +184,8 @@ export interface CoreServices {
         readonly maxBytes: number;
         export(options?: BackupOptions): Promise<EncodedBackup>;
         inspect(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupInspection>;
+        inspectImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<LegacyImportInspection>;
+        restoreImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupSnapshot>;
         reset(): Promise<BackupSnapshot>;
         restore(input: string | Blob | ArrayBuffer | ArrayBufferView, options?: { backup?: boolean }): Promise<BackupSnapshot>;
     };

@@ -499,6 +499,11 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 const backup = await snapshotUnlocked(operation);
                 fault('pre-import-snapshot');
                 if (options.backup !== false) await download(backup, 'FocusTodo-pre-import-backup');
+                if (options.preserveForest) {
+                    for (const key of ['FocusTodo.forestState', 'Sunlight', 'LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward']) {
+                        if (Object.hasOwn(backup.localStorage, key)) target.localStorage[key] = backup.localStorage[key];
+                    }
+                }
                 const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup };
                 await replaceRows(db, target, journal, operation, 'settings');
                 fault('replacement-committed');
@@ -521,7 +526,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             }
         }));
     }
-    async function reset() {
+    function defaultBackup() {
         const empty = { meta: { app: 'FocusTodo', exportVersion: 2, dbVersion: 3 }, indexedDB: {}, localStorage: {} };
         BASE.forEach(name => { empty.indexedDB[name] = []; });
         empty.indexedDB.Project = defaultProjects();
@@ -533,7 +538,10 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         empty.localStorage['cookie.PID'] = 'local-' + randomUUID();
         empty.localStorage['cookie.UID'] = 'local-' + randomUUID();
         empty.localStorage.Portrait = 'img/header-portrait.png';
-        return replace(empty, { backup: true });
+        return empty;
+    }
+    async function reset() {
+        return replace(defaultBackup(), { backup: true });
     }
     async function timerAction(action, now) {
         return exclusive(async () => {
@@ -741,7 +749,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         // include the maintenance/journal check in their committing transaction.
         read: initialized(read), write: initialized(calendarWrite),
         timerAction: initialized(timerAction), session: initialized(session),
-        replace: initialized(replace), reset: initialized(reset), putPomodoro: initialized(putPomodoro),
+        replace: initialized(replace), reset: initialized(reset), defaultBackup, putPomodoro: initialized(putPomodoro),
         createCalendarTask: initialized(createCalendarTask), putSchedule: initialized(putSchedule),
         themeStorageOperation: initialized(themeStorageOperation),
         snapshot: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked()))),

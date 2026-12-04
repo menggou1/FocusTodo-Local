@@ -2,6 +2,7 @@ import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
 import { createV3Backup } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
+import { prepareLegacyRecovery } from './legacy-recovery.mjs';
 import { createThemeJournal } from './theme-journal.mjs';
 import { createScopedStorage, dataDatabaseName, dataStoragePrefix } from './scoped-storage.mjs';
 import { createTimerService } from './timer.mjs';
@@ -119,6 +120,31 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
     const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate });
+    async function inspectImport(input) {
+        const t = (zh, en) => language.locale.startsWith('zh') ? zh : en;
+        let decoded;
+        try { decoded = await codec.decodeDocument(input, { inspectLegacyKeys: true }); }
+        catch (error) {
+            if (error.code === 'legacy-depth') throw new Error(t('备份结构嵌套过深。', 'The backup is nested too deeply.'));
+            throw error;
+        }
+        const prepared = prepareLegacyRecovery(decoded.data, {
+            defaultBackup: data.defaultBackup, defaultProjects: data.defaultProjects,
+            validate: data.validate, translate: t, repeated: decoded.repeated,
+        });
+        return { data: prepared.data, recovery: prepared.recovery, format: decoded.format,
+            decodedBytes: decoded.decodedBytes, scope: prepared.data.meta.scope ?? 'full' };
+    }
+
+    async function restorePrepared(prepared, options) {
+        wallpaper.cancel(); network.cancel(); audio?.suspend();
+        try {
+            const backup = await data.replace(prepared, options);
+            await refresh();
+            return backup;
+        } finally { if (!data.maintenance && !halted) audio?.resume(); }
+    }
+
     return Object.freeze({
         inspectLocalRecords: data.inspectLocalRecords,
         inspectStoredImages: () => measureStoredImages(() => storage.getItem('Portrait'), wallpaper.read),
@@ -147,8 +173,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         backup: Object.freeze({ maxBytes: codec.MAX_BYTES, export: async options => codec.encode(await data.snapshot(), options),
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
-            async restore(input, options) { const decoded = await codec.decode(input); wallpaper.cancel(); network.cancel(); audio?.suspend();
-                try { const backup = await data.replace(decoded.data, options); await refresh(); return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
+            inspectImport,
+            async restoreImport(input) {
+                const prepared = await inspectImport(input);
+                return restorePrepared(prepared.data, { backup: true, preserveForest: prepared.recovery?.preserveForest === true });
+            },
+            async restore(input, options) { return restorePrepared((await codec.decode(input)).data, options); },
         }),
         dispose,
     });
