@@ -227,7 +227,16 @@ function snapshot(page){return page.evaluate(async()=>{
    const open=()=>page.locator('[data-view=forest]').click();
    const current=()=>forest.locator('.legacy-forest-level-top strong');
    const waitPaint=fragment=>page.waitForFunction(value=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(value),fragment);
-   await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
+   // The header can initialize the ledger before the asynchronous daily check-in.
+   // Complete the day's startup writes before seeding a balance 1 g below a level.
+   await page.clock.setFixedTime(new Date());
+   await open();
+   await page.waitForFunction(key=>{
+    const ledger=JSON.parse(localStorage.getItem(key)),now=new Date();
+    const today=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
+    return ledger?.calendar?.[today]==='real'&&!!ledger.achievements;
+   },ledgerKey);
+   await closePage(page);await forest.waitFor({state:'detached'});
    async function seed(balance,id){
     await page.evaluate(async({ledgerKey,balance,id})=>{
      const ledger=JSON.parse(localStorage.getItem(ledgerKey));
@@ -246,6 +255,8 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.reload();await ready(page);await open();
    }
    await seed(1599,'stage-automatic-focus');
+   await current().getByText('LV.2',{exact:true}).waitFor();
+   assert.equal(await pick.inputValue(),'auto');
    await forest.getByRole('combobox',{name:'Forest background'}).selectOption('creek-dusk');
    await waitPaint('forest-scene-creek-dusk-1-');
    await forest.getByRole('button',{name:'Collect all (2 g)',exact:true}).click();
