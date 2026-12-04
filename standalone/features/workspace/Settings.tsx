@@ -164,7 +164,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {tab==='appearance'&&wallpaperFile&&<WallpaperCrop file={wallpaperFile} close={()=>setWallpaperFile(null)}/>}
   {checking&&<LocalDataCheck close={()=>setChecking(false)}/>}
   {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)}/>}
-  {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)}/>}
+  {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+modal} title={lt(modal==='export'?'导出数据备份':modal==='restore'?'导入数据备份':'删除本地数据')} close={()=>setModal(null)}>{dismiss=>{
   const scrollable=modal==='restore'||modal==='export';

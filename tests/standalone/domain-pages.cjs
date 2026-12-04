@@ -919,7 +919,8 @@ function snapshot(page){return page.evaluate(async()=>{
     await pick(archive);await unlock(phrase);
     await summary.getByRole('row',{name:'Tasks 1'}).waitFor();
     await summary.getByRole('row',{name:'Image entries 4'}).waitFor();
-    assert.equal(await dialog.getByRole('button',{name:/restore|import data/i}).count(),0);
+    await dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).waitFor();
+    assert.deepEqual(await snapshot(p),near,'Unlocking makes no writes');
     assert(!(await summary.innerText()).includes('Synthetic v3 task'));
     await file.evaluate(el=>el.dispatchEvent(new Event('cancel',{bubbles:true})));
     await summary.waitFor();

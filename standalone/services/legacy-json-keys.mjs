@@ -41,7 +41,7 @@ function fieldEvidence(path, value) {
     return false;
 }
 
-export function readLegacyJson(text) {
+export function readLegacyJson(text, { strict = false } = {}) {
     let i = 0;
     const details = [];
     let total = 0, conflicts = 0, uncertainLedger = false;
@@ -103,7 +103,9 @@ export function readLegacyJson(text) {
             if (!scalar.test(text)) invalid();
             const start = i;
             i = scalar.lastIndex;
-            return JSON.parse(text.slice(start, i));
+            const value = JSON.parse(text.slice(start, i));
+            if (strict && typeof value === 'number' && !Number.isFinite(value)) invalid();
+            return value;
         }
         const object = text[i++] === '{', end = object ? '}' : ']';
         const fields = new Map(), array = [];
@@ -113,6 +115,7 @@ export function readLegacyJson(text) {
             skip();
             if (object && text[i] !== '"') invalid();
             const key = object ? readString() : index, child = [...path, key];
+            if (strict && ['__proto__', 'prototype', 'constructor'].includes(key)) invalid();
             if (object) {
                 skip();
                 if (text[i++] !== ':') invalid();
@@ -122,6 +125,7 @@ export function readLegacyJson(text) {
             if (object) {
                 const field = fields.get(key);
                 if (!field) fields.set(key, { candidates: [{ start, end: i, value }], saturated: false });
+                else if (strict) invalid();
                 else if (!field.saturated) {
                     if (field.candidates.some(prior => prior.end - prior.start === i - start &&
                         text.slice(prior.start, prior.end) === text.slice(start, i))) tell('repeat', child);

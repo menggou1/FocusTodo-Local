@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { webcrypto } = require('node:crypto');
-const { createHarness } = require('./core-helpers.cjs');
+const { createApplication, createHarness } = require('./core-helpers.cjs');
 
 const phrase = 'synthetic backup passphrase';
 
@@ -48,11 +48,11 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
     const key = await webcrypto.subtle.deriveKey({
         name: 'PBKDF2', salt: header.subarray(10, 26), hash: 'SHA-256', iterations: 600000,
     }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
-    async function seal(value) {
+    async function seal(value, raw = JSON.stringify(value)) {
         webcrypto.getRandomValues(header.subarray(26));
         const ciphertext = await webcrypto.subtle.encrypt({
             name: 'AES-GCM', iv: header.subarray(26), additionalData: header,
-        }, key, Buffer.from(JSON.stringify(value)));
+        }, key, Buffer.from(raw));
         return new Blob([header, ciphertext]);
     }
 
@@ -64,10 +64,80 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
         value => { value.localStorage.UnreviewedSetting = 'unexpected'; },
         value => { value.localStorage.Theme = 'custom_missing'; },
         value => { value.localStorage.Portrait = 'data:image/png;base64,not-base64!'; },
+        value => { value.localStorage.Portrait = 'data:image/png;base64,AAAA'; },
         value => { value.indexedDB.Task.push({ id: 'task-1', state: 0, projectId: 'missing' }); },
+        value => { value.indexedDB.Subtask.push({ id: 'child', state: 0, taskId: 'missing' }); },
+        value => { value.indexedDB.Schedule.push({ id: 'schedule', endDate: 1, interval: 0 }); },
+        value => { value.localStorage['FocusTodo.forestState'] = '{"version":2,"fields":{"Sunlight":"3"},"awarded":0,"log":{}}'; },
     ]) {
         const malformed = structuredClone(payload);
         mutate(malformed);
         await assert.rejects(codec.inspect(await seal(malformed), phrase), { code: 'v3-content' });
     }
+    const json = JSON.stringify(payload);
+    for (const raw of [
+        json.replace('"schema":3', '"schema":3,"schema":3'),
+        json.replace('"schema":3', '"schema":3,"\\u0073chema":3'),
+        json.replace('"localStorage":{}', '"localStorage":{"WorkInterval":"1200","WorkInterval":"1800"}'),
+        json.replace('"localStorage":{}', '"localStorage":{"WorkInterval":1e999}'),
+    ]) {
+        await assert.rejects(codec.open(await seal(payload, raw), phrase), { code: 'v3-content' });
+    }
+});
+
+
+test('prepared V3 restore binds the authenticated candidate and protects both timer sessions', async t => {
+    const sender = await createApplication({ application: { backupCrypto: webcrypto } });
+    const recipient = await createApplication({ application: { backupCrypto: webcrypto } });
+    t.after(sender.dispose); t.after(recipient.dispose);
+    await sender.app.business.command({ type: 'addTask', values: { name: 'Authenticated task' } });
+    await sender.app.timer.command({ type: 'start', sessionId: 'incoming-session' });
+    const archive = await sender.app.backupV3.export(phrase);
+    let reads = 0;
+    const file = { size: archive.size, arrayBuffer() { assert.equal(++reads, 1); return archive.arrayBuffer(); } };
+    const preview = await recipient.app.backupV3.prepareRestore(file, phrase);
+    assert.deepEqual(Object.keys(preview), ['summary', 'restore']);
+    assert(Object.isFrozen(preview.summary.counts));
+    assert.equal(preview.summary.counts.Task, 1);
+    assert.equal(recipient.backups.length, 0);
+    await recipient.app.timer.command({ type: 'start', sessionId: 'current-session' });
+    await assert.rejects(preview.restore(), { code: 'v3-active-timer' });
+    assert.equal(recipient.backups.length, 0);
+    assert.equal((await recipient.app.repository.session()).sessionId, 'current-session');
+    await recipient.app.timer.command({ type: 'stop' });
+    await preview.restore();
+    assert.equal(reads, 1);
+    assert.equal(recipient.backups.length, 1);
+    assert.equal(recipient.app.business.getSnapshot().tasks[0].name, 'Authenticated task');
+    const timer = await recipient.app.repository.session();
+    assert.equal(timer.sessionId, 'incoming-session');
+    assert.equal(timer.state, 'recovery');
+    assert.equal(timer.pendingRecovery.source, 'import');
+    await assert.rejects(preview.restore(), { code: 'conflict' });
+    assert.equal(recipient.backups.length, 1);
+});
+
+test('V3 interruption resumes the existing durable restore journal after reopening', async t => {
+    const sender = await createApplication({ application: { backupCrypto: webcrypto } });
+    const target = await createApplication({ application: { backupCrypto: webcrypto, fault(point) {
+        if (point === 'replacement-committed') throw new Error('Synthetic interruption');
+    } } });
+    t.after(sender.dispose); t.after(target.dispose);
+    await sender.app.business.command({ type: 'addTask', values: { name: 'Recovered V3 task' } });
+    await sender.app.settings.set('workInterval', 900);
+    await target.app.business.command({ type: 'addTask', values: { name: 'Pre-restore task' } });
+    const archive = await sender.app.backupV3.export(phrase);
+    const preview = await target.app.backupV3.prepareRestore(archive, phrase);
+    await assert.rejects(preview.restore(), { message: 'Synthetic interruption', recoveryRequired: true });
+    assert.equal(target.backups.length, 1);
+    assert.equal(target.backups[0].indexedDB.Task[0].name, 'Pre-restore task');
+    assert.equal(target.app.repository.maintenance, true);
+    await assert.rejects(preview.restore(), { code: 'conflict' });
+    target.dispose();
+    const reopened = await createApplication({ storage: target.physicalStorage, indexedDB: target.indexedDB,
+        application: { backupCrypto: webcrypto } });
+    t.after(reopened.dispose);
+    assert.equal(reopened.app.business.getSnapshot().tasks[0].name, 'Recovered V3 task');
+    assert.equal(reopened.app.settings.getSnapshot().workInterval, 900);
+    assert.equal(reopened.app.repository.maintenance, false);
 });

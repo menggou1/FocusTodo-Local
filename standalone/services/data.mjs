@@ -483,11 +483,19 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             const db = await open();
             await recoverLocked(db, lease);
             const operation = { operationId: randomUUID(), ownerId, lease };
-            await transaction(db, ['LocalMeta'], 'readwrite', (tx, done, fail) => {
+            const stores = options.requireIdleTimer ? ['LocalMeta', 'TimerSession'] : ['LocalMeta'];
+            await transaction(db, stores, 'readwrite', (tx, done, fail) => {
                 const meta = tx.objectStore('LocalMeta'), request = meta.getAll();
                 request.onsuccess = () => {
                     if (request.result.some(row => ['maintenance', 'settings-journal'].includes(row.id))) { fail(new Error(translate('存在待恢复的数据维护，请刷新。'))); return; }
-                    meta.put({ id: 'maintenance', operationId: operation.operationId, ownerId, phase: 'snapshot', startedAt: clockNow() });
+                    const mark = () => meta.put({ id: 'maintenance', operationId: operation.operationId, ownerId, phase: 'snapshot', startedAt: clockNow() });
+                    if (!options.requireIdleTimer) { mark(); return; }
+                    const timer = tx.objectStore('TimerSession').get('active');
+                    timer.onsuccess = () => {
+                        if (timer.result && timer.result.state !== 'initial') {
+                            fail(new ServiceError('v3-active-timer', 'End the current timer session before restoring a V3 backup.'));
+                        } else mark();
+                    };
                 };
             });
             localOperation = operation; maintenance = true;

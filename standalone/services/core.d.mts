@@ -45,6 +45,12 @@ export type BackupRecovery = { kind: 'defaults' } | {
     detailCount: number; conflicts: number; preserveForest: boolean;
 };
 export interface LegacyImportInspection extends BackupInspection { recovery?: BackupRecovery }
+export interface V3BackupSummary {
+    created: string; counts: Readonly<Record<string, number>>; settings: number; images: number; bytes: number;
+    resources: Readonly<{avatars: number; backgrounds: number; originals: number; thumbnails: number}>;
+    forest: Readonly<{entries: number; pending: number}>;
+}
+export interface V3BackupPreview { readonly summary: V3BackupSummary; restore(): Promise<void> }
 export interface EncodedBackup {
     data: BackupSnapshot; bytes: Uint8Array; rawBytes: number; size: number;
     format: 'json' | 'gzip'; fallback: boolean; extension: '.json' | '.json.gz';
@@ -178,7 +184,8 @@ export interface CoreServices {
     readonly backupV3: {
         readonly supported: boolean; readonly maxBytes: number;
         export(passphrase: string): Promise<Blob>;
-        inspect(file: Blob, passphrase: string): Promise<{created: string; counts: Record<string, number>; settings: number; images: number; bytes: number}>;
+        inspect(file: Blob, passphrase: string): Promise<V3BackupSummary>;
+        prepareRestore(file: Blob, passphrase: string): Promise<V3BackupPreview>;
     };
     readonly backup: {
         readonly maxBytes: number;

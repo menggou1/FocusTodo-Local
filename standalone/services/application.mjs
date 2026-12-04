@@ -136,10 +136,11 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             decodedBytes: decoded.decodedBytes, scope: prepared.data.meta.scope ?? 'full' };
     }
 
-    async function restorePrepared(prepared, options) {
+    async function restorePrepared(prepared, options, didCommit) {
         wallpaper.cancel(); network.cancel(); audio?.suspend();
         try {
             const backup = await data.replace(prepared, options);
+            didCommit?.();
             await refresh();
             return backup;
         } finally { if (!data.maintenance && !halted) audio?.resume(); }
@@ -169,7 +170,24 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
-            export: async passphrase => v3.encode(await data.snapshotForInspection(), passphrase), inspect: v3.inspect }),
+            export: async passphrase => v3.encode(await data.snapshotForInspection(), passphrase), inspect: v3.inspect,
+            async prepareRestore(file, passphrase) {
+                let { data: candidate, summary } = await v3.open(file, passphrase);
+                let restoring = false;
+                return Object.freeze({ summary, async restore() {
+                    invariant(candidate && !restoring, 'Backup preview is no longer available', 'conflict');
+                    restoring = true;
+                    try {
+                        await restorePrepared(candidate, { backup: true, requireIdleTimer: true }, () => { candidate = undefined; });
+                    } catch (error) {
+                        if (data.maintenance || !candidate) {
+                            candidate = undefined;
+                            error.recoveryRequired = true;
+                        }
+                        throw error;
+                    } finally { restoring = false; }
+                } });
+            } }),
         backup: Object.freeze({ maxBytes: codec.MAX_BYTES, export: async options => codec.encode(await data.snapshot(), options),
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
