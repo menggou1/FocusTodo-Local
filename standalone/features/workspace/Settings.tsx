@@ -2,6 +2,7 @@ import { SettingsResults } from './SettingsSearch';
 import { LocalDataCheck } from './LocalDataCheck';
 import { MigrationStorageCheck } from './MigrationStorageCheck';
 import { HistoricalBackupCheck } from './HistoricalBackupCheck';
+import { V3BackupDialog } from './V3BackupDialog';
 import { Avatar } from './Avatar';
 import { AvatarCrop } from './AvatarCrop';
 import { WallpaperCrop } from './WallpaperCrop';
@@ -71,6 +72,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
+  const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
   const accountButtons=<><button type="button" onClick={()=>openBackup('export')}>{t('导出数据','Export data')}</button><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')}>{t('导入数据','Import data')}</button></>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
@@ -104,7 +106,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     <button type="button" disabled={busy||blocked} onClick={()=>avatarInput.current?.click()}>{legacy('usr_upload')}</button>
     <input ref={avatarInput} type="file" hidden accept="image/png,image/jpeg,image/gif" aria-label={legacy('usr_portrait')} disabled={busy||blocked} onChange={event=>{
       const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)setAvatarFile(file);
-    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-actions">{accountButtons}</div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t('迁移前空间预检','Migration storage check')}</button></div></div></>}
+    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-actions">{accountButtons}</div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载 V3 加密备份','Download encrypted V3 backup')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 加密备份','Inspect encrypted V3 backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t('迁移前空间预检','Migration storage check')}</button></div></div></>}
     {tab==='about'&&<section className="legacy-about" aria-label={labels.about}>
       <div className="legacy-account-row">
         <span>{t('版本','Version')}</span>
@@ -162,6 +164,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {tab==='appearance'&&wallpaperFile&&<WallpaperCrop file={wallpaperFile} close={()=>setWallpaperFile(null)}/>}
   {checking&&<LocalDataCheck close={()=>setChecking(false)}/>}
   {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)}/>}
+  {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+modal} title={lt(modal==='export'?'导出数据备份':modal==='restore'?'导入数据备份':'删除本地数据')} close={()=>setModal(null)}>{dismiss=>{
   const scrollable=modal==='restore'||modal==='export';

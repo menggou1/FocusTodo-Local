@@ -804,6 +804,134 @@ function snapshot(page){return page.evaluate(async()=>{
    });
    assert.equal(downloads,0);
   });
+  await run(browser,engine,'encrypted V3 backup downloads and unlocks in an isolated profile',async({page})=>{
+   const phrase='synthetic independent passphrase';
+   const prefix='FocusTodoStandalone.data.';
+   const fixture=await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=4;c.height=3;
+    const ctx=c.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,4,3);
+    return {original:c.toDataURL(),crop:c.toDataURL('image/jpeg'),thumb:c.toDataURL('image/webp')};
+   });
+   await page.evaluate(({fixture,prefix})=>{
+    localStorage.setItem(prefix+'Portrait',fixture.original);
+    localStorage.setItem(prefix+'Theme','custom_test');
+    localStorage.setItem(prefix+'lexible-active-custom-theme','custom_test');
+    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_test:{
+     dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original
+    }}));
+   },{fixture,prefix});
+   await page.reload();await ready(page);await add(page,'Synthetic v3 task');
+   await page.waitForFunction(key=>!!localStorage.getItem(key),prefix+'FocusTodo.forestState');
+   const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+   await openAccount(page);
+   await page.setViewportSize({width:375,height:720});
+   const before=await snapshot(page);
+   const exportTitle='Download encrypted V3 backup';
+   await page.getByRole('button',{name:exportTitle,exact:true}).click();
+   const exporter=page.getByRole('dialog',{name:exportTitle,exact:true});
+   const fill=async (dialog,secret)=>dialog.getByLabel('Backup passphrase',{exact:true}).fill(secret);
+   await fill(exporter,phrase);await exporter.getByLabel('Confirm passphrase').fill(phrase+'!');
+   await exporter.getByRole('button',{name:'Encrypt and download'}).click();
+   await exporter.getByRole('alert').getByText(/do not match/).waitFor();
+   const download=async()=>{
+    await fill(exporter,phrase);await exporter.getByLabel('Confirm passphrase').fill(phrase);
+    const [result]=await Promise.all([page.waitForEvent('download'),exporter.getByRole('button',{name:'Encrypt and download'}).click()]);
+    assert.match(result.suggestedFilename(),/\.ftbackup$/);
+    return fs.readFileSync(await result.path());
+   };
+   await page.screenshot({path:path.join(evidence,engine+'-v3-export-light-375.png')});
+   const archive=await download(),second=await download();
+   assert.equal(archive.subarray(0,8).toString(),'FTBACKUP');
+   assert(!archive.includes(Buffer.from(phrase)));assert(!archive.includes(Buffer.from('Synthetic v3 task')));
+   assert.notDeepEqual(archive.subarray(10,26),second.subarray(10,26));
+   assert.notDeepEqual(archive.subarray(26,38),second.subarray(26,38));
+   await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
+   assert.deepEqual(await snapshot(page),before);
+
+   // Close the dialog while real encryption is in flight. Completion must
+   // not start a download during the closing animation or after unmount.
+   await page.evaluate(()=>{
+    const original=SubtleCrypto.prototype.encrypt;
+    SubtleCrypto.prototype.encrypt=async function(...args){
+     const sealed=await original.apply(this,args);
+     await new Promise(resolve=>{window.releaseBackupEncryption=resolve});
+     SubtleCrypto.prototype.encrypt=original;
+     return sealed;
+    };
+   });
+   await page.getByRole('button',{name:exportTitle,exact:true}).click();
+   let closedDownloads=0;
+   page.on('download',()=>closedDownloads++);
+   await fill(exporter,phrase);await exporter.getByLabel('Confirm passphrase').fill(phrase);
+   await exporter.getByRole('button',{name:'Encrypt and download'}).click();
+   await page.waitForFunction(()=>typeof window.releaseBackupEncryption==='function');
+   await page.keyboard.press('Escape');
+   await page.evaluate(()=>window.releaseBackupEncryption());
+   await exporter.waitFor({state:'detached'});
+   assert.equal(closedDownloads,0);
+   assert.deepEqual(await snapshot(page),before);
+
+   const material=await crypto.subtle.importKey('raw',Buffer.from(phrase),'PBKDF2',false,['deriveKey']);
+   const key=await crypto.subtle.deriveKey({name:'PBKDF2',hash:'SHA-256',salt:archive.subarray(10,26),iterations:600000},
+    material,{name:'AES-GCM',length:256},false,['decrypt']);
+   const raw=await crypto.subtle.decrypt({name:'AES-GCM',iv:archive.subarray(26,38),additionalData:archive.subarray(0,38)},key,archive.subarray(38));
+   const payload=JSON.parse(Buffer.from(raw).toString());
+   assert.equal(payload.indexedDB.Task.length,1);assert.equal(payload.indexedDB.Task[0].name,'Synthetic v3 task');
+   assert.equal(payload.localStorage.Portrait,fixture.original);
+   assert.equal(payload.localStorage['FocusTodo.forestState'],before.settings[prefix+'FocusTodo.forestState']);
+   assert.deepEqual(JSON.parse(payload.localStorage['lexible-custom-themes']).custom_test,
+    {dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original});
+   assert(!('cookie.JSESSIONID' in payload.localStorage));
+
+   const fresh=await contextFor(browser,origin,{locale:'en',colorScheme:'dark',viewport:{width:375,height:720}});
+   try{
+    const p=fresh.page;
+    await p.goto(url);await ready(p);await openAccount(p);
+    const near=await snapshot(p);
+    const title='Inspect encrypted V3 backup';
+    await p.getByRole('button',{name:title,exact:true}).click();
+    const dialog=p.getByRole('dialog',{name:title,exact:true});
+    const summary=dialog.getByRole('region',{name:'Unlocked backup summary'});
+    const file=dialog.getByLabel('V3 file',{exact:true});
+    p.on('filechooser',()=>{});
+    const pick=async source=>{
+     const [chooser]=await Promise.all([p.waitForEvent('filechooser'),dialog.getByRole('button',{name:'Choose V3 file'}).click()]);
+     await chooser.setFiles(Buffer.isBuffer(source)?{name:'synthetic.ftbackup',mimeType:'application/octet-stream',buffer:source}:source);
+    };
+    const unlock=async secret=>{
+     await fill(dialog,secret);
+     await dialog.getByRole('button',{name:'Unlock and inspect'}).click();
+    };
+    await pick(archive);await unlock('wrong synthetic phrase');
+    await dialog.getByRole('alert').getByText(/Could not unlock/).waitFor();assert.equal(await summary.count(),0);
+    const modified=Buffer.from(archive);modified[modified.length-1]^=1;
+    await pick(modified);await unlock(phrase);
+    await dialog.getByRole('alert').getByText(/Could not unlock/).waitFor();assert.equal(await summary.count(),0);
+    await pick(archive.subarray(0,35));await unlock(phrase);
+    await dialog.getByRole('alert').getByText(/truncated/).waitFor();assert.equal(await summary.count(),0);
+    const oversized=path.join(evidence,engine+'-v3-over-limit.ftbackup');
+    try{
+     fs.closeSync(fs.openSync(oversized,'w'));fs.truncateSync(oversized,32*1024*1024+1);
+     await pick(oversized);
+     await dialog.getByRole('alert').getByText(/32 MiB/).waitFor();
+     assert(await dialog.getByRole('button',{name:'Unlock and inspect'}).isDisabled());
+    }finally{if(fs.existsSync(oversized))fs.unlinkSync(oversized)}
+    await pick(archive);await unlock(phrase);
+    await summary.getByRole('row',{name:'Tasks 1'}).waitFor();
+    await summary.getByRole('row',{name:'Image entries 4'}).waitFor();
+    assert.equal(await dialog.getByRole('button',{name:/restore|import data/i}).count(),0);
+    assert(!(await summary.innerText()).includes('Synthetic v3 task'));
+    await file.evaluate(el=>el.dispatchEvent(new Event('cancel',{bubbles:true})));
+    await summary.waitFor();
+    assert(await dialog.evaluate(el=>{
+     const r=el.getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1;
+    }));
+    await p.screenshot({path:path.join(evidence,engine+'-v3-inspect-dark-375.png')});
+    await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await snapshot(p),near);
+    assert.deepEqual(fresh.external,[]);assert.deepEqual(fresh.errors,[]);
+   }finally{await fresh.context.close()}
+  });
   await run(browser,engine,'historical backup check validates V1 and V2 without restoring',async({page})=>{
    // Keep interception enabled for this page instead of toggling Firefox's
    // file chooser subscription between successive button activations.

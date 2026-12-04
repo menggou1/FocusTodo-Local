@@ -1,5 +1,6 @@
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
+import { createV3Backup } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { createThemeJournal } from './theme-journal.mjs';
 import { createScopedStorage, dataDatabaseName, dataStoragePrefix } from './scoped-storage.mjs';
@@ -22,7 +23,7 @@ import releaseConfig from '../../release.json' with { type: 'json' };
 /** Frozen C contracts; browser resources/lifecycle are injected at the edge. */
 export async function createCoreServices({ storage: physicalStorage, indexedDB, now, randomUUID, random,
     appVersion, databaseName = dataDatabaseName, storagePrefix = dataStoragePrefix, releaseConfig: metadataSource = releaseConfig, encodeBase64, decodeBase64 = value => decodeURIComponent(escape(atob(value))),
-    compression, locks, channel, saveBackup, translate, languages = ['en'],
+    compression, backupCrypto, locks, channel, saveBackup, translate, languages = ['en'],
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
@@ -117,6 +118,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         };
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
+    const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate });
     return Object.freeze({
         inspectLocalRecords: data.inspectLocalRecords,
         inspectStoredImages: () => measureStoredImages(() => storage.getItem('Portrait'), wallpaper.read),
@@ -140,6 +142,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return timer.command({ type: timer.getSnapshot()?.taskId === taskId && timer.getSnapshot()?.subtaskId === subtaskId ? 'start' : 'switchTask', taskId, subtaskId, mode,
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
+        backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
+            export: async passphrase => v3.encode(await data.snapshotForInspection(), passphrase), inspect: v3.inspect }),
         backup: Object.freeze({ maxBytes: codec.MAX_BYTES, export: async options => codec.encode(await data.snapshot(), options),
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },

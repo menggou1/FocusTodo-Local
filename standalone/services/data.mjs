@@ -256,8 +256,10 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             throw error;
         }
     }
-    async function snapshotUnlocked(operation) {
-        if (recoverTheme) recoverTheme();
+    async function snapshotUnlocked(operation, readOnly = false) {
+        if (readOnly) {
+            if (localStorage.getItem('FocusTodo.themeJournal') !== null) throw new Error(translate('主题设置有待恢复，请刷新后重试。'));
+        } else if (recoverTheme) recoverTheme();
         const db = await open();
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
             const result = {}; let remaining = DATA.length;
@@ -743,6 +745,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         createCalendarTask: initialized(createCalendarTask), putSchedule: initialized(putSchedule),
         themeStorageOperation: initialized(themeStorageOperation),
         snapshot: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked()))),
+        snapshotForInspection: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked(undefined, true)))),
         get maintenance() { return maintenance || invalidated || disposed; },
         dispose() {
             disposed = true; maintenance = true;

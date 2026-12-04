@@ -59,7 +59,7 @@ export function createBrowserServices(scope: PersistenceScope) {
     return createCoreServices({
         storage: localStorage, indexedDB, now: () => Date.now(), randomUUID: () => crypto.randomUUID(), random: () => Math.random(),
         ...scope, encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
-        decodeBase64: value => decodeURIComponent(escape(atob(value))), compression: window,
+        decodeBase64: value => decodeURIComponent(escape(atob(value))), compression: window, backupCrypto: globalThis.crypto,
         locks: navigator.locks, channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel(scope.databaseName + ':services') : null,
         languages: navigator.languages, origin: location.origin, fetch: (...args) => fetch(...args),
         createAudio: file => new Audio(soundURL(file)),

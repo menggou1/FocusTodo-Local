@@ -168,6 +168,11 @@ export interface CoreServices {
         identify(value: string): {kind: 'legacy-local' | 'independent'; version: string; parts: readonly number[]} | null };
     refresh(): Promise<void>; suspend(): void; resume(): void;
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
+    readonly backupV3: {
+        readonly supported: boolean; readonly maxBytes: number;
+        export(passphrase: string): Promise<Blob>;
+        inspect(file: Blob, passphrase: string): Promise<{created: string; counts: Record<string, number>; settings: number; images: number; bytes: number}>;
+    };
     readonly backup: {
         readonly maxBytes: number;
         export(options?: BackupOptions): Promise<EncodedBackup>;
@@ -188,6 +193,7 @@ export interface CoreCapabilities {
     visible?(): boolean; focus?(): void;
     setTimeout?(callback: () => void, delay: number): unknown; clearTimeout?(handle: unknown): void;
     observe?(handlers: {refresh(): void; suspend(): void; resume(): void; visibility(): void}): () => void;
+    backupCrypto?: Crypto;
     compression?: { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
     locks?: LockManager | null; channel?: BroadcastChannel | null;
     saveBackup?(snapshot: BackupSnapshot, prefix: string): Promise<void>;

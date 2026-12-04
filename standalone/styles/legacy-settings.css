@@ -278,3 +278,6 @@
 .wallpaper-crop-dialog{width:450px}
 .wallpaper-crop-preview{width:min(360px,100%);max-height:45dvh;border-radius:6px;object-fit:contain}
 .wallpaper-crop-dialog footer button.primary{background:var(--workspace-accent);border-color:var(--workspace-accent);color:#fff}
+.v3-backup-dialog form>label{display:grid;gap:4px;margin-block:10px}
+.v3-backup-dialog input[type=password]{width:100%;min-width:0;box-sizing:border-box}
+.v3-backup-dialog form>button{border:1px solid var(--workspace-line);padding:5px 10px}
