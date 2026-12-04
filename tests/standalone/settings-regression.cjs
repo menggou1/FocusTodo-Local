@@ -33,14 +33,24 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   for(const value of ['', 'not-an-image','data:image/png;base64,AAAA']){
    await p.evaluate(({prefix,value})=>localStorage.setItem(prefix+'Portrait',value),{prefix,value});await p.reload({waitUntil:'domcontentloaded'});await p.getByTestId('app-shell').waitFor();await avatar('.workspace-avatar');await open('account');await avatar('.domain-avatar');await close();await p.locator('[data-view=forest]').click();await avatar('.legacy-forest-user>img');await p.getByTestId('close-page').click();await p.getByTestId('forest-page').waitFor({state:'hidden'});
   }
-  await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]'),importInput=p.locator('input[type=file][accept^=".json"]');
+  await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]');
+  const importButton=p.getByTestId('settings-page').getByRole('button',{name:'导入数据',exact:true});
+  async function openImportChooser(){
+   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),importButton.click()]);
+   return chooser;
+  }
   const name=p.getByTestId('settings-page').locator('input[required]');await name.fill('保留取消后的资料');
-  for(const input of [profileInput,importInput]){await input.evaluate(e=>e.dispatchEvent(new Event('cancel',{bubbles:true})));assert.equal(await p.getByTestId('settings-page').isVisible(),true);assert.equal(await name.inputValue(),'保留取消后的资料')}
+  const cancelSelection=input=>input.evaluate(e=>e.dispatchEvent(new Event('cancel',{bubbles:true})));
+  for(const cancel of [()=>cancelSelection(profileInput),async()=>cancelSelection((await openImportChooser()).element())]){
+   await cancel();
+   assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+   assert.equal(await name.inputValue(),'保留取消后的资料');
+  }
   const crop=p.getByRole('dialog',{name:'裁剪头像'});
   await profileInput.setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('invalid')});await crop.getByRole('alert').waitFor();await crop.getByRole('button',{name:'取消',exact:true}).click();await crop.waitFor({state:'detached'});assert.equal(await p.getByTestId('settings-page').isVisible(),true);
   await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await crop.locator('footer button.primary').click();await crop.waitFor({state:'detached'});await p.waitForFunction(prefix=>localStorage.getItem(prefix+'Portrait')?.startsWith('data:image/png;base64,'),prefix);assert.equal(await p.getByTestId('settings-page').isVisible(),true);
-  await importInput.setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
-  // Import a real export with an alternate avatar while keeping the same preference snapshot.
+  await (await openImportChooser()).setFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
+  // Import a real export with an alternate avatar, one supported preference and an unknown key.
   await p.getByRole('button',{name:'导出数据',exact:true}).click();
   const exporter=p.locator('.legacy-backup-export');
   await exporter.locator('input[value=json]').check();
@@ -56,10 +66,11 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   });
   assert.notEqual(backup.localStorage.Portrait,restoredAvatar);
   backup.localStorage.Portrait=restoredAvatar.replace('data:image/png;base64,','data:IMAGE/PNG;BASE64,').replace(/.{76}/g,'$&\r\n');
-  backup.localStorage.AvatarImportSentinel='preserved';
+  backup.localStorage.AutoBreak='true';
+  backup.localStorage.AvatarImportSentinel='unrecognized';
   await exporter.locator('footer button').first().click();await exporter.waitFor({state:'hidden'});
   await p.setViewportSize({width:1280,height:550});
-  await importInput.setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
+  await (await openImportChooser()).setFiles({name:'restore.backup',mimeType:'application/octet-stream',buffer:Buffer.from(JSON.stringify(backup))});
   const importTrack=restore.locator('.legacy-backup-scroll>.legacy-scroll-track');
   await importTrack.waitFor();
   const importBody=restore.locator('form');
@@ -106,7 +117,8 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   assert.equal(await p.locator('.domain-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.locator('.workspace-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'Portrait'),prefix),backup.localStorage.Portrait);
-  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AvatarImportSentinel'),prefix),'preserved');
+  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AutoBreak'),prefix),'true');
+  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AvatarImportSentinel'),prefix),null);
   await p.setViewportSize({width:1280,height:900});
   await close();await p.locator('[data-view=forest]').click();
   const forestAvatar=p.locator('.legacy-forest-user>img');
