@@ -287,19 +287,45 @@ function snapshot(page){return page.evaluate(async()=>{
    await trigger.tap();
    const list=page.getByRole('listbox');
    await list.waitFor();
-   const box=await list.boundingBox();
    assert(await list.evaluate(el=>el.scrollHeight>el.clientHeight));
    const scrolled=()=>page.waitForFunction(()=>document.querySelector('.legacy-settings-menu').scrollTop>0);
+   const trackScrollEnd=()=>list.evaluate(el=>{
+    el.removeAttribute('data-test-scroll-ended');
+    el.addEventListener('scrollend',()=>el.setAttribute('data-test-scroll-ended',''),{once:true});
+   });
+   const waitForScrollEnd=()=>page.locator('[role=listbox][data-test-scroll-ended]').waitFor();
+   await trackScrollEnd();
    await list.hover();
    await page.mouse.wheel(0,80);
+   await waitForScrollEnd();
    await scrolled();
-   await list.evaluate(el=>{el.scrollTop=0});
-   const client=await context.newCDPSession(page),x=Math.round(box.x+box.width/2);
-   await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:Math.round(box.y+box.height-12)}]});
-   for(let i=1;i<=6;i++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:Math.round(box.y+box.height-12-i*12)}]});
-   await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   // Reopen at the selected first option for an independent touch gesture.
+   await trigger.tap();await list.waitFor({state:'detached'});
+   await trigger.tap();await list.waitFor();
+   const client=await context.newCDPSession(page);
+   const last=list.getByRole('option',{name:'Snowy foothills',exact:true});
+   const pointInMenu=()=>last.evaluate(el=>{
+    const item=el.getBoundingClientRect(),menu=el.parentElement.getBoundingClientRect();
+    if(item.top<menu.top-1||item.bottom>menu.bottom+1)return null;
+    const x=Math.round(item.left+item.width/2),y=Math.round(item.top+item.height/2);
+    return el.contains(document.elementFromPoint(x,y))?{x,y}:null;
+   });
+   assert.equal(await pointInMenu(),null,'the last option starts outside the touch target area');
+   async function swipe(){
+    const box=await list.boundingBox(),x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height-12);
+    await trackScrollEnd();
+    await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
+    for(let i=1;i<=6;i++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-i*12}]});
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    // A tap during momentum can stop scrolling without clicking an option.
+    await waitForScrollEnd();
+   }
+   await swipe();
    await scrolled();
-   await list.getByRole('option',{name:'Snowy foothills',exact:true}).tap();
+   if(!await pointInMenu())await swipe();
+   const target=await pointInMenu();
+   assert(target,'touch swipes bring the final option fully into view');
+   await page.touchscreen.tap(target.x,target.y);
    await list.waitFor({state:'detached'});
    await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
    await trigger.tap();
