@@ -289,16 +289,25 @@ function snapshot(page){return page.evaluate(async()=>{
    await list.waitFor();
    assert(await list.evaluate(el=>el.scrollHeight>el.clientHeight));
    const scrolled=()=>page.waitForFunction(()=>document.querySelector('.legacy-settings-menu').scrollTop>0);
-   const trackScrollEnd=()=>list.evaluate(el=>{
-    el.removeAttribute('data-test-scroll-ended');
-    el.addEventListener('scrollend',()=>el.setAttribute('data-test-scroll-ended',''),{once:true});
-   });
-   const waitForScrollEnd=()=>page.locator('[role=listbox][data-test-scroll-ended]').waitFor();
-   await trackScrollEnd();
+   const scrollOffset=()=>list.evaluate(el=>el.scrollTop);
+   const settledOffset=()=>list.evaluate(el=>new Promise((resolve,reject)=>{
+    let offset=el.scrollTop,lastChange=performance.now(),frames=0,next;
+    const timeout=setTimeout(()=>{
+     cancelAnimationFrame(next);
+     reject(new Error(`Forest menu scroll did not settle (offset ${el.scrollTop} of ${el.scrollHeight-el.clientHeight})`));
+    },2500);
+    const sample=time=>{
+     if(el.scrollTop!==offset){offset=el.scrollTop;lastChange=time;frames=0}
+     else if(++frames>=4&&time-lastChange>=180){clearTimeout(timeout);resolve(offset);return}
+     next=requestAnimationFrame(sample);
+    };
+    next=requestAnimationFrame(sample);
+   }));
    await list.hover();
+   const beforeWheel=await scrollOffset();
    await page.mouse.wheel(0,80);
-   await waitForScrollEnd();
    await scrolled();
+   assert(await settledOffset()>beforeWheel,'the wheel moves the forest menu');
    // Reopen at the selected first option for an independent touch gesture.
    await trigger.tap();await list.waitFor({state:'detached'});
    await trigger.tap();await list.waitFor();
@@ -311,20 +320,26 @@ function snapshot(page){return page.evaluate(async()=>{
     return el.contains(document.elementFromPoint(x,y))?{x,y}:null;
    });
    assert.equal(await pointInMenu(),null,'the last option starts outside the touch target area');
-   async function swipe(){
+   const swipeOffsets=[];
+   const limit=await list.evaluate(el=>el.scrollHeight-el.clientHeight);
+   let target=null,missedSwipe=false;
+   for(let attempt=0;attempt<3&&!target;attempt++){
+    const before=await scrollOffset();
     const box=await list.boundingBox(),x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height-12);
-    await trackScrollEnd();
     await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
     for(let i=1;i<=6;i++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-i*12}]});
     await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
-    // A tap during momentum can stop scrolling without clicking an option.
-    await waitForScrollEnd();
+    // Wait for compositor movement to stop even if this gesture emits no scrollend.
+    const after=await settledOffset();
+    swipeOffsets.push({before,after});
+    target=await pointInMenu();
+    if(after>=limit-1||after<=before&&missedSwipe)break;
+    // Allow one missed gesture only while there is still room to scroll.
+    if(after<=before)missedSwipe=true;
    }
-   await swipe();
-   await scrolled();
-   if(!await pointInMenu())await swipe();
-   const target=await pointInMenu();
-   assert(target,'touch swipes bring the final option fully into view');
+   const positions=JSON.stringify({limit,swipeOffsets});
+   assert(swipeOffsets.some(({before,after})=>after>before),`real touch swipes move the list: ${positions}`);
+   assert(target,`touch swipes bring the final option fully into view: ${positions}`);
    await page.touchscreen.tap(target.x,target.y);
    await list.waitFor({state:'detached'});
    await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
