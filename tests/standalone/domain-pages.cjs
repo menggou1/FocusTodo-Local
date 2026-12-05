@@ -221,6 +221,93 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.match(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),/forest-scene-meadow-1-/);
    },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
   }
+  for(const [scheme,width,locale] of [['light',375,'en'],['dark',375,'zh-CN'],['light',1280,'en']]){
+   await run(browser,engine,'forest settings select '+scheme+' '+width,async({page})=>{
+    const zh=locale==='zh-CN',forest=page.getByTestId('forest-page');
+    const background=forest.getByRole('combobox',{name:zh?'森林背景':'Forest background'});
+    const stage=forest.getByRole('combobox',{name:zh?'底图阶段':'Background stage'});
+    const list=page.getByRole('listbox');
+    await page.locator('[data-view=forest]').click();
+    await background.click();
+    await list.waitFor();
+    assert.equal(await list.getByRole('option').count(),6);
+    const checked=list.getByRole('option',{selected:true});
+    assert.equal(await checked.innerText(),zh?'晴空原野':'Sunny meadow');
+    assert(await checked.evaluate(el=>getComputedStyle(el).backgroundImage.includes('new-task-project-selected')));
+    assert.equal(await page.locator('.legacy-settings-search').count(),0);
+    const bounds=await list.evaluate(el=>{
+      const menu=el.getBoundingClientRect(),dialog=el.closest('dialog').getBoundingClientRect();
+      const anchor=el.closest('dialog').querySelector('.forest-scene-choice select').getBoundingClientRect();
+      return {inside:menu.top>=Math.max(0,dialog.top)&&menu.bottom<=Math.min(innerHeight,dialog.bottom)&&
+        menu.left>=Math.max(0,dialog.left)&&menu.right<=Math.min(innerWidth,dialog.right),
+        up:menu.bottom<=anchor.top,down:menu.top>=anchor.bottom,width:menu.width};
+    });
+    assert(bounds.inside);
+    if(width===375)assert(bounds.up,'the narrow menu opens upward above its trigger');
+    else assert((bounds.up||bounds.down)&&bounds.width>=200);
+    await page.screenshot({path:path.join(evidence,engine+'-forest-select-'+scheme+'-'+width+'.png')});
+    await list.getByRole('option',{name:zh?'雪岭山麓':'Snowy foothills',exact:true}).click();
+    await list.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
+
+    await stage.focus();
+    await page.keyboard.press('ArrowDown');
+    const automatic=list.getByRole('option',{name:zh?'随等级变化':'Follow level',selected:true});
+    await automatic.waitFor();
+    assert(await automatic.evaluate(el=>getComputedStyle(el).backgroundImage.includes('new-task-project-selected')));
+    assert.equal(await page.locator('.legacy-settings-search').count(),0);
+    await page.screenshot({path:path.join(evidence,engine+'-forest-select-stage-'+scheme+'-'+width+'.png')});
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('ArrowDown');
+    await page.keyboard.press('Enter');
+    await list.waitFor({state:'detached'});
+    await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.stage==='2');
+    assert(await stage.evaluate(el=>el===document.activeElement));
+
+    await stage.press('Enter');
+    await list.waitFor();
+    await stage.press('Escape');
+    await list.waitFor({state:'detached'});
+    assert(await forest.isVisible());
+    assert(await stage.evaluate(el=>el===document.activeElement));
+    await stage.click();await list.waitFor();
+    await page.locator('.domain-overlay>header h1').click();
+    await list.waitFor({state:'detached'});
+    assert.equal(await stage.inputValue(),'2');
+    await page.reload();await ready(page);
+    await page.locator('[data-view=forest]').click();
+    assert.equal(await background.inputValue(),'snowy-foothills');
+    assert.equal(await stage.inputValue(),'2');
+   },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
+  }
+  if(engine==='chromium')await run(browser,engine,'forest settings select scrolls in a short touch viewport',async({page,context})=>{
+   await page.locator('[data-view=forest]').click();
+   const trigger=page.getByRole('combobox',{name:'Forest background'});
+   await trigger.evaluate(el=>el.scrollIntoView({block:'center'}));
+   await trigger.tap();
+   const list=page.getByRole('listbox');
+   await list.waitFor();
+   const box=await list.boundingBox();
+   assert(await list.evaluate(el=>el.scrollHeight>el.clientHeight));
+   const scrolled=()=>page.waitForFunction(()=>document.querySelector('.legacy-settings-menu').scrollTop>0);
+   await list.hover();
+   await page.mouse.wheel(0,80);
+   await scrolled();
+   await list.evaluate(el=>{el.scrollTop=0});
+   const client=await context.newCDPSession(page),x=Math.round(box.x+box.width/2);
+   await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y:Math.round(box.y+box.height-12)}]});
+   for(let i=1;i<=6;i++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:Math.round(box.y+box.height-12-i*12)}]});
+   await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+   await scrolled();
+   await list.getByRole('option',{name:'Snowy foothills',exact:true}).tap();
+   await list.waitFor({state:'detached'});
+   await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
+   await trigger.tap();
+   const selected=list.getByRole('option',{name:'Snowy foothills',selected:true});
+   await selected.waitFor();
+   await scrolled();
+   assert(await selected.evaluate(el=>el.getBoundingClientRect().bottom<=el.parentElement.getBoundingClientRect().bottom+1));
+  },{hasTouch:true,viewport:{width:375,height:260}});
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
    const forest=page.getByTestId('forest-page'),pick=forest.getByRole('combobox',{name:'Background stage'});

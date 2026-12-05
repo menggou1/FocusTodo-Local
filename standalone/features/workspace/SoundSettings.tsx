@@ -5,11 +5,13 @@ import { useWorkspace } from './Context';
 import { usePreferenceChanges } from './usePreferenceChanges';
 
 
+const settingsSelectWidth=200;
+
 /** Rebuilt React settings Select: old geometry, filtering, keyboard choice and blur dismissal. */
-export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;optionAction?:(value:string,label:string)=>ReactNode}) {
+export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,fitDialog=false,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;fitDialog?:boolean;optionAction?:(value:string,label:string)=>ReactNode}) {
   const select=useRef<HTMLSelectElement>(null),search=useRef<HTMLInputElement>(null),menu=useRef<HTMLDivElement>(null),scrollActive=useRef(false),id=useId();
   const options=useMemo(()=>Children.toArray(children).filter(isValidElement).map(child=>{const option=child.props as {value?:string|number;children?:string|number;disabled?:boolean;'data-search-value'?:number};return {value:String(option.value??option.children??''),label:String(option.children??''),searchValue:String(option['data-search-value']??option.value??''),disabled:!!option.disabled}}),[children]);
-  const selected=options.findIndex(option=>option.value===String(value)),[open,setOpen]=useState(false),[active,setActive]=useState(selected),[query,setQuery]=useState(''),[position,setPosition]=useState({left:0,top:0,width:200});
+  const selected=options.findIndex(option=>option.value===String(value)),[open,setOpen]=useState(false),[active,setActive]=useState(selected),[query,setQuery]=useState(''),[position,setPosition]=useState<{left:number;top:number;width:number;maxHeight?:number}>({left:0,top:0,width:settingsSelectWidth});
   const visible=useMemo(()=>open?options.map((option,index)=>({...option,index})).filter(option=>(option.label+' '+option.searchValue).toLocaleLowerCase().includes(query.toLocaleLowerCase())):[],[open,options,query]);
   // Native options stay available to accessibility and native change events.
   // Populate their DOM together, without mounting 1,500 React option fibers
@@ -21,12 +23,41 @@ export function SettingsSelect({children,value,onChange,disabled,searchable=true
     node.replaceChildren(fragment);node.value=String(value);
   },[optionKey]);
   useLayoutEffect(()=>{if(select.current)select.current.value=String(value)},[value]);
-  const reveal=()=>{if(disabled)return;const rect=select.current!.getBoundingClientRect();setPosition({left:rect.left,top:rect.bottom+8,width:rect.width});scrollActive.current=true;setActive(selected);setQuery('');setOpen(previous=>!previous)};
+  const reveal=()=>{
+    if(disabled)return;
+    const trigger=select.current!,rect=trigger.getBoundingClientRect();
+    let {left,width}=rect;
+    if(fitDialog){
+      const bounds=trigger.closest('dialog')?.getBoundingClientRect();
+      const leftLimit=Math.max(0,bounds?.left??0)+8,rightLimit=Math.min(document.documentElement.clientWidth,bounds?.right??Infinity)-8;
+      width=Math.min(Math.max(width,settingsSelectWidth),rightLimit-leftLimit);
+      left=Math.max(leftLimit,Math.min(left,rightLimit-width));
+    }
+    setPosition({left,top:rect.bottom+8,width});
+    scrollActive.current=true;setActive(selected);setQuery('');setOpen(previous=>!previous);
+  };
   const choose=(index:number)=>{const option=options[index];if(!option||option.disabled)return;select.current!.value=option.value;select.current!.dispatchEvent(new Event('change',{bubbles:true}));setOpen(false);setQuery('');select.current!.focus()};
   const keys=(event:KeyboardEvent)=>{if(event.key==='Escape'&&open){event.preventDefault();event.stopPropagation();setOpen(false);select.current?.focus()}else if(event.key==='Enter'||event.key===' '&&event.target===select.current||event.key==='F4'){event.preventDefault();if(open)choose(active);else reveal()}else if(['ArrowDown','ArrowUp','Home','End'].includes(event.key)){event.preventDefault();if(!open)reveal();else{const current=visible.findIndex(option=>option.index===active),index=event.key==='Home'?0:event.key==='End'?visible.length-1:Math.max(0,Math.min(visible.length-1,current+(event.key==='ArrowDown'?1:-1)));scrollActive.current=true;setActive(visible[index]?.index??-1)}}else if(event.key==='Tab')setOpen(false);else if(!open&&searchable&&event.key.length===1){event.preventDefault();reveal();setQuery(event.key);setActive(options.findIndex(option=>(option.label+' '+option.searchValue).toLocaleLowerCase().includes(event.key.toLocaleLowerCase())))}};
+  useLayoutEffect(()=>{
+    if(!open||!fitDialog)return;
+    const trigger=select.current!,list=menu.current!,dialog=trigger.closest('dialog');
+    const rect=trigger.getBoundingClientRect(),bounds=dialog?.getBoundingClientRect(),gap=8;
+    const topLimit=Math.max(0,bounds?.top??0)+gap;
+    const bottomLimit=Math.min(document.documentElement.clientHeight,bounds?.bottom??Infinity)-gap;
+    const below=bottomLimit-rect.bottom-gap,above=rect.top-topLimit-gap;
+    const opensUp=below<list.offsetHeight&&above>below;
+    const height=Math.min(list.offsetHeight,Math.max(0,opensUp?above:below));
+    setPosition(position=>({...position,top:opensUp?rect.top-gap-height:rect.bottom+gap,maxHeight:height}));
+    // Dismiss if the anchor moves. Scrolling the options leaves the menu open.
+    const dismiss=()=>setOpen(false);
+    const scroll=(event:Event)=>{if(event.target===document||event.target instanceof Element&&event.target.contains(trigger))dismiss()};
+    window.addEventListener('resize',dismiss);
+    document.addEventListener('scroll',scroll,true);
+    return()=>{window.removeEventListener('resize',dismiss);document.removeEventListener('scroll',scroll,true)};
+  },[open,fitDialog]);
   useEffect(()=>{if(!open)return;if(searchable)search.current?.focus();const outside=(event:PointerEvent)=>{if(!select.current?.parentElement?.contains(event.target as Node)&&!menu.current?.parentElement?.contains(event.target as Node))setOpen(false)};document.addEventListener('pointerdown',outside,true);return()=>document.removeEventListener('pointerdown',outside,true)},[open,searchable]);
-  useEffect(()=>{if(open&&scrollActive.current&&menu.current){const option=menu.current.querySelector<HTMLElement>('[data-active=true]');if(option){const top=option.offsetTop,bottom=top+option.offsetHeight,list=menu.current;if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight+option.offsetHeight/3;else if(top<list.scrollTop)list.scrollTop=Math.max(0,top-option.offsetHeight/3)}scrollActive.current=false}},[open,active]);
-  return <span className="legacy-settings-select" data-query={!!query||undefined}><select {...props} ref={select} value={value} disabled={disabled} aria-expanded={open} aria-controls={open?id:undefined} onChange={event=>{onChange?.(event);setOpen(false)}} onPointerDown={event=>{if(event.button===0)event.preventDefault()}} onClick={event=>{event.preventDefault();select.current?.focus();reveal()}} onKeyDown={keys}/>{open&&searchable&&<input ref={search} className="legacy-settings-search" aria-label={document.documentElement.lang.startsWith('zh')?'筛选选项':'Filter options'} value={query} onMouseDown={event=>{event.preventDefault();setOpen(false);select.current?.focus()}} onChange={event=>{scrollActive.current=false;setQuery(event.target.value);setActive(options.findIndex(option=>(option.label+' '+option.searchValue).toLocaleLowerCase().includes(event.target.value.toLocaleLowerCase())))}} onKeyDown={keys} style={{opacity:query?1:0}}/>}{open&&createPortal(<div className="legacy-settings-menu-surface" data-app-interaction-root style={position}><div className="legacy-settings-menu" data-selected-mark={selectedMark||undefined} ref={menu} id={id} role="listbox">{!visible.length&&<div className="legacy-settings-no-options">No options</div>}{visible.map(option=>{const action=optionAction?.(option.value,option.label),attributes={role:'option','aria-selected':String(value)===option.value,'data-active':option.index===active||undefined,onMouseMove:()=>setActive(option.index),onMouseDown:(event:React.MouseEvent)=>event.preventDefault(),onClick:()=>choose(option.index)};return action?<div {...attributes} className="legacy-settings-option" key={option.value}><span>{option.label}</span>{action}</div>:<button {...attributes} type="button" disabled={option.disabled} key={option.value}>{option.label}</button>})}</div></div>,select.current?.closest('dialog')||document.body)}</span>;
+  useEffect(()=>{if(open&&(!fitDialog||position.maxHeight!==undefined)&&scrollActive.current&&menu.current){const option=menu.current.querySelector<HTMLElement>('[data-active=true]');if(option){const top=option.offsetTop,bottom=top+option.offsetHeight,list=menu.current;if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight+option.offsetHeight/3;else if(top<list.scrollTop)list.scrollTop=Math.max(0,top-option.offsetHeight/3)}scrollActive.current=false}},[open,active,fitDialog,position.maxHeight]);
+  return <span className="legacy-settings-select" data-query={!!query||undefined}><select {...props} ref={select} value={value} disabled={disabled} aria-expanded={open} aria-controls={open?id:undefined} onChange={event=>{onChange?.(event);setOpen(false)}} onPointerDown={event=>{if(event.button===0)event.preventDefault()}} onClick={event=>{event.preventDefault();select.current?.focus();reveal()}} onKeyDown={keys}/>{open&&searchable&&<input ref={search} className="legacy-settings-search" aria-label={document.documentElement.lang.startsWith('zh')?'筛选选项':'Filter options'} value={query} onMouseDown={event=>{event.preventDefault();setOpen(false);select.current?.focus()}} onChange={event=>{scrollActive.current=false;setQuery(event.target.value);setActive(options.findIndex(option=>(option.label+' '+option.searchValue).toLocaleLowerCase().includes(event.target.value.toLocaleLowerCase())))}} onKeyDown={keys} style={{opacity:query?1:0}}/>}{open&&createPortal(<div className="legacy-settings-menu-surface" data-app-interaction-root style={{left:position.left,top:position.top,width:position.width}}><div className="legacy-settings-menu" style={fitDialog?{maxHeight:position.maxHeight,boxSizing:'border-box',overscrollBehavior:'contain'}:undefined} data-selected-mark={selectedMark||undefined} ref={menu} id={id} role="listbox">{!visible.length&&<div className="legacy-settings-no-options">No options</div>}{visible.map(option=>{const action=optionAction?.(option.value,option.label),attributes={role:'option','aria-selected':String(value)===option.value,'data-active':option.index===active||undefined,onMouseMove:()=>setActive(option.index),onMouseDown:(event:React.MouseEvent)=>event.preventDefault(),onClick:()=>choose(option.index)};return action?<div {...attributes} className="legacy-settings-option" key={option.value}><span>{option.label}</span>{action}</div>:<button {...attributes} type="button" disabled={option.disabled} key={option.value}>{option.label}</button>})}</div></div>,select.current?.closest('dialog')||document.body)}</span>;
 }
 
 const assets=import.meta.glob<string>('../../../public/img/{wn-*,setting-play}.*',{query:'?url',import:'default',eager:true});

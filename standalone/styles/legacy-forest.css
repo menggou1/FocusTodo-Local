@@ -47,7 +47,9 @@
 .forest-capacity{padding:8px 12px;background:var(--workspace-panel);border-radius:8px;font-size:13px}.forest-capacity p{margin:4px 0}.forest-tools button[aria-pressed=true]{font-weight:600;border-color:currentColor}
 
 .forest-scene-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 0 0;font-size:12px}
-.forest-scene-choice select{min-width:0;width:100%;max-width:100%;padding:5px 6px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);color:var(--workspace-text);font:inherit}
+.forest-scene-choice .legacy-settings-select{width:100%;min-width:0}
+.forest-scene-choice .legacy-settings-select>select{padding:0 30px 0 8px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel) url('../../public/img/dropdown-indicator.png') no-repeat right 6px center/20px;color:var(--workspace-text);font:inherit;appearance:none}
+.forest-scene-choice .legacy-settings-select>select:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
 .legacy-forest-user{background:#f3f8ff}
 .legacy-forest-user strong{color:#226139}
 .legacy-forest-exp span{color:#573b00;font-size:11px}

@@ -1,4 +1,5 @@
 import { Avatar } from './Avatar';
+import { SettingsSelect } from './SoundSettings';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useWorkspace } from './Context';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
@@ -154,17 +155,17 @@ export function Forest() {
  {occupied===forestRules.pendingLimit&&<p>{readyFocus?t('已满，领取成熟的专注阳光可腾出空间。','Full. Collect mature focus sunlight to free space.'):t('已满，专注阳光成熟并领取后可腾出空间。','Full. Space opens when you collect mature focus sunlight.')}</p>}
  </>}</section>
  <label className="forest-scene-choice"><span>{t('森林背景','Forest background')}</span>
-  <select value={forestScene} disabled={busy||blocked} onChange={event=>{const scene=forestSceneIds.find(id=>id===event.currentTarget.value);if(scene)void run(()=>services.settings.set('forestScene',scene))}}>
+  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('森林背景','Forest background')} value={forestScene} disabled={busy||blocked} onChange={event=>{const scene=forestSceneIds.find(id=>id===event.currentTarget.value);if(scene)void run(()=>services.settings.set('forestScene',scene))}}>
    {forestSceneIds.map(id=><option key={id} value={id}>{t(...sceneNames[id])}</option>)}
-  </select>
+  </SettingsSelect>
  </label>
  <label className="forest-scene-choice"><span>{t('底图阶段','Background stage')}</span>
-  <select value={forestStage} disabled={busy||blocked} onChange={event=>{
+  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('底图阶段','Background stage')} value={forestStage} disabled={busy||blocked} onChange={event=>{
    const mode=forestStageModes.find(value=>value===event.currentTarget.value);
    if(mode)void run(()=>services.settings.set('forestStage',mode));
   }}>
    {forestStageModes.map(mode=><option key={mode} value={mode}>{mode==='auto'?t('随等级变化','Follow level'):t('第 '+mode+' 阶段','Stage '+mode)}</option>)}
-  </select>
+  </SettingsSelect>
  </label>
  <nav className="forest-tools"><button onClick={()=>setShow('shop')}>{t('商店','Shop')}</button><button onClick={()=>setShow('log')}>{t('阳光日志','Sunlight log')}</button></nav>
  <div className="legacy-forest-activity-list">{Array.from({length:30},(_,i)=>localDay(Date.now(),-i)).map(date=><div className="legacy-forest-activity-row" key={date}><time>{date}</time><strong>{labels[calendar[date]||'missing']}</strong></div>)}</div></aside>
