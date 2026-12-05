@@ -235,17 +235,38 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.equal(await checked.innerText(),zh?'晴空原野':'Sunny meadow');
     assert(await checked.evaluate(el=>getComputedStyle(el).backgroundImage.includes('new-task-project-selected')));
     assert.equal(await page.locator('.legacy-settings-search').count(),0);
-    const bounds=await list.evaluate(el=>{
+    async function assertPlacement(){
+     await page.locator('.legacy-settings-menu[style*="max-height"]').waitFor();
+     const bounds=await list.evaluate(async el=>{
+      // Let the fitted menu and its observed scrollbar finish layout.
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       const menu=el.getBoundingClientRect(),dialog=el.closest('dialog').getBoundingClientRect();
       const anchor=el.closest('dialog').querySelector('.forest-scene-choice select').getBoundingClientRect();
+      const surface=el.parentElement.getBoundingClientRect();
       return {inside:menu.top>=Math.max(0,dialog.top)&&menu.bottom<=Math.min(innerHeight,dialog.bottom)&&
-        menu.left>=Math.max(0,dialog.left)&&menu.right<=Math.min(innerWidth,dialog.right),
-        up:menu.bottom<=anchor.top,down:menu.top>=anchor.bottom,width:menu.width};
-    });
-    assert(bounds.inside);
-    if(width===375)assert(bounds.up,'the narrow menu opens upward above its trigger');
-    else assert((bounds.up||bounds.down)&&bounds.width>=200);
+       menu.left>=Math.max(0,dialog.left)&&menu.right<=Math.min(innerWidth,dialog.right),
+       up:menu.bottom<=anchor.top,down:menu.top>=anchor.bottom,
+       renderedWidth:menu.width,surfaceWidth:surface.width,
+       layoutWidth:el.offsetWidth,configuredWidth:parseFloat(getComputedStyle(el.parentElement).width)};
+     });
+     const details=JSON.stringify(bounds);
+     assert(bounds.inside,details);
+     if(width===375)assert(bounds.up,'the narrow menu opens upward above its trigger: '+details);
+     else{
+      assert(bounds.up||bounds.down,details);
+      assert(bounds.layoutWidth>=200&&bounds.configuredWidth>=200,details);
+      assert(Math.abs(bounds.renderedWidth-bounds.surfaceWidth)<=1,details);
+     }
+    }
+    await assertPlacement();
     await page.screenshot({path:path.join(evidence,engine+'-forest-select-'+scheme+'-'+width+'.png')});
+    if(width===1280){
+     await page.setViewportSize({width:1200,height:820});
+     await list.waitFor({state:'detached'});
+     await page.locator('.domain-overlay').evaluate(el=>{el.style.zoom='0.9'});
+     await background.click();
+     await assertPlacement();
+    }
     await list.getByRole('option',{name:zh?'雪岭山麓':'Snowy foothills',exact:true}).click();
     await list.waitFor({state:'detached'});
     await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
@@ -264,9 +285,10 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.stage==='2');
     assert(await stage.evaluate(el=>el===document.activeElement));
 
-    await stage.press('Enter');
+    await stage.and(page.locator('select:not([aria-disabled=true])')).waitFor();
+    await page.keyboard.press('Enter');
     await list.waitFor();
-    await stage.press('Escape');
+    await page.keyboard.press('Escape');
     await list.waitFor({state:'detached'});
     assert(await forest.isVisible());
     assert(await stage.evaluate(el=>el===document.activeElement));
@@ -328,10 +350,13 @@ function snapshot(page){return page.evaluate(async()=>{
     const box=await list.boundingBox(),x=Math.round(box.x+box.width/2),y=Math.round(box.y+box.height-12);
     await client.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x,y}]});
     for(let i=1;i<=6;i++)await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x,y:y-i*12}]});
+    // End a drag at rest. At the scroll cap there can be no offset change even
+    // while a release with velocity would start a fling and eat the next tap.
+    const held=await settledOffset();
     await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
     // Wait for compositor movement to stop even if this gesture emits no scrollend.
     const after=await settledOffset();
-    swipeOffsets.push({before,after});
+    swipeOffsets.push({before,held,after});
     target=await pointInMenu();
     if(after>=limit-1||after<=before&&missedSwipe)break;
     // Allow one missed gesture only while there is still room to scroll.
@@ -340,7 +365,25 @@ function snapshot(page){return page.evaluate(async()=>{
    const positions=JSON.stringify({limit,swipeOffsets});
    assert(swipeOffsets.some(({before,after})=>after>before),`real touch swipes move the list: ${positions}`);
    assert(target,`touch swipes bring the final option fully into view: ${positions}`);
+   // Record the real tap. A missing click and an ignored click are different failures.
+   await last.evaluate(el=>{window.__forestTapTrace=new Promise(resolve=>{
+    const seen=[];
+    const types=['pointerdown','pointerup','pointercancel','touchend','touchcancel','click'];
+    const finish=()=>{
+     clearTimeout(timeout);
+     for(const type of types)document.removeEventListener(type,record,true);
+     resolve(seen);
+    };
+    const record=event=>{
+     seen.push({type:event.type,onOption:el.contains(event.target),trusted:event.isTrusted,touches:event.touches?.length});
+     if(event.type==='click')finish();
+    };
+    const timeout=setTimeout(finish,1500);
+    for(const type of types)document.addEventListener(type,record,true);
+   })});
    await page.touchscreen.tap(target.x,target.y);
+   const events=await page.evaluate(()=>window.__forestTapTrace);
+   assert(events.some(event=>event.type==='click'&&event.onOption&&event.trusted),JSON.stringify({target,limit,swipeOffsets,events}));
    await list.waitFor({state:'detached'});
    await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
    await trigger.tap();

@@ -155,12 +155,12 @@ export function Forest() {
  {occupied===forestRules.pendingLimit&&<p>{readyFocus?t('已满，领取成熟的专注阳光可腾出空间。','Full. Collect mature focus sunlight to free space.'):t('已满，专注阳光成熟并领取后可腾出空间。','Full. Space opens when you collect mature focus sunlight.')}</p>}
  </>}</section>
  <label className="forest-scene-choice"><span>{t('森林背景','Forest background')}</span>
-  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('森林背景','Forest background')} value={forestScene} disabled={busy||blocked} onChange={event=>{const scene=forestSceneIds.find(id=>id===event.currentTarget.value);if(scene)void run(()=>services.settings.set('forestScene',scene))}}>
+  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('森林背景','Forest background')} value={forestScene} disabled={blocked} aria-disabled={busy||undefined} onChange={event=>{const scene=forestSceneIds.find(id=>id===event.currentTarget.value);if(scene)void run(()=>services.settings.set('forestScene',scene))}}>
    {forestSceneIds.map(id=><option key={id} value={id}>{t(...sceneNames[id])}</option>)}
   </SettingsSelect>
  </label>
  <label className="forest-scene-choice"><span>{t('底图阶段','Background stage')}</span>
-  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('底图阶段','Background stage')} value={forestStage} disabled={busy||blocked} onChange={event=>{
+  <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('底图阶段','Background stage')} value={forestStage} disabled={blocked} aria-disabled={busy||undefined} onChange={event=>{
    const mode=forestStageModes.find(value=>value===event.currentTarget.value);
    if(mode)void run(()=>services.settings.set('forestStage',mode));
   }}>
