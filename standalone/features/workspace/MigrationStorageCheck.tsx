@@ -1,6 +1,7 @@
 import {useEffect,useState} from 'react';
 import {useWorkspace} from './Context';
 import {Dialog} from './Dialog';
+import {ImageStage} from './ImageStage';
 import type {CoreServices} from '../../services/core.mjs';
 
 type Estimate =
@@ -86,6 +87,7 @@ export function MigrationStorageCheck({close}:{close():void}) {
         : t('估算剩余空间小于已测得的图片数据量。','The estimated remaining quota is below the measured image data size.')}</p>}
       <p>{t('迁移前请先保存旧版备份。迁移是否安全仍未知，包括旧标签页是否打开及写入能否隔离。','Save a backup from the old version before migration. Migration readiness remains unknown, including older tabs and whether writes can be isolated.')}</p>
       <ImageHealth health={health} t={t}/>
+      <ImageStage t={t} display={display}/>
     </div>
     <footer><button type="button" aria-disabled={health==='pending'} onClick={()=>{if(health!=='pending'){setHealth('pending');setAttempt(n=>n+1)}}}>{t('重新检查图片','Check images again')}</button><button type="button" onClick={dismiss}>{text.close}</button></footer>
   </>}</Dialog>;

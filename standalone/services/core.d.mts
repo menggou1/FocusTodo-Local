@@ -118,6 +118,11 @@ export interface AudioService {
     suspend(): void; resume(): void; dispose(): void;
 }
 export interface CoreServices {
+    clearImageStage(signal: AbortSignal): Promise<'cleared'|'empty'>;
+    prepareImageStage(signal: AbortSignal): Promise<{
+        preview: {refs:number; unique:number; bytes:number; reserve:number; skipped:number; excluded:number; libraryUnknown:boolean; missingActive:boolean};
+        commit(signal: AbortSignal, available: number | null): Promise<'created'|'reused'>;
+    }>;
     inspectStoredImages(signal: AbortSignal): Promise<{
         bytes: {avatar: number | null; wallpapers: number | null};
         counts: Record<'avatar'|'avatarOriginal'|'wallpaper'|'wallpaperOriginal'|'thumbnail',

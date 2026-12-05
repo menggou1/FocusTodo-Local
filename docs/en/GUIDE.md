@@ -74,6 +74,10 @@ Keep your original complete pre-upgrade backup for rollback without conversion. 
 
 Open “Migration storage check · Local image integrity” under Settings → Account → Local data. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
 
+### Try image staging
+
+In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Account → Local data and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
+
 The following instructions apply through 2.2.1.
 
 1. Under Settings → Account, export a complete backup. The default is `.json.gz`; plain JSON and wallpaper omission are options.

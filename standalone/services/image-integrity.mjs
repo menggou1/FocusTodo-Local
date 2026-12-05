@@ -124,7 +124,7 @@ async function checkRaster(image, decode, signal) {
     return decode(bytes, mime, signal);
 }
 
-export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn = () => Promise.resolve(), clock = () => performance.now() } = {}) {
+export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn = () => Promise.resolve(), clock = () => performance.now(), onReadable } = {}) {
     const counts = Object.fromEntries(kinds.map(kind => [kind, { readable: 0, damaged: 0, unclassified: 0 }]));
     const bytes = { avatar: 0, wallpapers: 0 };
     const shared = new Map();
@@ -137,7 +137,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
     }
     let checked = 0, unscannedEntries = 0;
     const deadline = clock() + 8000;
-    async function check(kind, image) {
+    async function check(kind, image, themeId = null, eligible = true) {
         signal?.throwIfAborted();
         if (++checked > entryLimit || clock() >= deadline) { counts[kind].unclassified++; return; }
         await yieldTurn();
@@ -148,6 +148,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
         if (state === 'readable') {
             const key = image.key ?? binaryString(image.bytes);
             shared.set(key, (shared.get(key) || 0) + 1);
+            if (eligible && onReadable) await onReadable({kind, themeId, bytes: image.bytes, mime: image.mime});
         }
     }
     const measure = (value, previous) => {
@@ -181,12 +182,13 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
                 bytes.wallpapers = measure(value, bytes.wallpapers);
                 if (id === bingId) continue;
                 if (checked >= entryLimit) counts[kind].unclassified++;
-                else await check(kind, parseImage(value));
+                else await check(kind, parseImage(value), id, row?.type !== 'bing');
             }
         }
     }
     if (!library || unscannedEntries) bytes.wallpapers = null;
     const duplicates = [...shared.values()].filter(count => count > 1);
     return { bytes, counts, libraryState, activeState, excludedEntries, unscannedEntries,
+        cachedBing: !!library && Object.hasOwn(library, bingId),
         duplicateGroups: duplicates.length, duplicateEntries: duplicates.reduce((total, count) => total + count, 0) };
 }

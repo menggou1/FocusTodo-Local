@@ -13,6 +13,7 @@ import { createBusinessService } from './business.mjs';
 import { createNetworkService } from './network.mjs';
 import { createWallpaperService } from './wallpaper.mjs';
 import { captureImageSettings, inspectLocalImages } from './image-integrity.mjs';
+import { createImageStage } from './image-stage.mjs';
 import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
 import { createForestService } from './forest.mjs';
@@ -120,6 +121,14 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         };
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
+    const captureImages = () => captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
+        () => disposed || halted || data.maintenance);
+    const yieldTurn = () => new Promise(resolve => schedule(resolve, 0));
+    const scanImages = (snapshot, signal, onReadable) => inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn, onReadable });
+    const imageStage = createImageStage({
+        indexedDB, name: databaseName + '-image-stage', crypto: backupCrypto,
+        protectSource: data.themeStorageOperation, capture: captureImages, scan: scanImages,
+    });
     const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate });
     async function inspectImport(input) {
         const t = (zh, en) => language.locale.startsWith('zh') ? zh : en;
@@ -150,12 +159,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     return Object.freeze({
         inspectLocalRecords: data.inspectLocalRecords,
         async inspectStoredImages(signal) {
-            await new Promise(resolve => schedule(resolve, 0));
+            await yieldTurn();
             signal?.throwIfAborted();
-            const snapshot = captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
-                () => disposed || halted || data.maintenance);
-            return inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn: () => new Promise(resolve => schedule(resolve, 0)) });
+            return scanImages(captureImages(), signal);
         },
+        prepareImageStage: imageStage.prepare,
+        clearImageStage: imageStage.clear,
         repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {
