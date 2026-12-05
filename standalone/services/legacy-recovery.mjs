@@ -1,3 +1,5 @@
+import { parsePresets, presetKey } from './preset-model.mjs';
+import { presetJournalKey } from './preset-journal.mjs';
 import { sameLegacyValue } from './legacy-json-keys.mjs';
 import { parseGoals, preferenceDefinitions } from './preferences.mjs';
 
@@ -5,7 +7,7 @@ const tables = ['Project', 'Task', 'Subtask', 'Pomodoro', 'Schedule', 'Group', '
 const rowKeys = { Group: 'groupId', Message: 'messageId' };
 const settings = new Set([
     ...Object.values(preferenceDefinitions).map(([key]) => key),
-    'DefaultDeadline', 'Goals', 'Portrait', 'Theme', 'lexible-custom-themes', 'lexible-active-custom-theme',
+    presetKey, 'DefaultDeadline', 'Goals', 'Portrait', 'Theme', 'lexible-custom-themes', 'lexible-active-custom-theme',
     'FocusTodo.taskRemindersRead', 'FocusTodo.releaseRead', 'FocusTodo.forestState',
     'Sunlight', 'LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward',
     'cookie.ACCT', 'cookie.NAME', 'cookie.JSESSIONID', 'cookie.PID', 'cookie.UID',
@@ -16,7 +18,7 @@ const settings = new Set([
     'Receipt', 'Price', 'PriceUSD', 'UploadExpiredDate', 'UpdateV64Data', 'UpdateTasksData',
     'GroupIntervalIncrement', 'PrevRank30', 'PrevRankAll', 'PrevRankForest', 'LastSyncFocusTimeAll', 'LastSyncSunlight',
 ]);
-const forbidden = new Set(['__proto__', 'prototype', 'constructor', 'setItem', 'removeItem', 'FocusTodo.themeJournal']);
+const forbidden = new Set(['__proto__', 'prototype', 'constructor', 'setItem', 'removeItem', 'FocusTodo.themeJournal', presetJournalKey]);
 const record = value => !!value && typeof value === 'object' && !Array.isArray(value);
 const integer = (value, min, max) => Number.isSafeInteger(value) && value >= min && value <= max;
 const seconds = value => Number.isFinite(value) && value > 0 && value <= 28800;
@@ -103,6 +105,12 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
             if (ledgerKeys.includes(key)) repairs.preserveForest = true;
         }
         else fixedSettings[key] = value;
+    }
+    try { parsePresets(fixedSettings[presetKey]); }
+    catch {
+        delete fixedSettings[presetKey];
+        repairs.removedInvalid++;
+        detail('invalidField', 'localStorage.'+presetKey);
     }
     try { parseGoals(fixedSettings.Goals); }
     catch {

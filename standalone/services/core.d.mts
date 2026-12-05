@@ -1,3 +1,4 @@
+import type {SettingPreset, PresetCategory, PresetValue} from './preset-model.mjs';
 import type { SnapshotSource } from '../app/contracts';
 
 export type StoreName = 'Project' | 'Task' | 'Subtask' | 'Pomodoro' | 'Schedule' | 'Group' | 'GroupUser' | 'Message' | 'TimerSession' | 'LocalMeta';
@@ -46,7 +47,7 @@ export type BackupRecovery = { kind: 'defaults' } | {
 };
 export interface LegacyImportInspection extends BackupInspection { recovery?: BackupRecovery }
 export interface V3BackupSummary {
-    created: string; counts: Readonly<Record<string, number>>; settings: number; images: number; bytes: number;
+    created: string; counts: Readonly<Record<string, number>>; settings: number; images: number; bytes: number; presets:number;
     resources: Readonly<{avatars: number; backgrounds: number; originals: number; thumbnails: number}>;
     forest: Readonly<{entries: number; pending: number}>;
 }
@@ -118,6 +119,19 @@ export interface AudioService {
     suspend(): void; resume(): void; dispose(): void;
 }
 export interface CoreServices {
+    readonly presets: {
+        subscribe(listener: () => void): () => void;
+        getSnapshot(): string | null;
+        list():readonly SettingPreset[];
+        create(name:string,categories:PresetCategory[]):Promise<void>;
+        rename(id:string,name:string,expected:string):Promise<void>;
+        copy(id:string,name:string):Promise<void>;
+        remove(id:string,expected:string):Promise<void>;
+        prepareApply(id:string,categories:PresetCategory[]):Promise<{
+            readonly changes:readonly {field:string;from:PresetValue;to:PresetValue}[];
+            apply():Promise<void>;
+        }>;
+    };
     clearImageStage(signal: AbortSignal): Promise<'cleared'|'empty'>;
     prepareImageStage(signal: AbortSignal): Promise<{
         preview: {refs:number; unique:number; bytes:number; reserve:number; skipped:number; excluded:number; libraryUnknown:boolean; missingActive:boolean};

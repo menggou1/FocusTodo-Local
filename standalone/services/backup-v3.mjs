@@ -1,3 +1,4 @@
+import { parsePresets, presetKey } from './preset-model.mjs';
 import { avatarSourceType } from './avatar-source.mjs';
 import { readLegacyJson } from './legacy-json-keys.mjs';
 
@@ -17,7 +18,7 @@ const excluded = new Set([
     'InstallationDate', 'HasRated', 'ShowRateDialog', 'PriceInfo', 'PK1',
 ]);
 const settings = new Set([
-    'WorkInterval', 'ShortBreakInterval', 'LongBreakInterval', 'LongBreakPomodoros',
+    presetKey, 'WorkInterval', 'ShortBreakInterval', 'LongBreakInterval', 'LongBreakPomodoros',
     'AutoWork', 'AutoBreak', 'BanBreak', 'TskCmpSnd', 'NewTskOnTop', 'Countdown',
     'ShowFinishedTasksInToday', 'Forest', 'ForestScene', 'ForestStage', 'WorkAlarm', 'BreakAlarm', 'BgMusic', 'RtnVol',
     'WNVol', 'ProjectRegionWidth', 'FocusTodo.language', 'DarkMode', 'AllWidgets', 'Widgets', 'WidgetExpanded',
@@ -141,6 +142,7 @@ function inspectContent(payload, validate) {
     const forest = inspectForest(localStorage);
     return { data, summary: Object.freeze({ created: payload.created,
         counts: Object.freeze(Object.fromEntries(tables.map(key => [key, indexedDB[key].length]))),
+        presets: parsePresets(localStorage[presetKey]).length,
         settings: Object.keys(localStorage).length, images, bytes, resources: Object.freeze(resources),
         forest: Object.freeze(forest) }) };
 }

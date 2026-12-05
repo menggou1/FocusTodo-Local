@@ -70,6 +70,9 @@ async function seed(page) {
                 dataUrl:background,thumbnail:thumb,originalDataUrl:original,originalName:'Fixture image',type:'custom',futureFlag:'ignore'
             }}), ForestScene:'misty-cliffs',ForestStage:'3',NewTskOnTop:'false',RtnVol:'0',WNVol:'0',AvatarTimestamp:'123'};
         for(const [key,value] of Object.entries(settings))localStorage.setItem(key,value);
+        localStorage.setItem('FocusTodo.settingPresets',JSON.stringify({version:1,items:[
+            {id:'compat-preset',name:'Current-version preset',categories:['sound'],values:{ringtoneVolume:0}},
+        ]}));
         const db=await new Promise(resolve=>{const open=indexedDB.open('PomodoroDB6',3);open.onsuccess=()=>resolve(open.result)});
         const tx=db.transaction(['Project','Task','Subtask','Schedule','Pomodoro'],'readwrite');
         const now=Date.now(), common={state:0,creationDate:now,sync:1};
@@ -160,7 +163,7 @@ function assertMapped(data, image) {
         assert.equal(exported.meta.compatibilityTarget,'2.2.1');
         assert.equal(exported.meta.exportVersion,2);
         assertMapped({rows:exported.indexedDB,settings:exported.localStorage},image);
-        for(const key of ['ForestScene','ForestStage','FocusTodo.forestState','Sunlight','AvatarTimestamp','FocusTodo.externalNetwork'])
+        for(const key of ['ForestScene','ForestStage','FocusTodo.forestState','Sunlight','AvatarTimestamp','FocusTodo.externalNetwork','FocusTodo.settingPresets'])
             assert(!Object.hasOwn(exported.localStorage,key),key);
         for(const key of ['TimerSession','Group','GroupUser','Message']) assert.deepEqual(exported.indexedDB[key],[]);
 

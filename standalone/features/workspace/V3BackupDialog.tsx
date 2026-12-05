@@ -113,6 +113,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
           <tr><th scope="row">{t('设置项','Settings entries')}</th><td>{result.settings}</td></tr>
           <tr><th scope="row">{t('图片项','Image entries')}</th><td>{result.images}</td></tr>
           <tr><th scope="row">{t('图片字节数','Image bytes')}</th><td>{result.bytes.toLocaleString()}</td></tr>
+          <tr><th scope="row">{t('设置预设','Setting presets')}</th><td>{result.presets}</td></tr>
           <tr><th scope="row">{t('头像','Avatars')}</th><td>{result.resources.avatars}</td></tr>
           <tr><th scope="row">{t('背景显示图','Background display images')}</th><td>{result.resources.backgrounds}</td></tr>
           <tr><th scope="row">{t('背景原图','Background originals')}</th><td>{result.resources.originals}</td></tr>

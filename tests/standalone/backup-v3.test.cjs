@@ -60,7 +60,14 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
     assert.equal(good.created, snapshot.meta.exportDate);
     assert.equal(good.counts.Task, 0);
     assert.equal(good.images, 0);
+    assert.equal(good.presets, 0);
     for (const mutate of [
+        value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({version:1,items:[
+            {id:'invalid',name:'Wrong',categories:['timer'],values:{workInterval:0}},
+        ]}); },
+        value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({version:1,items:[
+            {id:'invalid',name:'Wrong',categories:['appearance'],values:{theme:'custom_payload'}},
+        ]}); },
         value => { value.localStorage.UnreviewedSetting = 'unexpected'; },
         value => { value.localStorage.Theme = 'custom_missing'; },
         value => { value.localStorage.Portrait = 'data:image/png;base64,not-base64!'; },

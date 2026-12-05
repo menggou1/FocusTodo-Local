@@ -296,3 +296,32 @@
 .v3-backup-dialog form>button{border:1px solid var(--workspace-line);padding:5px 10px}
 
 .legacy-recovery-summary code,.legacy-backup-restore .legacy-backup-error{overflow-wrap:anywhere}
+
+.settings-presets h2{font-size:16px;margin:0 0 10px}
+.settings-presets ul{display:grid;gap:8px;list-style:none;padding:0;margin:14px 0}
+.settings-presets li{display:grid;gap:4px;border:1px solid var(--workspace-line);border-radius:8px;padding:9px 12px;overflow-wrap:anywhere}
+.settings-presets small{color:var(--workspace-text)}
+.preset-actions{display:flex;flex-wrap:wrap;gap:6px}
+.settings-presets button{border:1px solid var(--workspace-line);background:var(--workspace-panel);color:var(--workspace-text);border-radius:6px;padding:5px 9px}
+.settings-presets button:disabled,.preset-dialog button:disabled{opacity:.55}
+.preset-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+.preset-dialog>header{flex:none}
+.preset-dialog>form{display:flex;flex-direction:column;min-height:0}
+.preset-dialog-body{overflow:auto;min-height:0;overscroll-behavior:contain}
+.preset-dialog form>footer{flex:none;flex-wrap:wrap;gap:6px;margin:10px 0 0}
+.preset-dialog .preset-name{justify-content:flex-start;align-items:center;gap:8px}
+.preset-name input{flex:1;min-width:0}
+.preset-dialog .preset-categories{display:flex;gap:8px;flex-wrap:wrap;padding:6px 9px;border:1px solid var(--workspace-line);border-radius:6px;margin:8px 0}
+.preset-dialog .preset-categories label{justify-content:flex-start;align-items:center;gap:4px;min-height:27px;border:0}
+.preset-dialog .preset-categories input{width:auto;height:auto}
+.preset-item-title{overflow-wrap:anywhere;font-weight:600}
+.preset-dialog .legacy-backup-analysis th,.preset-dialog .legacy-backup-analysis td{width:auto;overflow-wrap:anywhere;white-space:normal}
+:root[data-theme=dark] .legacy-settings>nav>button[data-settings-tab=presets]>img{content:url('../../public/img/setting-projects-dark.png')}
+@media(max-width:620px){
+  .legacy-settings[data-tab=presets]{flex-direction:column;min-height:0;height:min(550px,calc(100dvh - 50px))}
+  .legacy-settings[data-tab=presets]>nav{width:auto;min-width:0;flex:none;display:flex;flex-wrap:wrap;margin:8px 12px;gap:4px}
+  .legacy-settings[data-tab=presets]>nav>input{flex:1 0 calc(100% - 4px);min-width:0;margin:0}
+  .legacy-settings[data-tab=presets]>nav>button{align-items:center;width:auto;height:auto;padding:4px 7px;margin:0;gap:3px;font-size:12px}
+  .legacy-settings[data-tab=presets]>nav>button>*{margin:0;height:auto}
+  .legacy-settings[data-tab=presets] .legacy-settings-content{width:100%;height:auto;min-height:0;padding:8px 12px 16px}
+}

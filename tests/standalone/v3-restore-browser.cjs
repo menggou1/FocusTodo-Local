@@ -55,6 +55,10 @@ async function read(page) {
                 ctx.fillRect(0, 0, width, height);
                 return canvas.toDataURL();
             }
+            localStorage.setItem('FocusTodo.settingPresets', JSON.stringify({ version: 1, items: [
+                { id: 'synthetic-v3-preset', name: 'Synthetic work preset', categories: ['timer', 'sound'],
+                    values: { workInterval: 2400, autoBreakEnabled: false, ringtoneVolume: 0 } },
+            ] }));
             localStorage.setItem('Portrait', image(4, 4, 'red'));
             localStorage.setItem('cookie.NAME', btoa('Restored V3 profile'));
             localStorage.setItem('Theme', 'custom_synthetic');
@@ -123,6 +127,7 @@ async function read(page) {
             await summary.getByRole('row',{name:'Background originals 1',exact:true}).waitFor();
             await summary.getByRole('row',{name:'Background thumbnails 1',exact:true}).waitFor();
             await summary.getByRole('row',{name:'Pending forest rewards 1',exact:true}).waitFor();
+            await summary.getByRole('row',{name:'Setting presets 1',exact:true}).waitFor();
         }
         await inspect();
         await recipient.emulateMedia({colorScheme:'light'});
@@ -174,7 +179,7 @@ async function read(page) {
         await ready(recipient);
         const restored = await read(recipient);
         for (const table of ['Task','Subtask','Pomodoro']) assert.deepEqual(restored.rows[table], expected.rows[table]);
-        for (const key of ['ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
+        for (const key of ['FocusTodo.settingPresets','ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
             assert.equal(restored.settings[key], expected.settings[key], key);
         }
         assert(!Object.values(restored.settings).includes(phrase));

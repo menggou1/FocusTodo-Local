@@ -1,3 +1,5 @@
+import { createPresetJournal } from './preset-journal.mjs';
+import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
@@ -47,15 +49,16 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (error.code !== 'cancelled') report(error);
         });
     };
+    const presetJournal = createPresetJournal(storage,fault);
     const journal = themeFactory.create({ get: key => storage.getItem(key), set: (key, value) => storage.setItem(key, value), remove: key => storage.removeItem(key),
         assertWritable() { invariant(!data.maintenance, 'Recover data maintenance before changing themes', 'conflict'); } });
     const refresh = async () => {
         if (disposed || halted || !ready || data.maintenance) return;
-        settings.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
+        settings.refresh(); presets.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
     };
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
         now, randomUUID, appVersion: appVersion || releases.version, encodeBase64, locks, channel, saveBackup, translate, fault,
-        recoverTheme: () => journal.recover(),
+        recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
         emit(type, detail) {
             if (type === 'maintenance' || type === 'versionchange' || type === 'blocked') audio?.suspend();
             if (['versionchange','blocked','invalidated'].includes(type)) { halted = true; cancel(poll); network?.cancel(); }
@@ -64,6 +67,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         },
     });
     settings = createPreferencesService({ data, storage, now, randomUUID, encodeBase64, decodeBase64, onError: report,
+        committedSettings: presetJournal.committedSettings,
         onIntent(field, value) { if (field === 'externalNetwork' && !value) { network.cancel();wallpaper.cancel(); } } });
     const language = createLanguageService({ settings, catalog, languages, encodeBase64 });
     const notifications = createNotificationService({ api: notification, focus, onError: report, icon: notificationIcon });
@@ -78,8 +82,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             notifications.show(language.text(event.type === 'work' ? '专注完成' : '休息结束'), 'FocusTodo');
         }
     } });
+    const presets = createPresetService({ data, storage, settings, journal:presetJournal, themeJournalKey:themeFactory.JOURNAL_KEY, randomUUID });
     const unsubscribeTimer = timer.subscribe(() => audio?.setTimerState(timer.getSnapshot()?.state || 'initial'));
-    const themes = Object.freeze({ read: journal.read,
+    const themes = Object.freeze({ read() {
+        const get=presetJournal.committedSettings();
+        return Object.fromEntries(Object.entries(themeFactory.KEYS).map(([field,key])=>[field,get(key)]));
+    },
         async commit(changes, guard = () => true) {
             const expected = journal.read();
             return data.themeStorageOperation(() => {
@@ -100,7 +108,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const dispose = () => {
         disposed = true; ready = false; cancel(poll); unobserve(); unsubscribeTimer();
         wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();
-        business.dispose(); settings.dispose(); timer.dispose(); data.dispose();
+        business.dispose(); presets.dispose(); settings.dispose(); timer.dispose(); data.dispose();
     };
     try {
         await data.initialize(); await data.themeStorageOperation(() => journal.recover());
@@ -165,7 +173,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         },
         prepareImageStage: imageStage.prepare,
         clearImageStage: imageStage.clear,
-        repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
+        repository: data, timer, settings, presets, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {
                 invariant(Number.isFinite(start) && Number.isFinite(end) && end > start, 'Invalid calendar range');

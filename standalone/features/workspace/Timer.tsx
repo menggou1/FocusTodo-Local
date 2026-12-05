@@ -173,7 +173,7 @@ export function Timer({ expanded, openExpanded, closeExpanded }: { expanded: boo
   }, [mini, services, preferences.language, preferences.isDarkMode, session, themeVersion]);
 
   const projection = services.timer.view();
-  const state = session?.state || 'initial', mode = session?.mode || (preferences.isCountdown ? 'countdown' : 'countup');
+  const state = session?.state || 'initial', mode = state==='initial' ? (preferences.isCountdown ? 'countdown' : 'countup') : session!.mode;
   const rest = state === 'rest' || state === 'waitingForRest' || session?.pausedFrom === 'rest';
   const task = business.tasks.find(row => row.id === session?.taskId), subtask = business.subtasks.find(row => row.id === session?.subtaskId);
   const elapsed = projection?.elapse || 0, interval = state==='initial'?(number(task?.pomodoroInterval)||preferences.workInterval):(projection?.interval||preferences.workInterval);

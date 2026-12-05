@@ -1,3 +1,5 @@
+import { parsePresets, presetKey } from './preset-model.mjs';
+import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { parseGoals, preferenceDefinitions } from './preferences.mjs';
 /* Data algorithms migrated from local-data.js at 139d0f9.
@@ -6,7 +8,7 @@ import { parseGoals, preferenceDefinitions } from './preferences.mjs';
  */
 export function createDataService({ indexedDB, storage: localStorage, timerCore, backupCodec,
     databaseName, allowLegacyData = false, now: clockNow, randomUUID, appVersion, encodeBase64, translate = value => value, locks = null, channel = null,
-    emit: onEvent = () => {}, saveBackup, recoverTheme, fault = () => {} }) {
+    emit: onEvent = () => {}, saveBackup, recoverTheme, recoverPresets, fault = () => {} }) {
     if (!(databaseName?.startsWith('FocusTodoStandalone.') || allowLegacyData === true && databaseName === 'PomodoroDB6') || !indexedDB || !localStorage ||
         !timerCore || !backupCodec || ![clockNow, randomUUID, encodeBase64].every(value => typeof value === 'function')) {
         throw new Error('Explicit isolated data-service capabilities are required.');
@@ -199,7 +201,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             hold();
         });
     }
-    function themeStorageOperation(body) {
+    function themeStorageOperation(body, {inspect=false}={}) {
         return exclusive(()=>maintenanceLock(async lease=>{
             if(maintenance || invalidated)throw new Error(translate('本地数据维护中，请等待完成后刷新。'));
             const db=await open();
@@ -208,7 +210,11 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 query.onsuccess=()=>query.result.some(row=>['maintenance','settings-journal'].includes(row.id))
                     ?fail(new Error(translate('存在待恢复的数据维护，请刷新。'))):done();
             });
-            lease.assert();return body();
+            lease.assert();
+            if (inspect && localStorage.getItem(presetJournalKey)!==null)
+                throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
+            if (!inspect) recoverPresets?.();
+            return body();
         }));
     }
     function sameOperation(marker, operation) {
@@ -235,7 +241,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         const result = Object.create(null);
         for (let i = 0; i < localStorage.length; i++) {
             const key = localStorage.key(i);
-            if (key && key !== 'setItem' && key !== 'removeItem' && key !== 'FocusTodo.themeJournal') result[key] = localStorage.getItem(key);
+            if (key && key !== 'setItem' && key !== 'removeItem' && key !== 'FocusTodo.themeJournal' && key !== presetJournalKey) result[key] = localStorage.getItem(key);
         }
         return result;
     }
@@ -244,6 +250,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         const old = storageSnapshot();
         try {
             rawRemove('FocusTodo.themeJournal');
+            rawRemove(presetJournalKey);
             Object.keys(old).forEach(rawRemove);
             Object.keys(data).forEach(key => rawSet(key, data[key]));
         } catch (error) {
@@ -259,7 +266,12 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     async function snapshotUnlocked(operation, readOnly = false) {
         if (readOnly) {
             if (localStorage.getItem('FocusTodo.themeJournal') !== null) throw new Error(translate('主题设置有待恢复，请刷新后重试。'));
-        } else if (recoverTheme) recoverTheme();
+            if (localStorage.getItem(presetJournalKey)!==null)
+                throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
+        } else {
+            recoverPresets?.();
+            recoverTheme?.();
+        }
         const db = await open();
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
             const result = {}; let remaining = DATA.length;
@@ -299,6 +311,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         if (Number(input.meta.dbVersion) > DB_VERSION) throw new Error(translate('备份来自较新的数据库版本，请先更新程序。'));
         const data = JSON.parse(JSON.stringify(input));
         delete data.localStorage['FocusTodo.themeJournal'];
+        delete data.localStorage[presetJournalKey];
+        parsePresets(data.localStorage[presetKey]);
         BASE.forEach(name => {
             const records = data.indexedDB[name];
             if (!Array.isArray(records)) throw new Error(translate('备份缺少数据表：') + name);
@@ -467,6 +481,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     async function recoverJournal() {
         return maintenanceLock(async lease => {
             const db = await open();
+            recoverPresets?.();
             await recoverLocked(db, lease);
             await ensureSystemProjects(db);
             await transaction(db, ['LocalMeta'], 'readwrite', tx => {
@@ -481,6 +496,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         return exclusive(() => maintenanceLock(async lease => {
             if (localOperation || invalidated) throw new Error(translate('本页数据已变化，请刷新后重试。'));
             const db = await open();
+            recoverPresets?.();
             await recoverLocked(db, lease);
             const operation = { operationId: randomUUID(), ownerId, lease };
             const stores = options.requireIdleTimer ? ['LocalMeta', 'TimerSession'] : ['LocalMeta'];

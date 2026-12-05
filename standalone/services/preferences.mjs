@@ -19,11 +19,28 @@ export function parseGoals(raw) {
     return rows;
 }
 
-export function createPreferencesService({ data, storage, now, randomUUID, encodeBase64, decodeBase64, onError, onIntent = () => {} }) {
-    const read = () => {
+export function validatePreferenceValue(field, value) {
+    const definition = preferenceDefinitions[field]; invariant(definition || field === 'defaultDeadline', 'Unknown preference');
+    if (field === 'forestStage') invariant(forestStageModes.includes(value), 'Unsupported forest stage');
+    if (field === 'forestScene') invariant(forestSceneIds.includes(value), 'Unsupported forest scene');
+    if (field === 'language') invariant(['auto','en','zh-CN'].includes(value), 'Unsupported language');
+    if (typeof definition?.[1] === 'boolean') invariant(typeof value === 'boolean', 'Boolean preference required');
+    if (['workInterval','shortBreakInterval','longBreakInterval'].includes(field)) invariant(Number.isInteger(value) && value >= 1 && value <= 28800, 'Invalid timer duration');
+    if (field === 'longBreakPomodoros') invariant(Number.isInteger(value) && value >= 1 && value <= 100, 'Invalid break cadence');
+    if (['ringtoneVolume','whiteNoiseVolume'].includes(field)) invariant(Number.isFinite(value) && value >= 0 && value <= 100, 'Invalid volume');
+    if (field === 'projectRegionWidth') { invariant(Number.isFinite(value), 'Invalid sidebar width'); value = Math.round(Math.max(180, Math.min(380, value))); }
+    if (['workAlarm','breakAlarm','bgMusic'].includes(field)) invariant(typeof value === 'string' && /^[A-Za-z0-9_]+$/.test(value) && value.startsWith(field === 'bgMusic' ? 'bgm_' : 'alm_'), 'Invalid audio preference');
+    if (field === 'isDarkMode') invariant(value === null || typeof value === 'boolean', 'Invalid theme preference');
+    if (field === 'defaultDeadline') invariant(Number.isFinite(value) && Math.abs(value) <= 8.64e15, 'Invalid default deadline');
+    if (field === 'widgetOrder' || field === 'visibleWidgets') invariant(Array.isArray(value) && value.every(item=>[0,1,2].includes(item)) && new Set(value).size===value.length, 'Invalid timer widgets');
+    return value;
+}
+
+export function createPreferencesService({ data, storage, now, randomUUID, encodeBase64, decodeBase64, onError, committedSettings = () => key=>storage.getItem(key), onIntent = () => {} }) {
+    const read = (get = committedSettings()) => {
         const result = {};
         for (const [field, [key, fallback]] of Object.entries(preferenceDefinitions)) {
-            const raw = storage.getItem(key);
+            const raw = get(key);
             let value = raw;
             if (field === 'widgetOrder' || field === 'visibleWidgets') value = raw === null || field==='widgetOrder'&&!raw ? [...fallback] : [...new Set(String(raw).split(',').filter(value=>value!=='').map(Number).filter(value=>[0,1,2].includes(value)))];
             else if (field === 'forestScene') value = forestSceneIds.includes(raw) ? raw : fallback;
@@ -41,7 +58,7 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
             }
             result[field] = value;
         }
-        const deadline = parseFloat(storage.getItem('DefaultDeadline'));
+        const deadline = parseFloat(get('DefaultDeadline'));
         const today = new Date(now()); today.setHours(23,59,59,999);
         result.defaultDeadline = Number.isFinite(deadline) && Math.abs(deadline) <= 8.64e15 ? deadline : today.getTime();
         result.groupEnabled = false; result.rankingListEnabled = false;
@@ -50,19 +67,8 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
     const state = snapshotSource(read(), onError);
     const refresh = () => { profileState.publish(readProfile()); state.publish(read()); return state.getSnapshot(); };
     const set = async (field, value) => {
-        const definition = preferenceDefinitions[field]; invariant(definition || field === 'defaultDeadline', 'Unknown preference');
-        if (field === 'forestStage') invariant(forestStageModes.includes(value), 'Unsupported forest stage');
-        if (field === 'forestScene') invariant(forestSceneIds.includes(value), 'Unsupported forest scene');
-        if (field === 'language') invariant(['auto','en','zh-CN'].includes(value), 'Unsupported language');
-        if (typeof definition?.[1] === 'boolean') invariant(typeof value === 'boolean', 'Boolean preference required');
-        if (['workInterval','shortBreakInterval','longBreakInterval'].includes(field)) invariant(Number.isInteger(value) && value >= 1 && value <= 28800, 'Invalid timer duration');
-        if (field === 'longBreakPomodoros') invariant(Number.isInteger(value) && value >= 1 && value <= 100, 'Invalid break cadence');
-        if (['ringtoneVolume','whiteNoiseVolume'].includes(field)) invariant(Number.isFinite(value) && value >= 0 && value <= 100, 'Invalid volume');
-        if (field === 'projectRegionWidth') { invariant(Number.isFinite(value), 'Invalid sidebar width'); value = Math.round(Math.max(180, Math.min(380, value))); }
-        if (['workAlarm','breakAlarm','bgMusic'].includes(field)) invariant(typeof value === 'string' && /^[A-Za-z0-9_]+$/.test(value) && value.startsWith(field === 'bgMusic' ? 'bgm_' : 'alm_'), 'Invalid audio preference');
-        if (field === 'isDarkMode') invariant(value === null || typeof value === 'boolean', 'Invalid theme preference');
-        if (field === 'defaultDeadline') invariant(Number.isFinite(value) && Math.abs(value) <= 8.64e15, 'Invalid default deadline');
-        if (field === 'widgetOrder' || field === 'visibleWidgets') invariant(Array.isArray(value) && value.every(item=>[0,1,2].includes(item)) && new Set(value).size===value.length, 'Invalid timer widgets');
+        const definition = preferenceDefinitions[field];
+        value = validatePreferenceValue(field,value);
         if (Object.is(state.getSnapshot()[field], value)) return state.getSnapshot();
         onIntent(field, value);
         const useDefault = ['forestScene', 'forestStage'].includes(field) && value === definition[1];
@@ -76,7 +82,7 @@ export function createPreferencesService({ data, storage, now, randomUUID, encod
     };
     const profileState = snapshotSource(readProfile(), onError);
     return Object.freeze({
-        getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, set,
+        getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, readCurrent: () => read(key=>storage.getItem(key)), set,
         profile: profileState.getSnapshot, subscribeProfile: profileState.subscribe,
         async setWidgetLayout(order, visible) {
             for (const values of [order,visible]) invariant(Array.isArray(values)&&values.every(value=>[0,1,2].includes(value))&&new Set(values).size===values.length,'Invalid timer widgets');

@@ -72,6 +72,10 @@ General controls language, forest and notifications; Pomodoro and sound controls
 
 ![About links](../guide-images/about.png)
 
+### Setting presets
+
+Open Settings → Setting presets or find the page using settings search. Choose which categories to save, then name the preset. When applying one, select categories and review the differences before confirming. Running or paused timers keep their configuration. The new timing settings apply to the next new session. Appearance includes color mode and built-in wallpapers. Deleting a preset keeps your current settings. Resetting application data clears presets. Full V3 backups retain presets, and the lossy 2.2.1 export omits them.
+
 ### 3.x backups and rollback
 
 For routine backups, use the encrypted V3 backup under Settings → Account → Local data. Keep the file and passphrase. To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.

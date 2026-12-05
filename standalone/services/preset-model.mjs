@@ -1,0 +1,64 @@
+import {preferenceDefinitions,validatePreferenceValue} from './preferences.mjs';
+import {readLegacyJson} from './legacy-json-keys.mjs';
+import {invariant} from './errors.mjs';
+
+export const presetKey='FocusTodo.settingPresets';
+export const presetLimit=24;
+export const presetNameLimit=60;
+export const builtinThemes=Object.freeze({
+    Leaf:'leaf',Ocean:'ocean',Trees:'trees',StarrySky:'starrysky',Desert:'desert',Forest:'forest',
+    Mountain:'mountain',Beach:'beach',City:'city',Lake:'lake',
+});
+export const presetFields=Object.freeze({
+    timer:Object.freeze(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros',
+        'autoWorkEnabled','autoBreakEnabled','banBreakEnabled','isCountdown']),
+    sound:Object.freeze(['completeSoundEnabled','workAlarm','breakAlarm','bgMusic','ringtoneVolume','whiteNoiseVolume']),
+    appearance:Object.freeze(['isDarkMode','theme']),
+});
+const alarms=new Set('None Timer AlarmBeep Beeps Bell1 Bell2 BicycleBell Birdcall CarHorn ClownHorn CockCrow Cuckoo DrumCymbalCrash Fanfare Music1 Music2 Music3 PartyHorn Percussion PianoMusic RingTone Satellite SchoolBell ToyNoisemakerHonk Victory Whistle WindChimes WindUp'.split(' ').map(name=>'alm_'+name));
+const noises=new Set('Mute Ticking FastTicking WindWithCrickets Classroom Wilderness Stream OceanShore Rain CofficeShop FireBurning Library WindThroughTrees Frogs BrownNoise Metronome'.split(' ').map(name=>'bgm_'+name));
+const record=value=>value&&typeof value==='object'&&!Array.isArray(value);
+const exact=(value,keys)=>record(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
+
+export function presetName(value) {
+    invariant(typeof value==='string'&&value.trim()&&value.trim().length<=presetNameLimit&&
+        !/[\u0000-\u001f\u007f]/u.test(value),'Invalid preset name','preset-name');
+    return value.trim();
+}
+export function presetCategoryFields(categories) {
+    invariant(Array.isArray(categories)&&categories.length&&new Set(categories).size===categories.length&&
+        categories.every(key=>Object.hasOwn(presetFields,key)),'Invalid preset categories','preset-content');
+    return categories.flatMap(key=>presetFields[key]);
+}
+export function presetFieldValid(field,value) {
+    if (field==='theme') return typeof value==='string'&&Object.hasOwn(builtinThemes,value);
+    try {
+        if (field==='bgMusic'&&!noises.has(value) || ['workAlarm','breakAlarm'].includes(field)&&!alarms.has(value)) return false;
+        validatePreferenceValue(field,value);
+        return true;
+    } catch { return false; }
+}
+export function parsePresets(raw) {
+    if (raw===null||raw===undefined) return [];
+    invariant(typeof raw==='string'&&raw.length<=65536,'Invalid preset library','preset-content');
+    const parsed=readLegacyJson(raw,{strict:true}).data;
+    invariant(exact(parsed,['version','items'])&&parsed.version===1&&Array.isArray(parsed.items)&&parsed.items.length<=presetLimit,
+        'Invalid preset library','preset-content');
+    const ids=new Set();
+    for(const item of parsed.items){
+        invariant(exact(item,['id','name','categories','values'])&&typeof item.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(item.id)&&
+            !ids.has(item.id)&&presetName(item.name)===item.name&&record(item.values)&&Object.keys(item.values).length,
+            'Invalid preset item','preset-content');
+        const allowed=new Set(presetCategoryFields(item.categories));
+        invariant(Object.entries(item.values).every(([field,value])=>allowed.has(field)&&presetFieldValid(field,value)),
+            'Invalid preset settings','preset-content');
+        ids.add(item.id);
+    }
+    return parsed.items;
+}
+
+export const activeThemeKey='lexible-active-custom-theme';
+export const presetRawKeys=Object.freeze([
+    ...Object.values(presetFields).flat().filter(field=>field!=='theme').map(field=>preferenceDefinitions[field][0]),
+    'Theme',activeThemeKey,
+]);

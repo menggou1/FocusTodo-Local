@@ -1,3 +1,4 @@
+import {presetLabel} from './SettingsPresets';
 import {clearImageStageLabel} from './ClearImageStage';
 import {storageHealthLabel} from './MigrationStorageCheck';
 import catalog from '../../shared/catalog.json';
@@ -11,6 +12,7 @@ const pages:Record<string,{title:Label;items:Label[]}>={
   pomodoro:{title:legacy('pomo'),items:[legacy('pomo_len'),legacy('pomo_break_short'),legacy('pomo_break_long'),legacy('pomo_break_num'),legacy('pomo_auto_start'),legacy('pomo_auto_break'),legacy('pomo_ban_break'),local('任务完成提示音'),legacy('alm_work'),legacy('alm_break'),[local('提示音')[0]+'音量','Alert sound volume'],legacy('bgm'),['背景白噪声 · 音量','White noise volume']]},
   projects:{title:legacy('gen_project_management'),items:[['清单排序','List order'],['清单可见性','List visibility'],['删除清单','Delete list']]},
   appearance:{title:legacy('apr'),items:[legacy('apr_dark_mode'),legacy('apr_theme'),['本地上传 · 自定义壁纸','Upload image · Custom wallpaper'],['Bing 每日壁纸','Bing daily wallpaper']]},
+  presets:{title:presetLabel,items:[presetLabel,['创建预设','Create preset'],['预览预设','Preview preset']]},
   about:{title:legacy('abt'),items:[['版本','Version'],['本地版作者 · GitHub 项目仓库','Local edition by · GitHub project repository'],['来源项目','Source project'],['许可与版权 · 第三方声明','Licenses and credits · Third-party notices'],['本地数据','Local data'],['下载官方版本','Download the official version'],['官方网站','Official Website'],['支持正版','Support the official app']]},
 };
 
