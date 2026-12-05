@@ -113,4 +113,14 @@ async function diagnoseClick(page, name, selector, click) {
     }
 }
 
-module.exports = { assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+async function downloadCompatibility(page) {
+    await page.getByTestId('backup-v2-compat').click();
+    const dialog = page.locator('.legacy-backup-export');
+    await dialog.getByTestId('backup-compat-summary').waitFor();
+    const [file] = await Promise.all([page.waitForEvent('download'), dialog.locator('footer button.primary').click()]);
+    await dialog.locator('footer button:not(.primary)').click();
+    await dialog.waitFor({ state: 'detached' });
+    return fs.readFileSync(await file.path());
+}
+
+module.exports = { downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

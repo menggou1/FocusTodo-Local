@@ -1,5 +1,5 @@
-const { assert, fs, path, evidence, contextFor } = require('./helpers.cjs');
-const { gunzipSync } = require('node:zlib');
+const { assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
+const { gzipSync } = require('node:zlib');
 
 const v3Export = 'Download encrypted V3 backup';
 const v3Inspect = 'Inspect encrypted V3 backup';
@@ -40,12 +40,14 @@ async function exportBackup(page, format, { profile, phrase }) {
         assert.equal(bytes.subarray(0, 8).toString(), 'FTBACKUP');
         return bytes;
     }
-    await page.getByRole('button', { name: 'Export data', exact: true }).click();
-    const dialog = page.locator('.legacy-backup-export');
-    await dialog.locator('input[value=gzip]').check();
-    const bytes = await download(page, dialog.locator('footer button.primary'));
-    assert.deepEqual([...bytes.subarray(0, 2)], [0x1f, 0x8b]);
-    return bytes;
+    // Legacy import also accepts historical V2s containing preferences that
+    // the new, explicitly lossy compatibility export deliberately omits.
+    const legacy = JSON.parse(await downloadCompatibility(page));
+    for (const key of ['ForestScene', 'ForestStage']) {
+        const value = await page.evaluate(key => localStorage.getItem(key), key);
+        if (value !== null) legacy.localStorage[key] = value;
+    }
+    return Buffer.from(JSON.stringify(legacy));
 }
 
 async function importBackup(page, format, bytes, { profile, phrase }) {
@@ -162,10 +164,11 @@ async function forestBackupPreferences(browser, origin, url, helpers) {
             let archive = await exportBackup(source.page, format, helpers);
             if (format === 'v1') {
                 // Recreate the supported V1 shape from the application's export.
-                const { meta, localStorage, indexedDB } = JSON.parse(gunzipSync(archive).toString('utf8'));
+                const { meta, localStorage, indexedDB } = JSON.parse(archive.toString('utf8'));
                 assert.equal(meta.exportVersion, 2);
                 archive = Buffer.from(JSON.stringify({ meta: { app: meta.app, exportVersion: 1 }, localStorage, indexedDB }));
             }
+            if (format === 'v2') archive = gzipSync(archive);
             await setScene(target.page, 'rainforest-valley', '4');
             await helpers.profile(target.page);
             await target.page.locator('[data-settings-tab=general]').click();

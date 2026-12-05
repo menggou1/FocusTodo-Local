@@ -8,7 +8,7 @@ import { AvatarCrop } from './AvatarCrop';
 import { WallpaperCrop } from './WallpaperCrop';
 import { confirmInApp } from '../../services/confirmation';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { WritablePreference, PreferenceState, EncodedBackup, LegacyImportInspection, BackupRecovery } from '../../services/core.mjs';
+import type { WritablePreference, PreferenceState, CoreServices, EncodedBackup, LegacyImportInspection, BackupRecovery } from '../../services/core.mjs';
 import { useWorkspace } from './Context';
 import { Dialog } from './Dialog';
 import { SoundSettings, SettingsSelect } from './SoundSettings';
@@ -32,12 +32,12 @@ export function prepareImage(url:string) {
   return pending;
 }
 export function preloadThemes(){for(const url of Object.values(themes))void prepareImage(url).catch(()=>{})}
-function download(bytes:Uint8Array,mime:string,name:string) {const url=URL.createObjectURL(new Blob([new Uint8Array(bytes)],{type:mime}));const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+function download(file:Blob,name:string) {const url=URL.createObjectURL(file);const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
 export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const {services,text,run,busy,blocked,report}=useWorkspace(),lt=(value:string)=>services.language.text(value) as string,legacy=services.language.legacyText,t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
   const {prefs,change}=usePreferenceChanges(),data=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot),permission=useSyncExternalStore(services.notifications.subscribe,services.notifications.getSnapshot);
   const profile=useSyncExternalStore(services.settings.subscribeProfile,services.settings.profile);
-  const [tab,setTab]=useState(initialTab),[modal,setModal]=useState<'export'|'restore'|'reset'|null>(null),[version,setVersion]=useState(0),[scope,setScope]=useState(true),[format,setFormat]=useState<'json'|'gzip'>(typeof CompressionStream==='undefined'?'json':'gzip'),[file,setFile]=useState<File|null>(null),[countdown,setCountdown]=useState(5),[name,setName]=useState(profile.name),[prepared,setPrepared]=useState<EncodedBackup|null>(null),[inspection,setInspection]=useState<LegacyImportInspection|null>(null),[backupStatus,setBackupStatus]=useState(''),[backupError,setBackupError]=useState(''),[avatarFile,setAvatarFile]=useState<File|null>(null),[notice,setNotice]=useState('');
+  const [tab,setTab]=useState(initialTab),[modal,setModal]=useState<'compat'|'restore'|'reset'|null>(null),[version,setVersion]=useState(0),[file,setFile]=useState<File|null>(null),[countdown,setCountdown]=useState(5),[name,setName]=useState(profile.name),[prepared,setPrepared]=useState<Awaited<ReturnType<CoreServices['backup']['prepareCompatibilityExport']>>|null>(null),[inspection,setInspection]=useState<LegacyImportInspection|null>(null),[backupStatus,setBackupStatus]=useState(''),[backupError,setBackupError]=useState(''),[avatarFile,setAvatarFile]=useState<File|null>(null),[notice,setNotice]=useState('');
   const [draft,setDraft]=useState(''),[query,setQuery]=useState('');
   const composing=useRef(false);
   function openTab(key:string){composing.current=false;setDraft('');setQuery('');setTab(key);content.current?.scrollTo(0,0)}
@@ -60,21 +60,31 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   useEffect(()=>{const refresh=()=>{services.notifications.refresh()};window.addEventListener('focus',refresh);refresh();return()=>window.removeEventListener('focus',refresh)},[services]);
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(timer)},[notice]);
   useEffect(()=>{if(modal!=='reset')return;setCountdown(5);const timer=setInterval(()=>setCountdown(n=>Math.max(0,n-1)),1000);return()=>clearInterval(timer)},[modal]);
-  useEffect(()=>{if(modal!=='export')return;let active=true;setPrepared(null);void services.backup.export({format:'json',includeWallpapers:scope}).then(result=>{if(active)setPrepared(result)},report);return()=>{active=false}},[modal,scope,services]);
+  useEffect(()=>{
+    if(modal!=='compat')return;
+    let active=true;
+    setPrepared(null);
+    void services.backup.prepareCompatibilityExport().then(result=>{if(active)setPrepared(result)},()=>{
+      if(active)setBackupError(services.language.locale.startsWith('zh')
+        ?'无法准备兼容备份。请先完成数据维护或刷新后重试。'
+        :'Could not prepare the compatibility backup. Finish any data maintenance or reload and try again.');
+    });
+    return()=>{active=false};
+  },[modal,services]);
   useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspectImport(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
   const labels:Record<string,string>={account:legacy('usr_acct'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),about:legacy('abt')};
   const navIcons:Record<string,string>={account:'account',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
   const minuteOptions=useMemo(()=>Array.from({length:480},(_,i)=><option key={i+1} value={i+1} data-search-value={(i+1)*60}>{legacy('pomo_min',i+1)}</option>),[legacy,services.language.locale]);
   const duration=(key:'workInterval'|'shortBreakInterval'|'longBreakInterval',label:string,accessible:string)=><div className="domain-setting" key={key}><span>{label}</span><SettingsSelect aria-label={accessible} value={prefs[key]/60} disabled={busy||blocked} onChange={e=>{void change(key,Math.round(Number(e.target.value)*60))}}>{minuteOptions}{!Number.isInteger(prefs[key]/60)&&<option value={prefs[key]/60}>{legacy('pomo_min',prefs[key]/60)}</option>}</SettingsSelect></div>;
-  const openBackup=(kind:'export'|'restore'|'reset')=>{setBackupStatus('');setBackupError('');if(kind==='restore'){importInput.current?.click();return}setModal(kind);setFile(null)};
+  const openBackup=(kind:'compat'|'restore'|'reset')=>{setBackupStatus('');setBackupError('');if(kind==='restore'){importInput.current?.click();return}setPrepared(null);setModal(kind);setFile(null)};
   useEffect(()=>setName(profile.name),[profile.name]);
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
-  const accountButtons=<><button type="button" onClick={()=>openBackup('export')}>{t('导出数据','Export data')}</button><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')}>{t('导入数据','Import data')}</button></>;
+  const accountButtons=<><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')}>{t('导入数据','Import data')}</button></>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
     aria-label={t('搜索设置','Search settings')} placeholder={t('搜索设置','Search settings')}
     onCompositionStart={()=>{composing.current=true}}
@@ -106,7 +116,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     <button type="button" disabled={busy||blocked} onClick={()=>avatarInput.current?.click()}>{legacy('usr_upload')}</button>
     <input ref={avatarInput} type="file" hidden accept="image/png,image/jpeg,image/gif" aria-label={legacy('usr_portrait')} disabled={busy||blocked} onChange={event=>{
       const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)setAvatarFile(file);
-    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-actions">{accountButtons}</div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载 V3 加密备份','Download encrypted V3 backup')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 加密备份','Inspect encrypted V3 backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t('迁移前空间预检','Migration storage check')}</button></div></div></>}
+    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-actions">{accountButtons}</div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载 V3 加密备份','Download encrypted V3 backup')}</button><button type="button" data-testid="backup-v2-compat" onClick={()=>openBackup('compat')}>{t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 加密备份','Inspect encrypted V3 backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t('迁移前空间预检','Migration storage check')}</button></div></div></>}
     {tab==='about'&&<section className="legacy-about" aria-label={labels.about}>
       <div className="legacy-account-row">
         <span>{t('版本','Version')}</span>
@@ -166,8 +176,8 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)}/>}
   {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
-  {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+modal} title={lt(modal==='export'?'导出数据备份':modal==='restore'?'导入数据备份':'删除本地数据')} close={()=>setModal(null)}>{dismiss=>{
-  const scrollable=modal==='restore'||modal==='export';
+  {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+(modal==='compat'?'export':modal)} title={modal==='compat'?t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'):lt(modal==='restore'?'导入数据备份':'删除本地数据')} close={()=>setModal(null)}>{dismiss=>{
+  const scrollable=modal==='restore'||modal==='compat';
   const form=<form tabIndex={scrollable?0:undefined} data-local-scroll={scrollable||undefined}
     onKeyDown={scrollable?event=>{
       if(event.target!==event.currentTarget||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
@@ -176,16 +186,40 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       const form=event.currentTarget;
       form.scrollTo({top:event.key==='Home'?0:form.scrollHeight-form.clientHeight,behavior:'instant'});
     }:undefined} onSubmit={async e=>{e.preventDefault();setBackupError('');if(await run(async()=>{
-    if(modal==='export'){const result=await services.backup.export({format,includeWallpapers:scope}),filename='FocusTodo-backup-'+(result.scope==='without-wallpapers'?'without-wallpapers':'full')+'-'+new Date().toISOString().replace(/[:.]/g,'-')+result.extension;download(result.bytes,result.mime,filename);setBackupStatus(lt('已发起')+(result.format==='gzip'?lt(' Gzip 压缩'):lt('普通 JSON'))+lt('下载：')+filename+lt('，实际文件 ')+formatBytes(result.size)+lt('。请在浏览器下载列表确认文件已保存。'))}
+    if(modal==='compat'&&prepared){
+      const filename='FocusTodo-compat-2.2.1-'+new Date().toISOString().replace(/[:.]/g,'-')+'.json';
+      download(prepared.file,filename);
+      setBackupStatus(t('已发起下载。请在浏览器下载列表确认文件已保存。','Download started. Check your browser downloads to confirm the file was saved.'));
+    }
     else if(modal==='restore'&&file&&inspection)await services.backup.restoreImport(file);
     else if(modal==='reset')await services.backup.reset();
-  })&&modal!=='export') {dismiss();setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}}>
-    {modal==='export'?<><label className="workspace-check legacy-backup-scope"><input type="checkbox" checked={scope} disabled={busy} onChange={e=>setScope(e.target.checked)}/>{lt('包含壁纸图片（完整备份，默认）')}</label><p className="legacy-meta">{lt(scope?'保留全部任务、历史、设置和壁纸。':'不含壁纸：任务和专注明细保留；导入后使用默认 Leaf 主题。导入前和删除前自动备份始终包含全部壁纸。')}</p><fieldset className="legacy-backup-formats"><legend>{lt('文件格式')}</legend><label className="workspace-check"><input type="radio" name="format" value="gzip" checked={format==='gzip'} disabled={busy||typeof CompressionStream==='undefined'} onChange={()=>setFormat('gzip')}/>{lt('Gzip 压缩（.json.gz，推荐）')}</label><label className="workspace-check"><input type="radio" name="format" value="json" checked={format==='json'} disabled={busy} onChange={()=>setFormat('json')}/>{lt('普通紧凑 JSON（.json，兼容旧版）')}</label></fieldset><p className="legacy-meta">{lt(typeof CompressionStream==='undefined'?'当前浏览器不支持压缩 API，将导出普通 JSON。':'新版可读取旧 JSON；旧版需先解压 .json.gz，或使用普通 JSON。')}</p>{prepared&&<BackupAnalysis data={prepared.data} totalBytes={prepared.rawBytes}/>}<p className="legacy-meta" role="status">{backupStatus||(prepared?lt('数据快照已准备，可选择范围和格式后生成文件。'):lt('正在读取一致数据快照…'))}</p></>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+(inspection.recovery?'':lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）'))+'。':'')}</p>{inspection&&<>{inspection.recovery&&<LegacyRecoverySummary recovery={inspection.recovery}/>}<BackupAnalysis data={inspection.data} totalBytes={inspection.recovery ? new TextEncoder().encode(JSON.stringify(inspection.data)).length : inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
-    <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='export'?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='export'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='export'?lt('生成并下载'):inspection?.recovery?.kind==='defaults'?t('确认恢复默认','Confirm restore defaults'):inspection?.recovery?.kind==='recovered'&&inspection.recovery.conflicts?t('继续尽力恢复','Continue best-effort recovery'):lt('确认覆盖并导入')}</button></footer>
+  })&&modal!=='compat') {dismiss();setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}}>
+    {modal==='compat'?<>
+      <p><strong>{t('已验证的目标版本：2.2.1','Verified target: 2.2.1')}</strong></p>
+      <p>{t('这是未加密、有损的 V2 JSON。建议另存完整的 V3 加密备份。请在独立的 2.2.1 环境导入。','This unencrypted V2 JSON loses data. Keep a full encrypted V3 backup and import this file in a separate 2.2.1 environment.')}</p>
+      <p>{t('保留可用的清单、文件夹、标签、任务、子任务、日程、专注历史、常用设置、头像与自定义背景成图和缩略图。','Keeps compatible lists, folders, tags, tasks, subtasks, schedules, focus history, common settings, avatars, and custom wallpaper renderings and thumbnails.')}</p>
+      <p>{t('不带走阳光账本、奖章、签到、商店、森林背景与阶段、进行中的计时、群组、已读状态、联网同意、每日壁纸缓存或壁纸原图。旧版按自己的规则初始化森林。','Omits sunlight accounts, medals, check-ins, shop data, forest scene and stage, active timers, groups, read states, network consent, daily wallpaper cache, and wallpaper originals. The older app initializes its own forest.')}</p>
+      {prepared&&<CompatibilitySummary summary={prepared.summary}/>}
+      <p className="legacy-meta" role="status">{backupStatus||(!prepared&&!backupError?t('正在读取一致快照…','Reading a consistent snapshot…'):'')}</p>
+    </>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+(inspection.recovery?'':lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）'))+'。':'')}</p>{inspection&&<>{inspection.recovery&&<LegacyRecoverySummary recovery={inspection.recovery}/>}<BackupAnalysis data={inspection.data} totalBytes={inspection.recovery ? new TextEncoder().encode(JSON.stringify(inspection.data)).length : inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
+    <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='compat'&&backupStatus?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='compat'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='compat'?t('下载有损 V2','Download lossy V2'):inspection?.recovery?.kind==='defaults'?t('确认恢复默认','Confirm restore defaults'):inspection?.recovery?.kind==='recovered'&&inspection.recovery.conflicts?t('继续尽力恢复','Continue best-effort recovery'):lt('确认覆盖并导入')}</button></footer>
   </form>;
   return scrollable?<div className="legacy-backup-scroll">{form}</div>:form;
   }}</Dialog>}
   </section>;
+}
+function CompatibilitySummary({summary}:{summary:Awaited<ReturnType<CoreServices['backup']['prepareCompatibilityExport']>>['summary']}) {
+  const {services}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
+  const labels={Project:t('清单、文件夹、标签及系统视图','Lists, folders, tags and system views'),Task:t('任务','Tasks'),Subtask:t('子任务','Subtasks'),Schedule:t('日程','Schedules'),Pomodoro:t('专注记录','Focus records')};
+  const rows=[...Object.entries(summary.counts).map(([key,count])=>[labels[key as keyof typeof labels],count]),
+    [t('设置项','Settings'),summary.settings],[t('图像资源','Image resources'),summary.images],
+    [t('省略记录','Omitted records'),summary.omittedRows],[t('省略设置项','Omitted settings'),summary.omittedSettings],
+    [t('省略图像项','Omitted image entries'),summary.omittedImages],[t('修正关联','Adjusted links'),summary.adjustedLinks],
+    [t('忽略的无效字段','Invalid fields omitted'),summary.invalidFields]];
+  return <><table className="legacy-backup-analysis" data-testid="backup-compat-summary"><caption>{t('兼容预览','Compatibility preview')}</caption><tbody>
+    {rows.map(([label,count])=><tr key={label}><th scope="row">{label}</th><td>{count}</td></tr>)}
+  </tbody></table>
+  {summary.defaultedTheme&&<p>{t('当前壁纸不兼容，恢复时使用 Leaf。','The selected wallpaper is incompatible. Restore will use Leaf.')}</p>}</>;
 }
 function formatBytes(value:number) { return value>=1000000?(value/1000000).toFixed(2)+' MB':(value/1000).toFixed(1)+' KB'; }
 function BackupAnalysis({data,totalBytes}:{data:EncodedBackup['data'];totalBytes:number}) {

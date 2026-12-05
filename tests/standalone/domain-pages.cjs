@@ -1,5 +1,5 @@
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
-const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
+const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
@@ -607,11 +607,14 @@ function snapshot(page){return page.evaluate(async()=>{
    await open();
    const search=page.getByRole('searchbox',{name:'Search settings'}),results=page.getByRole('region',{name:'Search results'});
    await search.fill('DATA');
-   await results.getByRole('button',{name:'Export data'}).waitFor();
-   await results.getByRole('button',{name:'Local data'}).waitFor();
-   assert.equal(await results.locator('mark').first().textContent(),'data');
-   await results.getByRole('button',{name:'Export data'}).click();
-   await page.getByRole('button',{name:'Export data',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
+   const localData=results.getByRole('button',{name:'Local data'});
+   await localData.waitFor();
+   assert.equal(await localData.locator('mark').textContent(),'data');
+   await search.fill('COMPATIBILITY');
+   const compatibility=results.getByRole('button',{name:'Export legacy compatibility backup (V2, lossy)'});
+   await compatibility.locator('mark').getByText('compatibility',{exact:true}).waitFor();
+   await compatibility.click();
+   await page.getByRole('button',{name:'Export legacy compatibility backup (V2, lossy)',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
    await search.fill('<img onerror=alert(1)>');await results.getByText('No matching settings').waitFor();
    assert.equal(await results.locator('img').count(),0);
    // Firefox fill() commits its own composition. Model one ongoing IME session explicitly.
@@ -792,13 +795,8 @@ function snapshot(page){return page.evaluate(async()=>{
 
    if(!zh){
     await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
-    await page.getByRole('button',{name:'Export data',exact:true}).click();
-    const exporter=page.locator('.legacy-backup-export');
-    await exporter.locator('input[value=json]').check();
-    const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
-    const archive=fs.readFileSync(await download.path());
+    const archive=await downloadCompatibility(page);
     assert.equal(JSON.parse(archive).localStorage.Portrait,rendered);
-    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
     await page.evaluate(({key,previous})=>localStorage.setItem(key,previous),{key,previous});
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
     await chooser.setFiles({name:'portrait-backup.json',mimeType:'application/json',buffer:archive});
@@ -872,13 +870,9 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.reload();await ready(page);await visible(rendered,side);
    }
 
-   await open();await page.getByRole('button',{name:'Export data',exact:true}).click();
-   const exporter=page.locator('.legacy-backup-export');
-   await exporter.locator('input[value=json]').check();
-   const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
-   const exported=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+   await open();
+   const exported=JSON.parse(await downloadCompatibility(page));
    assert.equal(exported.localStorage.Portrait,rendered);
-   await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
    for(const version of [1,2]){
     const backup=structuredClone(exported);
     if(version===1){
@@ -1025,20 +1019,19 @@ function snapshot(page){return page.evaluate(async()=>{
    }
    if(!zh){
     await page.locator('[data-settings-tab=account]').click();
-    await page.getByRole('button',{name:'Export data',exact:true}).click();
-    const exporter=page.locator('.legacy-backup-export');
-    await exporter.locator('input[value=json]').check();
-    const [download]=await Promise.all([page.waitForEvent('download'),exporter.locator('footer .primary').click()]);
-    const buffer=fs.readFileSync(await download.path()), backup=JSON.parse(buffer);
-    assert.deepEqual(JSON.parse(backup.localStorage['lexible-custom-themes']),saved.library);
-    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
+    const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
+    const expected=Object.fromEntries(Object.entries(saved.library).map(([id,row])=>{
+     const {originalDataUrl,...portable}=row;
+     return [id,{...portable,type:'custom'}];
+    }));
+    assert.deepEqual(JSON.parse(backup.localStorage['lexible-custom-themes']),expected);
     await page.evaluate(({prefix,previousRow})=>localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_previous:previousRow})),{prefix,previousRow});
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
     await chooser.setFiles({name:'wallpaper-backup.json',mimeType:'application/json',buffer});
     const restore=page.locator('.legacy-backup-restore');
     await restore.getByRole('button',{name:'Replace data and import',exact:true}).click();
     await page.locator('.legacy-task-delete .primary').click();await restore.waitFor({state:'detached'});
-    assert.deepEqual((await state()).library,saved.library);
+    assert.deepEqual((await state()).library,expected);
     assert.equal((await state()).avatar,previous);
    }
   },{locale});
@@ -1379,7 +1372,8 @@ function snapshot(page){return page.evaluate(async()=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');
    await page.getByRole('button',{name:'Profile',exact:true}).click();await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).fill('Review user');await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).press('Tab');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.cookie.NAME')===btoa('Review user'));
-   await page.getByRole('button',{name:'Export data',exact:true}).click();await page.locator('.legacy-backup-formats input[value="json"]').check();const downloading=page.waitForEvent('download');await page.locator('.legacy-backup-export').getByRole('button',{name:'Create and download',exact:true}).click();const download=await downloading,buffer=fs.readFileSync(await download.path()),backup=JSON.parse(buffer);assert.equal(backup.indexedDB.Task.length,1);assert.equal(backup.localStorage.WorkInterval,'1800');assert.equal(backup.localStorage.Theme,'Ocean');await page.locator('.legacy-backup-export').getByRole('button',{name:'Close',exact:true}).click();
+   const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
+   assert.equal(backup.indexedDB.Task.length,1);assert.equal(backup.localStorage.WorkInterval,'1800');assert.equal(backup.localStorage.Theme,'Ocean');
    await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.getByRole('button',{name:'Profile',exact:true}).click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
    await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')),'Ocean');
   });

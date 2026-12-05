@@ -1,3 +1,4 @@
+import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
 import { createV3Backup } from './backup-v3.mjs';
@@ -188,7 +189,13 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                     } finally { restoring = false; }
                 } });
             } }),
-        backup: Object.freeze({ maxBytes: codec.MAX_BYTES, export: async options => codec.encode(await data.snapshot(), options),
+        backup: Object.freeze({ maxBytes: codec.MAX_BYTES,
+            async prepareCompatibilityExport() {
+                const { data: projected, summary } = projectBackupFor221(await data.snapshotForInspection());
+                data.validate(projected);
+                const archive = await codec.encode(projected, { format: 'json' });
+                return { file: new Blob([archive.bytes], { type: archive.mime }), summary };
+            }, export: async options => codec.encode(await data.snapshot(), options),
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
             inspectImport,

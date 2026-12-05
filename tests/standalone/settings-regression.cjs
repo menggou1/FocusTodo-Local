@@ -1,5 +1,5 @@
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
-const {assert,fs,path,root,evidence,launch,contextFor}=require('./helpers.cjs');
+const {assert,fs,path,downloadCompatibility,root,evidence,launch,contextFor}=require('./helpers.cjs');
 const version=require('../../release.json').localVersion;
 const prefix='FocusTodoStandalone.data.';
 const image=fs.readFileSync(path.join(root,'public/img/header-portrait.png'));
@@ -53,11 +53,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await crop.locator('footer button.primary').click();await crop.waitFor({state:'detached'});await p.waitForFunction(prefix=>localStorage.getItem(prefix+'Portrait')?.startsWith('data:image/png;base64,'),prefix);assert.equal(await p.getByTestId('settings-page').isVisible(),true);
   await (await openImportChooser()).setFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
   // Import a real export with an alternate avatar, one supported preference and an unknown key.
-  await p.getByRole('button',{name:'导出数据',exact:true}).click();
-  const exporter=p.locator('.legacy-backup-export');
-  await exporter.locator('input[value=json]').check();
-  const [backupDownload]=await Promise.all([p.waitForEvent('download'),exporter.locator('footer button.primary').click()]);
-  const backup=JSON.parse(fs.readFileSync(await backupDownload.path(),'utf8'));
+  const backup=JSON.parse(await downloadCompatibility(p));
   assert.match(backup.localStorage.Portrait,/^data:image\/png;base64,/);
   const restoredAvatar=await p.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
@@ -70,7 +66,6 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   backup.localStorage.Portrait=restoredAvatar.replace('data:image/png;base64,','data:IMAGE/PNG;BASE64,').replace(/.{76}/g,'$&\r\n');
   backup.localStorage.AutoBreak='true';
   backup.localStorage.AvatarImportSentinel='unrecognized';
-  await exporter.locator('footer button').first().click();await exporter.waitFor({state:'hidden'});
   await p.setViewportSize({width:1280,height:550});
   await (await openImportChooser()).setFiles({name:'restore.backup',mimeType:'application/octet-stream',buffer:Buffer.from(JSON.stringify(backup))});
   const importTrack=restore.locator('.legacy-backup-scroll>.legacy-scroll-track');

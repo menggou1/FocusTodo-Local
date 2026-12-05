@@ -62,6 +62,16 @@ General controls language, forest and notifications; Pomodoro and sound controls
 
 ![About links](../guide-images/about.png)
 
+### 3.x backups and rollback
+
+For routine backups, use the encrypted V3 backup under Settings → Account → Local data. Keep the file and passphrase. To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
+
+The compatibility file is unencrypted. It can carry supported tasks, lists, subtasks, schedules, focus history, settings, the displayed avatar and wallpaper, and wallpapers' thumbnails. It omits the forest balance, ledger, shop, scene and stage, image originals used for cropping, and running sessions. The preview lists adjustments and omissions. 2.2.1 applies its own rules to imported focus history. Other 2.x versions are unverified.
+
+Keep your original complete pre-upgrade backup for rollback without conversion. The compatibility export cannot recover newer data it omitted.
+
+The following instructions apply through 2.2.1.
+
 1. Under Settings → Account, export a complete backup. The default is `.json.gz`; plain JSON and wallpaper omission are options.
 2. Check the browser downloads folder and keep the file safely, especially before clearing site data or changing browser/address.
 3. On the destination, use Settings → Account → Import, inspect the displayed scope, then confirm replacement. Pages and loopback have separate storage.

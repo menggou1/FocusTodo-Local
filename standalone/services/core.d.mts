@@ -192,6 +192,11 @@ export interface CoreServices {
     readonly backup: {
         readonly maxBytes: number;
         export(options?: BackupOptions): Promise<EncodedBackup>;
+        prepareCompatibilityExport(): Promise<{ file: Blob; summary: {
+            counts: Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro', number>;
+            settings: number; images: number; omittedRows: number; omittedImages: number;
+            invalidFields: number; adjustedLinks: number; omittedSettings: number; defaultedTheme: boolean;
+        } }>;
         inspect(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupInspection>;
         inspectImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<LegacyImportInspection>;
         restoreImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupSnapshot>;

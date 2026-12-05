@@ -389,7 +389,7 @@ const cases = [
     ['export dialog uses the application thumb within symmetric corners on wheel and keyboard scroll', 'reduce', async ({ page }) => {
         await page.locator('[data-view=settings]').click();
         await page.getByRole('button', { name: 'Profile', exact: true }).click();
-        await page.getByRole('button', { name: 'Export data', exact: true }).click();
+        await page.getByTestId('backup-v2-compat').click();
         const dialog = page.locator('.legacy-backup-export');
         const form = dialog.locator('form');
         const track = dialog.locator('.legacy-local-scroll-track');
