@@ -14,7 +14,16 @@ export function validTrashMarker(marker) {
 }
 
 function supportedTask(task) {
-    return !task.isFinished && !Number(task.rCycle || 0) && !task.rId && !String(task.tags || '').trim();
+    return !task.isFinished && !Number(task.rCycle || 0) && !task.rId && (task.tags == null || typeof task.tags === 'string');
+}
+
+export function taskTagIds(task) {
+    return String(task.tags ?? '').split(',').map(id=>id.trim()).filter(Boolean);
+}
+
+export function activeTaskTags(task, projects) {
+    const active = new Set(projects.filter(row=>row.type===3000&&row.state===0).map(row=>row.id));
+    return taskTagIds(task).every(id=>active.has(id));
 }
 
 function trashRelations(values) {
@@ -36,7 +45,7 @@ function trashRelations(values) {
 }
 
 export function trashMembers(task, values) {
-    if (task.state !== 0 || Object.hasOwn(task, 'trash') || !supportedTask(task)) return null;
+    if (task.state !== 0 || Object.hasOwn(task, 'trash') || !supportedTask(task) || !activeTaskTags(task,values.projects)) return null;
     const rows = trashRelations(values)(task);
     if (!rows || rows.some(child => ![0, -1].includes(child.state) || Object.hasOwn(child,'trashGroup'))) return null;
     const live = rows.filter(child => child.state === 0);

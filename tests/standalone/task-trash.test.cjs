@@ -125,3 +125,89 @@ test('strict V3 round trips include task and child, while 2.2.1 receives tombsto
     assert(!Object.hasOwn(compat.indexedDB.Task.find(row=>row.id===task.id),'trash'));
     assert(!Object.hasOwn(compat.indexedDB.Subtask.find(row=>row.id===child.id),'trashGroup'));
 });
+
+test('a reviewed deletion binds both paths and the exact task, list and child relationships',async t=>{
+    const one=await open(),{app}=one;t.after(one.dispose);
+    const two=await open({indexedDB:one.indexedDB,clock:one.clock,storage:one.physicalStorage});t.after(two.dispose);
+    const task=await add(app);
+    const child=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Original child'}});
+    const review=await app.business.prepareTaskDeletion(task.id);
+    assert.equal(review.trashing,true);
+    await two.app.business.command({type:'updateSubtask',id:child.id,changes:{name:'Changed elsewhere'}});
+    await assert.rejects(review.confirm(),{code:'conflict'});
+    const beforeLink=await app.business.prepareTaskDeletion(task.id);
+    await two.app.business.command({type:'addSchedule',values:{taskId:task.id,endDate:1794096300000,interval:300}});
+    await assert.rejects(beforeLink.confirm(),{code:'conflict'});
+    assert.equal((await rows(one.data,'Task')).find(row=>row.id===task.id).state,0);
+    const legacy=await app.business.prepareTaskDeletion(task.id);
+    assert.equal(legacy.trashing,false);
+    await legacy.confirm();
+    assert.equal(trash(app).find(row=>row.id===task.id).trash,undefined);
+    assert.equal((await rows(one.data,'Schedule')).find(row=>row.taskId===task.id).state,0);
+
+    const repeated=await add(app,{rCycle:1,rUnit:'day',deadline:1794096300000});
+    const oldConfirmation=await app.business.prepareTaskDeletion(repeated.id);
+    assert.equal(oldConfirmation.repeating,true);
+    assert.equal(oldConfirmation.trashing,false);
+    await two.app.business.command({type:'updateTask',id:repeated.id,changes:{rCycle:0,rUnit:''}});
+    await assert.rejects(oldConfirmation.confirm('current'),{code:'conflict'});
+    assert.equal((await rows(one.data,'Task')).length,2);
+    const renewed=await app.business.prepareTaskDeletion(repeated.id);
+    assert.equal(renewed.trashing,true);
+    await renewed.confirm();
+    assert.equal(trash(app).find(row=>row.id===repeated.id).trash.version,1);
+});
+
+test('confirmed task deletion rolls back before retrying, and a newly linked timer invalidates the review',async t=>{
+    let fail=false;
+    const h=await open({application:{fault(phase,{transaction}={}){if(fail&&phase==='business-commit')transaction.abort()}}});t.after(h.dispose);
+    const {app}=h, task=await add(app);
+    const child=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Atomic child'}});
+    const review=await app.business.prepareTaskDeletion(task.id);
+    fail=true;
+    await assert.rejects(review.confirm());
+    assert.equal((await rows(h.data,'Task')).find(row=>row.id===task.id).state,0);
+    assert.equal((await rows(h.data,'Subtask')).find(row=>row.id===child.id).state,0);
+    fail=false;
+    await review.confirm();
+    assert.deepEqual(trash(app)[0].trash.children,[child.id]);
+    await assert.rejects(review.confirm(),{code:'conflict'});
+
+    const timed=await add(app,{name:'Timer target'});
+    const early=await app.business.prepareTaskDeletion(timed.id);
+    await app.startForTask(timed.id);
+    const timedBefore=await app.repository.session();
+    await assert.rejects(early.confirm(),{code:'conflict'});
+    assert.equal((await app.repository.session()).sessionId,timedBefore.sessionId);
+    assert.equal((await rows(h.data,'Task')).find(row=>row.id===timed.id).state,0);
+});
+
+test('live tags round trip, and removal of a tag updates only that edge of a recycled task',async t=>{
+    const h=await open(),receiver=await open();t.after(h.dispose);t.after(receiver.dispose);
+    const {app}=h;
+    const tag=await app.business.command({type:'addProject',values:{type:3000,name:'Keep'}});
+    const second=await app.business.command({type:'addProject',values:{type:3000,name:'Remove'}});
+    const task=await add(app,{tags:tag.id+','+second.id});
+    const review=await app.business.prepareTaskDeletion(task.id);
+    assert.equal(review.trashing,true);
+    await review.confirm();
+    const tomb=trash(app)[0];
+    const bytes=await app.backupV3.export(passport);
+    await (await receiver.app.backupV3.prepareRestore(bytes,passport)).restore();
+    const restored=await restore(receiver.app,trash(receiver.app)[0]);
+    assert.equal(restored.tags,task.tags);
+    await app.business.command({type:'removeProject',id:second.id});
+    const current=trash(app)[0];
+    assert.equal(current.tags,tag.id);
+    assert.equal(current.trash.id,tomb.trash.id);
+    await assert.rejects(restore(app,tomb),{code:'conflict'});
+    assert.equal((await restore(app,current)).tags,tag.id);
+    assert.equal((await rows(h.data,'Project')).find(row=>row.id===second.id).state,-1);
+
+    const stale=await add(app,{tags:tag.id});
+    const staleTomb=await remove(app,stale);
+    // A direct old-writer change bypassed the tag deletion command. Refuse to
+    // restore instead of silently stripping the task edge or reviving the tag.
+    await seed(h.data,'Project',[{...tag,state:-1}]);
+    await assert.rejects(restore(app,staleTomb),{code:'conflict'});
+});

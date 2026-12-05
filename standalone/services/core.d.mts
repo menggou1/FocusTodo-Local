@@ -170,6 +170,12 @@ export interface CoreServices {
         dispose(): void;
     };
     readonly business: SnapshotSource<Readonly<BusinessSnapshot>> & {
+        prepareTaskDeletion(id: string): Promise<Readonly<{
+            name?: string;
+            trashing: boolean;
+            repeating: boolean;
+            confirm(repeat?: 'current'): Promise<unknown>;
+        }>>;
         batch(commands: BusinessCommand[]): Promise<CompatibleRecord[]>;
         refresh(): Promise<Readonly<BusinessSnapshot>>;
         command(input: BusinessCommand, committed?: (result: CompatibleRecord | CompatibleRecord[]) => void): Promise<CompatibleRecord | CompatibleRecord[]>;

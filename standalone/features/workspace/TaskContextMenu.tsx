@@ -31,9 +31,9 @@ function quickDeadline(kind: 'today' | 'tomorrow' | 'nextWeek' | 'someday') {
   return endOfLocalDay(date);
 }
 
-export function TaskContextMenu({ task, x, y, close, remove, trash, restore }: {
+export function TaskContextMenu({ task, x, y, close, remove, restore }: {
   task: Entity; x: number; y: number; close(): void; remove(task:Entity):void;
-  trash(task:Entity):void; restore?: (task:Entity)=>void;
+  restore?: (task:Entity)=>void;
 }) {
   const { services, text, queue } = useWorkspace();
   const menu = useRef<HTMLDivElement>(null), buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -242,7 +242,7 @@ export function TaskContextMenu({ task, x, y, close, remove, trash, restore }: {
       </div>
       <div className="legacy-context-group">{parent('projects',services.language.legacyText('tsk_move_prj'),!destinations.length)}</div>
       <div className="legacy-context-group">{parent('tags',services.language.legacyText('tag'),!tags.length)}</div></>}
-      <div className="legacy-context-group legacy-menu-actions">{!!task.isFinished&&<button type="button" role="menuitem" onClick={()=>{requestClose();void queue(async()=>{const current=services.business.getSnapshot().tasks.find(row=>row.id===task.id);if(current)await services.business.command({type:'uncompleteTask',id:current.id,expected:current})})}}>{services.language.legacyText('tsk_uncomplete')}</button>}<button type="button" role="menuitem" onClick={()=>requestClose(()=>trash(task))}>{text.trashMove}</button><button type="button" role="menuitem" onClick={()=>{requestClose();remove(task)}}>{services.language.legacyText('tsk_del')}</button></div></>}
+      <div className="legacy-context-group legacy-menu-actions">{!!task.isFinished&&<button type="button" role="menuitem" onClick={()=>{requestClose();void queue(async()=>{const current=services.business.getSnapshot().tasks.find(row=>row.id===task.id);if(current)await services.business.command({type:'uncompleteTask',id:current.id,expected:current})})}}>{services.language.legacyText('tsk_uncomplete')}</button>}<button type="button" role="menuitem" onClick={()=>requestClose(()=>remove(task))}>{services.language.legacyText('tsk_del')}</button></div></>}
     </div>
   </div>, document.body);
 }

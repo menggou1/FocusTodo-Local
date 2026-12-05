@@ -1,5 +1,5 @@
-import { inspectTrashGroups, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
-import { invariant, snapshotSource } from './errors.mjs';
+import { activeTaskTags, inspectTrashGroups, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
+import { immutable, invariant, sameValue, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
 import { aggregateRecords, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
 import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
@@ -38,6 +38,23 @@ function collect(tx, done, fail, apply, beforeCommit = () => {}) {
         };
     }
 }
+function deletionReview(values, id) {
+    const task = values.tasks.find(row=>row.id===id && row.state===0);
+    invariant(task,'Task no longer exists','conflict');
+    const dependents=values.subtasks.filter(row=>row.taskId===id);
+    const childIds=new Set(dependents.map(row=>row.id));
+    const linked=row=>row.taskId===id || childIds.has(row.subtaskId);
+    const projectIds=new Set([task.projectId,...taskTagIds(task)]);
+    return {
+        task,trashing:trashMembers(task,values)!==null,
+        projects:values.projects.filter(row=>projectIds.has(row.id)).map(({id,type,state,name})=>({id,type,state,name})),
+        children:dependents,records:values.records.filter(linked),schedules:values.schedules.filter(linked),
+        // Clock ticks can update elapsed time in the same phase. Session switches,
+        // phase changes and committed records do invalidate the confirmation.
+        sessions:values.sessions.filter(linked).map(({sessionId,state,taskId,subtaskId})=>({sessionId,state,taskId,subtaskId})),
+    };
+}
+
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {} }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
@@ -101,6 +118,14 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     for (const child of values.subtasks.filter(child => child.taskId === task.id && child.state === 0)) tx.objectStore('Subtask').add({ ...subtaskDefaults(), name: child.name, order: child.order, taskId: next.id });
                 return next;
             };
+            const trashTask = task => {
+                const children = trashMembers(task, values);
+                invariant(children, 'Task has history or unsupported relationships', 'trash-unavailable');
+                const marker = { version: 1, id: randomUUID(), deletedAt: now(), children: children.map(child => child.id) };
+                invariant(validTrashMarker(marker), 'Invalid deletion marker');
+                for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
+                return update('Task', task, { state: -1, trash: marker });
+            };
             const removeTask = (task, preserveHistory = false) => {
                 detach(session => session.taskId === task.id);
                 update('Task', task, { state: -1 });
@@ -135,8 +160,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 const row = find('projects', input.id); check(row); invariant(row.type < 4000, 'Preset views cannot be deleted');
                 if (row.type === 1000) for (const task of values.tasks.filter(task => task.projectId === row.id && task.state === 0)) removeTask(task);
                 if (row.type === 2000) for (const child of values.projects.filter(child => child.parentId === row.id && child.state !== -1)) update('Project', child, { parentId: '' });
-                if (row.type === 3000) for (const task of values.tasks.filter(task => task.state !== -1 && String(task.tags || '').split(',').includes(row.id))) {
-                    update('Task', task, { tags: String(task.tags || '').split(',').filter(id => id && id !== row.id).join(',') });
+                if (row.type === 3000) for (const task of values.tasks.filter(task => (task.state !== -1 || validTrashMarker(task.trash)) && taskTagIds(task).includes(row.id))) {
+                    update('Task', task, { tags: String(task.tags || '').split(',').filter(id => id && id.trim() !== row.id).join(',') });
                 }
                 return update('Project', row, { state: -1 });
             }
@@ -176,18 +201,22 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             }
             case 'trashTask': {
                 const task = find('tasks', input.id); check(task);
-                const children = trashMembers(task, values);
-                invariant(children, 'Task has history or unsupported relationships', 'trash-unavailable');
-                const marker = { version: 1, id: randomUUID(), deletedAt: now(), children: children.map(child => child.id) };
-                invariant(validTrashMarker(marker), 'Invalid deletion marker');
-                for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
-                return update('Task', task, { state: -1, trash: marker });
+                return trashTask(task);
+            }
+            case 'confirmTaskDeletion': {
+                const reviewed = deletionReview(values,input.id);
+                invariant(sameValue(reviewed,input.review),'Task or related data changed; review deletion again','conflict');
+                if (reviewed.trashing) return trashTask(reviewed.task);
+                const row=reviewed.task;
+                if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row);
+                return removeTask(row);
             }
             case 'restoreTask': {
                 const task = values.tasks.find(row => row.id === input.id && row.state === -1);
                 invariant(task && validTrashMarker(task.trash), 'No verified deletion group', 'conflict');
                 check(task);
                 invariant(!inspectTrashGroups(values).invalidTasks.has(task), 'Deletion group has changed', 'trash-unavailable');
+                invariant(activeTaskTags(task,values.projects),'A tag is no longer available','conflict');
                 const destination = values.projects.find(row => row.id === (input.projectId ?? task.projectId));
                 invariant(trashDestination(destination), 'Select an active list', 'conflict');
                 const ids = new Set(task.trash.children);
@@ -279,6 +308,15 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         await refresh(); data.changed('timer'); return result;
     };
     return Object.freeze({
+        async prepareTaskDeletion(id) {
+            const review=immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>deletionReview(values,id))));
+            return Object.freeze({
+                name:review.task.name,
+                trashing:review.trashing,
+                repeating:!!review.task.rCycle&&!review.task.isFinished,
+                confirm:(repeat)=>command({type:'confirmTaskDeletion',id,review,repeat}),
+            });
+        },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,
         batch: commands => command({type:'batch',commands}),
         search(keyword) {

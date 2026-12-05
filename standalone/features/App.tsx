@@ -556,7 +556,7 @@ function Workspace() {
     </div>
         <Timer expanded={timerOpen} openExpanded={() => navigate({ kind: 'timer' })} closeExpanded={()=>{setTimerOpen(false);focusHeading.current=true;changeView({...timerReturn.current.view});select(timerReturn.current.selected)}} />
     {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={()=>setRestoringTask(null)}/>}
-    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} trash={task=>void moveToTrash(task)} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
+    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
   {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}
   </div>;

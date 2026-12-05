@@ -16,6 +16,16 @@ async function create(page,name){
     return task(page,name).getAttribute('data-task-id');
 }
 async function action(page,name,label){await task(page,name).click({button:'right'});await menu(page,label).click()}
+const deletion=page=>page.locator('dialog.legacy-task-delete[open]');
+async function confirmTrash(page,name,{detail=false}={}){
+    if(detail){
+        await task(page,name).getByRole('button',{name,exact:true}).click();
+        await page.locator('.legacy-detail-bottom').getByRole('button',{name:'Delete',exact:true}).click();
+    }else await action(page,name,'Delete Task');
+    const dialog=deletion(page);
+    await dialog.getByRole('button',{name:'Move to Trash',exact:true}).click();
+    await dialog.waitFor({state:'detached'});
+}
 function read(page,table){
     return page.evaluate(table=>new Promise((resolve,reject)=>{
         const open=indexedDB.open('PomodoroDB6',3);
@@ -141,7 +151,7 @@ async function desktop(browser,origin,url){
         await select(page,'Destination');
         await task(page,'Task to recycle').waitFor();
         assert.equal(await task(page,'Task to recycle').getAttribute('data-task-id'),id);
-        await action(page,'Task to recycle','Move to Trash');
+        await confirmTrash(page,'Task to recycle',{detail:true});
         await task(page,'Task to recycle').waitFor({state:'detached'});
         await sidebarVisible(page,false);
         assert.equal(await nav(page,'Trash').count(),0);
@@ -153,7 +163,7 @@ async function desktop(browser,origin,url){
         await task(page,'Task to recycle').waitFor({state:'detached'});
         await select(page,'Destination');
         assert.equal(await task(page,'Task to recycle').getAttribute('data-task-id'),id);
-        await action(page,'Task to recycle','Move to Trash');
+        await confirmTrash(page,'Task to recycle');
         await task(page,'Task to recycle').waitFor({state:'detached'});
 
         const blockedId=await create(page,'Scheduled fixture');
@@ -166,7 +176,7 @@ async function desktop(browser,origin,url){
             };
         }),blockedId);
         const originalSlot=(await read(page,'Schedule')).find(row=>row.id==='linked-slot');
-        await action(page,'Scheduled fixture','Move to Trash');
+        await drag(page,task(page,'Scheduled fixture').locator('.workspace-handle'),nav(page,'Trash'),true);
         await page.getByRole('alert').filter({hasText:'This task cannot be moved or restored here'}).waitFor();
         assert.equal((await read(page,'Task')).find(row=>row.id===blockedId).state,0);
         assert.deepEqual((await read(page,'Schedule')).find(row=>row.id==='linked-slot'),originalSlot);
@@ -190,6 +200,7 @@ async function desktop(browser,origin,url){
         await action(target,'Task to recycle','Restore task');
         const dialog=target.getByRole('dialog',{name:'Restore task'});
         assert(await dialog.getByRole('button',{name:'Restore task',exact:true}).isDisabled());
+        await target.screenshot({path:path.join(evidence,'restore-destination-en-dark-1280.png')});
         await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
         await dialog.waitFor({state:'detached'});
         assert.equal((await read(target,'Task')).find(row=>row.id===id).state,-1);
@@ -211,6 +222,110 @@ async function desktop(browser,origin,url){
         throw error;
     } finally {await source.context.close();await recipient.context.close()}
 }
+async function ordinaryDeletion(browser,origin,url){
+    const h=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+    const {page}=h, idName='Reviewed from two tabs';
+    try {
+        await page.goto(url);await ready(page);await select(page,'Tasks');
+        const id=await create(page,idName);
+        for(const label of ['Kept tag','Removed tag']){
+            await page.getByRole('button',{name:'Create tag',exact:true}).click();
+            const editor=page.getByRole('dialog');
+            await editor.getByLabel('Name',{exact:true}).fill(label);
+            await editor.getByRole('button',{name:'Save',exact:true}).click();
+            await editor.waitFor({state:'detached'});
+            await drag(page,task(page,idName).locator('.workspace-handle'),nav(page,label),true);
+            await task(page,idName).getByText('#'+label,{exact:true}).waitFor();
+        }
+        const kept=(await read(page,'Project')).find(row=>row.name==='Kept tag');
+        const removed=(await read(page,'Project')).find(row=>row.name==='Removed tag');
+        await sidebarVisible(page,false);
+        await action(page,idName,'Delete Task');
+        const dialog=deletion(page), move=dialog.getByRole('button',{name:'Move to Trash',exact:true});
+        await move.waitFor();
+        assert.equal(await dialog.getByRole('button',{name:'Delete',exact:true}).count(),0);
+        await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).state,0);
+
+        await action(page,idName,'Delete Task');
+        await move.waitFor();
+        const other=await h.context.newPage();
+        await other.goto(url);await ready(other);await select(other,'Tasks');
+        await task(other,idName).getByRole('button',{name:idName,exact:true}).click();
+        await other.getByLabel('Add a subtask',{exact:true}).fill('New in other tab');
+        await other.getByLabel('Add a subtask',{exact:true}).press('Enter');
+        await other.getByText('New in other tab',{exact:true}).waitFor();
+        const child=(await read(page,'Subtask')).find(row=>row.taskId===id);
+        await move.click();
+        await dialog.getByRole('alert').filter({hasText:'The task or its related data changed'}).waitFor();
+        assert.equal(await move.count(),0);
+        assert.equal(await dialog.getByRole('button',{name:'Delete',exact:true}).count(),0);
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).state,0);
+        await dialog.getByRole('button',{name:'Review again',exact:true}).click();
+        await move.waitFor();
+        await page.screenshot({path:path.join(evidence,'delete-confirm-en-light-1280.png')});
+        await page.evaluate(id=>{
+            const put=IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put=function(row){
+                if(this.name==='Task'&&row?.id===id&&row.state===-1){
+                    IDBObjectStore.prototype.put=put;throw Error('Synthetic confirmed deletion failure');
+                }
+                return put.call(this,row);
+            };
+        },id);
+        await move.click();
+        await dialog.getByRole('alert').filter({hasText:'The change could not be saved'}).waitFor();
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).state,0);
+        assert.equal((await read(page,'Subtask')).find(row=>row.id===child.id).state,0);
+        await move.click();await dialog.waitFor({state:'detached'});
+        await task(other,idName).waitFor({state:'detached'});
+        assert.equal(await nav(page,'Trash').count(),0);
+        assert.deepEqual((await read(page,'Task')).find(row=>row.id===id).trash.children,[child.id]);
+        await nav(page,'Removed tag').click({button:'right'});
+        await menu(page,'Delete').click();
+        await nav(page,'Removed tag').waitFor({state:'detached'});
+        assert.equal((await read(page,'Project')).find(row=>row.id===removed.id).state,-1);
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).tags,kept.id);
+        await sidebarVisible(page,true);await select(page,'Trash');
+        await action(page,idName,'Restore task');
+        await task(page,idName).waitFor({state:'detached'});
+        assert.equal((await read(page,'Subtask')).find(row=>row.id===child.id).state,0);
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).tags,kept.id);
+        await other.close();
+
+        await select(page,'Tasks');
+        const legacyId=await create(page,'Legacy linked task');
+        await page.evaluate(id=>new Promise(resolve=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('Schedule','readwrite');
+                tx.objectStore('Schedule').put({id:'legacy-review-slot',taskId:id,interval:60,endDate:Date.now()+300000,state:0});
+                tx.oncomplete=()=>{db.close();resolve()};
+            };
+        }),legacyId);
+        await action(page,'Legacy linked task','Delete Task');
+        await dialog.getByText(/This deletion cannot be restored from Trash/).waitFor();
+        await page.screenshot({path:path.join(evidence,'delete-legacy-en-light-1280.png')});
+        assert.equal(await move.count(),0);
+        await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        assert.equal((await read(page,'Task')).find(row=>row.id===legacyId).state,0);
+        await action(page,'Legacy linked task','Delete Task');
+        await dialog.getByRole('button',{name:'Delete',exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        const old=(await read(page,'Task')).find(row=>row.id===legacyId);
+        assert.equal(old.state,-1);
+        assert(!Object.hasOwn(old,'trash'));
+        assert.equal((await read(page,'Schedule')).find(row=>row.id==='legacy-review-slot').state,0);
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS regular Delete: cancellation, stale confirmation, atomic failure, hidden sidebar, and explicit legacy route');
+    } catch(error) {
+        await page.screenshot({path:path.join(evidence,'ordinary-delete-failure.png')}).catch(()=>{});
+        throw error;
+    } finally {await h.context.close()}
+}
+
 async function narrow(browser,origin,url,locale,colorScheme){
     const h=await contextFor(browser,origin,{locale,colorScheme,viewport:{width:1280,height:900}});
     const {page}=h,zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
@@ -219,10 +334,16 @@ async function narrow(browser,origin,url,locale,colorScheme){
         await page.goto(url);await ready(page);
         await select(page,t('Tasks','任务'));
         await create(page,name);
-        await action(page,name,t('Move to Trash','移入回收站'));
+        await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+        await menu(page,t('Delete Task','删除任务')).press('Enter');
+        const confirm=deletion(page).getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true});
+        await confirm.waitFor();
+        await page.setViewportSize({width:375,height:740});
+        assert(await deletion(page).evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.scrollWidth<=el.clientWidth+1));
+        await page.screenshot({path:path.join(evidence,'delete-confirm-'+locale+'-'+colorScheme+'-375.png')});
+        await confirm.click();
         await task(page,name).waitFor({state:'detached'});
         await select(page,t('Trash','回收站'));
-        await page.setViewportSize({width:375,height:740});
         await page.getByTestId('trash-total').getByText('1',{exact:true}).waitFor();
         const pane=page.locator('main');
         const bounds=await pane.evaluate(el=>({right:el.getBoundingClientRect().right,width:el.clientWidth,viewport:innerWidth}));
@@ -231,7 +352,11 @@ async function narrow(browser,origin,url,locale,colorScheme){
         assert.equal(await pane.locator('.workspace-add-task').count(),0);
         await page.screenshot({path:path.join(evidence,'trash-'+locale+'-'+colorScheme+'-375.png')});
         await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
-        await menu(page,t('Restore task','恢复任务')).press('Enter');
+        const restore=menu(page,t('Restore task','恢复任务'));
+        await page.locator('.legacy-context-menu.is-open').waitFor();
+        await restore.waitFor();
+        await page.screenshot({path:path.join(evidence,'restore-menu-'+locale+'-'+colorScheme+'-375.png')});
+        await restore.press('Enter');
         await task(page,name).waitFor({state:'detached'});
         await page.getByText(t('Trash is empty','回收站为空'),{exact:true}).waitFor();
         await select(page,t('Tasks','任务'));
@@ -251,6 +376,7 @@ async function narrow(browser,origin,url,locale,colorScheme){
     try{
         const browser=await launch('chromium');
         try{
+            await ordinaryDeletion(browser,origin,url);
             await desktop(browser,origin,url);
             await narrow(browser,origin,url,'en','light');
             await narrow(browser,origin,url,'zh-CN','dark');
