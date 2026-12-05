@@ -69,6 +69,7 @@ function Workspace() {
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const [deletingTask,setDeletingTask]=useState<Entity|null>(null);
   const [restoringTask,setRestoringTask]=useState<Entity|null>(null);
+  const restoreFocus=useRef<{id:string;restored:boolean}|null>(null);
   const [timerOpen,setTimerOpen]=useState(false),[forestReward,setForestReward]=useState(0);
   const [overlay,setOverlay]=useState<'settings'|'reports'|'forest'|null>(null),[settingsTab,setSettingsTab]=useState('pomodoro');
   useEffect(()=>{let live=true;const update=()=>services.forest.rewards().then(items=>{if(live)setForestReward(items.reduce((sum,item)=>sum+item.powerValue,0))}).catch(report);void update();const timer=setInterval(update,30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,report,overlay]);
@@ -106,6 +107,15 @@ function Workspace() {
   const currentDragView = useRef(dragViewKey);
   currentDragView.current = dragViewKey;
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(()=>{
+    if(restoringTask||!restoreFocus.current)return;
+    const {id,restored}=restoreFocus.current;
+    restoreFocus.current=null;
+    const row=restored?null:taskScroll.current?.querySelector<HTMLElement>(
+      `[data-task-id="${CSS.escape(id)}"] .workspace-task-name`
+    );
+    (row??heading.current)?.focus();
+  },[restoringTask]);
   const focusHeading = useRef(false);
   useEffect(()=>{if(!sortOpen)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setSortOpen(false)}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey)},[sortOpen]);
   const timerReturn=useRef<{view:View;selected:string}>({view:{kind:'project',id:'id-deadline-today'},selected:''});
@@ -297,6 +307,11 @@ function Workspace() {
   function restoreFromMenu(task: Entity) {
     if (trashDestination(projects.find(row=>row.id===task.projectId))) void restoreTask(task);
     else setRestoringTask(task);
+  }
+
+  function closeRestoreDialog(task:Entity,restored=false) {
+    restoreFocus.current={id:task.id,restored};
+    setRestoringTask(null);
   }
 
   async function dropTask(source: Entity, destination: Entity, target: DOMRect, handoff: DragHandoff) {
@@ -555,7 +570,7 @@ function Workspace() {
       
     </div>
         <Timer expanded={timerOpen} openExpanded={() => navigate({ kind: 'timer' })} closeExpanded={()=>{setTimerOpen(false);focusHeading.current=true;changeView({...timerReturn.current.view});select(timerReturn.current.selected)}} />
-    {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={()=>setRestoringTask(null)}/>}
+    {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={restored=>closeRestoreDialog(restoringTask,restored)}/>}
     {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
   {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}

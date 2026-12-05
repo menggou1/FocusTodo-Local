@@ -11,7 +11,7 @@
 .legacy-settings .legacy-settings-content{height:550px;flex:1;min-width:0;overflow:auto;border-radius:0;margin:0;padding:24px 28px 16px 0;border:0;background:transparent}
 .legacy-settings .domain-setting,.legacy-sound-settings label{height:48px;min-height:48px;display:flex;justify-content:flex-start;align-items:center;gap:0;border:0;font-size:14px}
 .legacy-settings .domain-setting>span:first-child,.legacy-sound-settings label{flex:none}.legacy-settings .domain-setting>span:first-child{width:198px;flex:none}
-.legacy-settings select,.legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){background-color:var(--workspace-panel);color:var(--workspace-text);border:1px solid #e5e5e5;border-radius:5px;height:30px;width:200px;max-width:200px;line-height:28px;padding:0 10px;font:14px/28px var(--workspace-font)}
+.legacy-settings select,.task-trash-restore .legacy-settings-select>select,.legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){background-color:var(--workspace-panel);color:var(--workspace-text);border:1px solid #e5e5e5;border-radius:5px;height:30px;width:200px;max-width:200px;line-height:28px;padding:0 10px;font:14px/28px var(--workspace-font)}
 :root[data-theme=dark] .legacy-settings select,:root[data-theme=dark] .legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){border-color:var(--workspace-line)}
 .legacy-settings .domain-setting select{background-image:url('../../public/img/setting-select-icon.png');background-size:18px;background-repeat:no-repeat;background-position:right 8px center;appearance:none;padding-right:30px}
 .legacy-settings .legacy-switch{appearance:none;width:36px;height:18px;min-width:36px;padding:0;border:0;border-radius:10px;background:#d5d5d5;position:relative;cursor:pointer;margin:0}
@@ -55,7 +55,7 @@
 .legacy-settings>nav>button>img{margin-top:4px}.legacy-settings>nav>button>span{height:24px;margin-top:2px;line-height:20px}
 .legacy-settings .legacy-settings-content{flex:1;width:0;min-width:0;max-width:none;height:550px;padding:24px 28px 16px 0;overflow:auto;scrollbar-width:none}
 .legacy-settings-content::-webkit-scrollbar{display:none}
-.legacy-settings select,.workspace-shell .legacy-settings-select>select{flex:none;max-width:200px!important;border-radius:6px;padding:0 32px 0 8px;font:14px/28px var(--workspace-font);background-image:url('../../public/img/dropdown-indicator.png');background-size:20px;background-repeat:no-repeat;background-position:right 8px center;appearance:none}
+.legacy-settings select,.workspace-shell .legacy-settings-select>select,.task-trash-restore .legacy-settings-select>select{flex:none;max-width:200px!important;border-radius:6px;padding:0 32px 0 8px;font:14px/28px var(--workspace-font);background-image:url('../../public/img/dropdown-indicator.png');background-size:20px;background-repeat:no-repeat;background-position:right 8px center;appearance:none}
 .legacy-settings .domain-setting select{padding:0 32px 0 8px;background-image:url('../../public/img/dropdown-indicator.png');background-size:20px}
 .legacy-settings .legacy-switch{background:#d2d2d2;transform:translateY(2.5px)}.legacy-settings .legacy-switch:checked{background:#fd5553}
 .legacy-settings .legacy-settings-category{height:40px;min-height:40px;font:600 14px/20px var(--workspace-font);margin:0!important;padding:12px 0 8px}
@@ -110,7 +110,7 @@
 :root[data-theme=dark] .legacy-notification-popover>header{border-color:#ffffff1f}
 .legacy-settings,.legacy-backup-dialog{--legacy-setting-border:#e5e5e5;--legacy-setting-split:#f4f4f4;--legacy-setting-muted:#aeaeae}
 :root[data-theme=dark] .legacy-settings,:root[data-theme=dark] .legacy-backup-dialog{--legacy-setting-border:rgba(255,255,255,.18);--legacy-setting-split:rgba(255,255,255,.08);--legacy-setting-muted:#8f8f91}
-.legacy-settings select,.legacy-account-row button,.legacy-settings .legacy-noise-choice,.legacy-backup-dialog .legacy-backup-formats,.legacy-backup-dialog .legacy-backup-analysis td,.legacy-backup-dialog .legacy-backup-analysis th,.legacy-backup-dialog form>footer button{border-color:var(--legacy-setting-border)!important}
+.legacy-settings select,.task-trash-restore .legacy-settings-select>select,.legacy-account-row button,.legacy-settings .legacy-noise-choice,.legacy-backup-dialog .legacy-backup-formats,.legacy-backup-dialog .legacy-backup-analysis td,.legacy-backup-dialog .legacy-backup-analysis th,.legacy-backup-dialog form>footer button{border-color:var(--legacy-setting-border)!important}
 .legacy-settings hr{border-color:var(--legacy-setting-split)}.legacy-backup-dialog form p.legacy-meta{color:var(--legacy-setting-muted)}.legacy-settings .legacy-noise-grid{margin-right:28px}
 .legacy-sound-row input[type=range]::-webkit-slider-runnable-track{height:4px;background:linear-gradient(to right,#fd5553 var(--volume),var(--legacy-setting-split) var(--volume));border-radius:2px}.legacy-sound-row input[type=range]::-webkit-slider-thumb{margin-top:-3px;outline:2px solid #fff}.legacy-sound-row input[type=range]::-moz-range-track{height:4px;background:var(--legacy-setting-split);border-radius:2px}.legacy-sound-row input[type=range]::-moz-range-progress{height:4px;background:#fd5553}.legacy-sound-row input[type=range]::-moz-range-thumb{width:10px;height:10px;border:0;outline:2px solid #fff;border-radius:6px;background:#fd5553}
 :root[data-theme=dark] .legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){border-color:#393942!important;background:#24242a!important}
@@ -181,6 +181,10 @@
 .legacy-settings-project-toggle>.legacy-switch{transform:translateY(-1px)}
 .legacy-settings-project-name{transform:translateY(2px)}
 
+.task-trash-restore .legacy-settings-select{max-width:100%}
+.task-trash-restore .legacy-settings-select>select{text-overflow:ellipsis}
+.task-trash-restore .legacy-settings-select>select:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
+.task-trash-restore .legacy-settings-menu>[role=option]{overflow-wrap:anywhere;padding-inline-end:28px}
 .legacy-settings-menu[data-selected-mark=true]>[role=option][aria-selected=true]{background-image:url('../../public/img/new-task-project-selected.png');background-repeat:no-repeat;background-size:24px 24px;background-position:right center}
 .legacy-settings-project-delete-dialog::backdrop{background:rgba(0,0,0,.3)}
 :root[data-theme=dark] .domain-overlay:has(.legacy-settings)::backdrop,:root[data-theme=dark] .legacy-settings-project-delete-dialog::backdrop{background:rgba(0,0,0,.63)}

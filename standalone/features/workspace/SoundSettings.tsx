@@ -8,7 +8,7 @@ import { usePreferenceChanges } from './usePreferenceChanges';
 const settingsSelectWidth=200;
 
 /** Rebuilt React settings Select: old geometry, filtering, keyboard choice and blur dismissal. */
-export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,fitDialog=false,layoutSource,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;fitDialog?:boolean;layoutSource?:RefObject<HTMLElement|null>;optionAction?:(value:string,label:string)=>ReactNode}) {
+export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,fitDialog=false,closeOnOptionsChange=false,layoutSource,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;fitDialog?:boolean;closeOnOptionsChange?:boolean;layoutSource?:RefObject<HTMLElement|null>;optionAction?:(value:string,label:string)=>ReactNode}) {
   const select=useRef<HTMLSelectElement>(null),search=useRef<HTMLInputElement>(null),menu=useRef<HTMLDivElement>(null),scrollActive=useRef(false),id=useId();
   const options=useMemo(()=>Children.toArray(children).filter(isValidElement).map(child=>{const option=child.props as {value?:string|number;children?:string|number;disabled?:boolean;'data-search-value'?:number};return {value:String(option.value??option.children??''),label:String(option.children??''),searchValue:String(option['data-search-value']??option.value??''),disabled:!!option.disabled}}),[children]);
   const selected=options.findIndex(option=>option.value===String(value)),[open,setOpen]=useState(false),[active,setActive]=useState(selected),[query,setQuery]=useState(''),[position,setPosition]=useState<{left:number;top:number;width:number;maxHeight?:number}>({left:0,top:0,width:settingsSelectWidth});
@@ -23,6 +23,7 @@ export function SettingsSelect({children,value,onChange,disabled,searchable=true
     node.replaceChildren(fragment);node.value=String(value);
   },[optionKey]);
   useLayoutEffect(()=>{if(select.current)select.current.value=String(value)},[value]);
+  useLayoutEffect(()=>{if(closeOnOptionsChange)setOpen(false)},[optionKey,closeOnOptionsChange]);
   // A temporarily busy selector can keep keyboard focus without accepting input.
   const unavailable=disabled||props['aria-disabled']===true||props['aria-disabled']==='true';
   const reveal=()=>{

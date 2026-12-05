@@ -222,6 +222,151 @@ async function desktop(browser,origin,url){
         throw error;
     } finally {await source.context.close();await recipient.context.close()}
 }
+async function restorePicker(browser,origin,url,locale,colorScheme,width){
+    const h=await contextFor(browser,origin,{locale,colorScheme,hasTouch:width===375});
+    const {page}=h,t=(en,zh)=>locale==='zh-CN'?zh:en;
+    const names={restore:t('Restore task','恢复任务'),trash:t('Trash','回收站'),
+        list:t('List','清单'),remove:t('Delete Project','删除清单')};
+    const caseName=`restore-picker-${locale}-${colorScheme}-${width}`;
+    const matchStyle=locator=>locator.evaluate(el=>{
+        const css=getComputedStyle(el);
+        return [css.appearance,css.borderRadius,css.borderColor,css.backgroundImage,css.backgroundColor,css.height,css.fontSize];
+    });
+    const removeList=async (tab,label)=>{
+        await nav(tab,label).click({button:'right'});
+        await menu(tab,names.remove).click();
+        await deletion(tab).locator('button.primary').click();
+        await nav(tab,label).waitFor({state:'detached'});
+    };
+    const longName=t('UnbrokenDestinationName'.repeat(6),'非常长的恢复目标清单名称'.repeat(10));
+    const title=t('Restore destination fixture','恢复目标测试任务');
+    try{
+        await page.goto(url);await ready(page);await seed(page);
+        await page.reload();await ready(page);
+        await page.locator('[data-view=settings]').click();
+        await page.locator('[data-settings-tab=appearance]').click();
+        const shared=await matchStyle(page.getByTestId('prototype-theme'));
+        assert.equal(shared[0],'none');assert.equal(shared[1],'6px');assert.notEqual(shared[3],'none');
+        await page.screenshot({path:path.join(evidence,caseName+'-settings-reference.png')});
+        await page.getByTestId('close-page').click();
+
+        await select(page,'Original list');
+        const id=await create(page,title);
+        await action(page,title,t('Delete Task','删除任务'));
+        await deletion(page).getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true}).click();
+        await task(page,title).waitFor({state:'detached'});
+        await removeList(page,'Original list');
+        await select(page,names.trash);
+        await page.evaluate(name=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
+                for(let i=0;i<8;i++)store.put({id:'extra-'+i,type:1000,name:i===7?name:'Option '+i,order:30000+i,state:0,orderingRule:3,color:'4670F6',parentId:''});
+                tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)};
+            };
+            open.onerror=()=>reject(open.error);
+        }),longName);
+        await page.reload();await ready(page);await select(page,names.trash);
+        await page.setViewportSize({width,height:740});
+
+        const row=task(page,title).getByRole('button',{name:title,exact:true});
+        const openRestore=async()=>{
+            await row.press('Shift+F10');
+            await menu(page,names.restore).press('Enter');
+        };
+        await openRestore();
+        const dialog=page.getByRole('dialog',{name:names.restore});
+        const picker=dialog.getByRole('combobox',{name:names.list});
+        const submit=dialog.getByRole('button',{name:names.restore});
+        assert.deepEqual(await matchStyle(picker),shared);
+        assert(await submit.isDisabled());
+        assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        await picker.press('ArrowDown');
+        const list=dialog.getByRole('listbox');
+        await list.waitFor();
+        assert.equal(await dialog.getByRole('searchbox').count(),0);
+        assert(await list.evaluate(el=>{
+            const box=el.getBoundingClientRect(),dialog=el.closest('dialog').getBoundingClientRect();
+            return el.scrollHeight>el.clientHeight && box.height>0 && box.left>=Math.max(0,dialog.left)
+                && box.right<=Math.min(innerWidth,dialog.right) && box.top>=Math.max(0,dialog.top)
+                && box.bottom<=Math.min(innerHeight,dialog.bottom);
+        }));
+        await page.keyboard.press('Escape');
+        await list.waitFor({state:'detached'});
+        assert(await dialog.isVisible());
+        assert(await picker.evaluate(el=>document.activeElement===el));
+        await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+        await page.waitForFunction(name=>document.activeElement?.textContent?.trim()===name,title);
+
+        await openRestore();
+        await picker.press('ArrowDown');await picker.press('End');
+        await page.keyboard.press('ArrowUp');await page.keyboard.press('ArrowDown');
+        const last=list.getByRole('option',{name:longName,exact:true});
+        await last.waitFor();
+        assert(await last.evaluate(el=>el.scrollWidth<=el.clientWidth));
+        await page.screenshot({path:path.join(evidence,caseName+'-open.png')});
+        if(width===375)await last.tap();else await page.keyboard.press('Enter');
+        await list.waitFor({state:'detached'});
+        assert.equal(await picker.inputValue(),'extra-7');
+        assert(await picker.evaluate(el=>document.activeElement===el));
+        await page.screenshot({path:path.join(evidence,caseName+'-selected.png')});
+        if(width===375)await picker.tap();else await picker.click();
+        assert.equal(await last.getAttribute('aria-selected'),'true');
+        await dialog.locator('form > footer').click({position:{x:5,y:8}});
+        await list.waitFor({state:'detached'});
+        assert.equal(await picker.inputValue(),'extra-7');
+
+        if(colorScheme==='dark'&&width===1280){
+            const other=await h.context.newPage();
+            await other.goto(url);await ready(other);
+            await picker.click();await list.waitFor();
+            await removeList(other,longName);
+            await dialog.getByRole('status').getByText('That list is no longer available. Choose another list to continue.').waitFor();
+            await list.waitFor({state:'detached'});
+            assert(await submit.isDisabled());assert.equal(await picker.inputValue(),'');
+            assert.equal((await read(page,'Task')).find(row=>row.id===id).state,-1);
+            await other.close();
+        }
+        await picker.click();
+        const destination=list.getByRole('option',{name:'Destination',exact:true});
+        await destination.click();
+        await submit.click();await dialog.waitFor({state:'detached'});
+        await page.waitForFunction(()=>document.activeElement===document.querySelector('main h1'));
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).projectId,'destination');
+        await page.reload();await ready(page);
+        if(width===375)await page.setViewportSize({width:1280,height:740});
+        await select(page,'Destination');await task(page,title).waitFor();
+        if(width===1280&&colorScheme==='light'){
+            await confirmTrash(page,title);
+            // Synthetic empty destination inventory, including the built-in Tasks list.
+            await page.evaluate(()=>new Promise((resolve,reject)=>{
+                const open=indexedDB.open('PomodoroDB6',3);
+                open.onsuccess=()=>{
+                    const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
+                    const all=store.getAll();
+                    all.onsuccess=()=>{
+                        for(const item of all.result)if(item.state===0&&[1000,7005].includes(item.type))store.put({...item,state:1});
+                    };
+                    tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>{db.close();reject(tx.error)};
+                };
+                open.onerror=()=>reject(open.error);
+            }));
+            await page.reload();await ready(page);await select(page,names.trash);await openRestore();
+            await dialog.getByRole('status').getByText('No lists are available for restoration.').waitFor();
+            assert(await picker.isDisabled());assert(await submit.isDisabled());
+            await page.screenshot({path:path.join(evidence,caseName+'-empty.png')});
+            await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+            await dialog.waitFor({state:'detached'});
+            assert.equal((await read(page,'Task')).find(row=>row.id===id).state,-1);
+        }
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS production '+caseName+': shared appearance, native keyboard, '+(width===375?'touch':'mouse')+' and explicit destination');
+    }catch(error){
+        await page.screenshot({path:path.join(evidence,caseName+'-failure.png')}).catch(()=>{});
+        throw error;
+    }finally{await h.context.close()}
+}
+
 async function ordinaryDeletion(browser,origin,url){
     const h=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
     const {page}=h, idName='Reviewed from two tabs';
@@ -405,10 +550,15 @@ async function narrow(browser,origin,url,locale,colorScheme){
     try{
         const browser=await launch('chromium');
         try{
-            await ordinaryDeletion(browser,origin,url);
-            await desktop(browser,origin,url);
-            await narrow(browser,origin,url,'en','light');
-            await narrow(browser,origin,url,'zh-CN','dark');
+            if(!process.env.FOCUS_TRASH_PICKER_ONLY)await ordinaryDeletion(browser,origin,url);
+            if(!process.env.FOCUS_TRASH_PICKER_ONLY){
+                await desktop(browser,origin,url);
+                await narrow(browser,origin,url,'en','light');
+                await narrow(browser,origin,url,'zh-CN','dark');
+            }
+            for(const [locale,colorScheme,width] of [['en','dark',1280],['en','light',1280],['en','light',375],['zh-CN','dark',375]]){
+                await restorePicker(browser,origin,url,locale,colorScheme,width);
+            }
         }finally{await browser.close()}
     }finally{server.close()}
 })().catch(error=>{console.error(error);process.exitCode=1});
