@@ -1,10 +1,11 @@
+import {storageHealthLabel} from './MigrationStorageCheck';
 import catalog from '../../shared/catalog.json';
 
 type Label = readonly [string,string];
 const legacy=(key:keyof typeof catalog.english):Label=>[catalog.chinese[key],catalog.english[key]];
 const local=(zh:keyof typeof catalog.local):Label=>[zh,catalog.local[zh]];
 const pages:Record<string,{title:Label;items:Label[]}>={
-  account:{title:legacy('usr_acct'),items:[legacy('usr_portrait'),legacy('usr_username'),legacy('usr_acct_management'),['账号资料','Profile'],['导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'],['数据检查','Data check'],['检查历史备份','Check historical backup'],['下载 V3 加密备份','Download encrypted V3 backup'],['检查 V3 加密备份','Inspect encrypted V3 backup'],['迁移前空间预检','Migration storage check'],['导入数据','Import data'],['删除数据','Delete data']]},
+  account:{title:legacy('usr_acct'),items:[legacy('usr_portrait'),legacy('usr_username'),legacy('usr_acct_management'),['账号资料','Profile'],['导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'],['数据检查','Data check'],['检查历史备份','Check historical backup'],['下载 V3 加密备份','Download encrypted V3 backup'],['检查 V3 加密备份','Inspect encrypted V3 backup'],storageHealthLabel,['导入数据','Import data'],['删除数据','Delete data']]},
   general:{title:legacy('gen'),items:[['语言','Language'],legacy('gen_new_task_on_top'),local('桌面通知'),legacy('frt'),local('外部联网（实验性）')]},
   pomodoro:{title:legacy('pomo'),items:[legacy('pomo_len'),legacy('pomo_break_short'),legacy('pomo_break_long'),legacy('pomo_break_num'),legacy('pomo_auto_start'),legacy('pomo_auto_break'),legacy('pomo_ban_break'),local('任务完成提示音'),legacy('alm_work'),legacy('alm_break'),[local('提示音')[0]+'音量','Alert sound volume'],legacy('bgm'),['背景白噪声 · 音量','White noise volume']]},
   projects:{title:legacy('gen_project_management'),items:[['清单排序','List order'],['清单可见性','List visibility'],['删除清单','Delete list']]},

@@ -42,27 +42,3 @@ export function createImageConverter({ createImage, createCanvas, createObjectUR
         image.onerror = () => { finish(); reject(new Error('Image decoding failed')); }; image.src = url;
     });
 }
-
-/** Measure encoded image values from the current scoped stores, without decoding or writing them. */
-export function measureStoredImages(readAvatar, readWallpapers) {
-    const encoder = new TextEncoder();
-    const size = value => typeof value === 'string' && /^data:image\/[a-z0-9.+-]+(?:;[^,]*)?,./i.test(value)
-        ? encoder.encode(value).byteLength : null;
-    let avatar = null, wallpapers = null;
-    try {
-        const value = readAvatar();
-        avatar = value === null || value === '' ? 0 : size(value);
-    } catch { /* The avatar is unknown when its store cannot be read. */ }
-    try {
-        let total = 0;
-        for (const row of Object.values(readWallpapers())) {
-            const primary = size(row?.dataUrl);
-            const thumbnail = row?.thumbnail === undefined ? 0 : size(row.thumbnail);
-            const original = row?.originalDataUrl === undefined ? 0 : size(row.originalDataUrl);
-            if (primary === null || thumbnail === null || original === null) return { avatar, wallpapers: null };
-            total += primary + thumbnail + original;
-        }
-        wallpapers = total;
-    } catch { /* A failed read cannot establish an empty library. */ }
-    return { avatar, wallpapers };
-}

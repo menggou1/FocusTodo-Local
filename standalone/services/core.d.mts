@@ -118,7 +118,17 @@ export interface AudioService {
     suspend(): void; resume(): void; dispose(): void;
 }
 export interface CoreServices {
-    inspectStoredImages(): {avatar: number | null; wallpapers: number | null};
+    inspectStoredImages(signal: AbortSignal): Promise<{
+        bytes: {avatar: number | null; wallpapers: number | null};
+        counts: Record<'avatar'|'avatarOriginal'|'wallpaper'|'wallpaperOriginal'|'thumbnail',
+            {readable:number;damaged:number;unclassified:number}>;
+        libraryState: 'readable'|'damaged'|'unclassified';
+        activeState: 'builtin'|'present'|'missing'|'unclassified';
+        excludedEntries: number;
+        unscannedEntries: number;
+        duplicateGroups: number;
+        duplicateEntries: number;
+    }>;
     inspectLocalRecords(): Promise<{schema:number;counts:Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro',number>}>;
     readonly repository: DataRepository;
     readonly timer: SnapshotSource<Readonly<TimerSession> | null> & {
@@ -206,6 +216,7 @@ export interface CoreServices {
     dispose(): void;
 }
 export interface CoreCapabilities {
+    decodeStoredImage?(bytes: Uint8Array<ArrayBuffer>, mime: string, signal: AbortSignal): Promise<'readable'|'damaged'|'unclassified'>;
     storage: Storage; indexedDB: IDBFactory; now(): number; randomUUID(): string; random(): number;
     databaseName?: string; storagePrefix?: string;
     appVersion?: string; encodeBase64(value: string): string;

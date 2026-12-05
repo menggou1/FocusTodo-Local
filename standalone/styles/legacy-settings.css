@@ -270,6 +270,8 @@
 .migration-storage-scroll{min-height:0;overflow:auto;overscroll-behavior:contain}
 .migration-storage-scroll>p{font-size:13px;line-height:1.55}
 .migration-storage-scroll>p[role=alert]{color:var(--workspace-accent)}
+.migration-storage-check>footer{gap:8px}
+.migration-storage-check .image-integrity-counts :is(th,td):not(:first-child){width:1%;text-align:right;white-space:nowrap}
 .migration-storage-scroll .legacy-backup-analysis:first-child{margin-top:0}
 .avatar-crop-dialog{width:400px}
 .avatar-crop-preview{display:block;width:min(192px,100%);height:auto;margin:12px auto;border-radius:50%;background:var(--workspace-selected);outline-offset:4px;touch-action:none;cursor:grab}

@@ -70,6 +70,10 @@ The compatibility file is unencrypted. It can carry supported tasks, lists, subt
 
 Keep your original complete pre-upgrade backup for rollback without conversion. The compatibility export cannot recover newer data it omitted.
 
+### Check local images
+
+Open “Migration storage check · Local image integrity” under Settings → Account → Local data. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
+
 The following instructions apply through 2.2.1.
 
 1. Under Settings → Account, export a complete backup. The default is `.json.gz`; plain JSON and wallpaper omission are options.

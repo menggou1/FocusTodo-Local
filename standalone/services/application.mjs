@@ -12,7 +12,7 @@ import { createLanguageService } from './language.mjs';
 import { createBusinessService } from './business.mjs';
 import { createNetworkService } from './network.mjs';
 import { createWallpaperService } from './wallpaper.mjs';
-import { measureStoredImages } from './images.mjs';
+import { captureImageSettings, inspectLocalImages } from './image-integrity.mjs';
 import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
 import { createForestService } from './forest.mjs';
@@ -29,7 +29,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
-    observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
+    decodeStoredImage, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
     const storage = createScopedStorage(physicalStorage, storagePrefix), releases = releaseMetadata(metadataSource);
     invariant(!appVersion || appVersion === releases.version, 'Application/release metadata mismatch');
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
@@ -149,7 +149,13 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
 
     return Object.freeze({
         inspectLocalRecords: data.inspectLocalRecords,
-        inspectStoredImages: () => measureStoredImages(() => storage.getItem('Portrait'), wallpaper.read),
+        async inspectStoredImages(signal) {
+            await new Promise(resolve => schedule(resolve, 0));
+            signal?.throwIfAborted();
+            const snapshot = captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
+                () => disposed || halted || data.maintenance);
+            return inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn: () => new Promise(resolve => schedule(resolve, 0)) });
+        },
         repository: data, timer, settings, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {

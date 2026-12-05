@@ -11,6 +11,15 @@ export function avatarSourceType(bytes) {
     return null;
 }
 
+export function pngChunkChecksum(bytes) {
+    let crc = 0xffffffff;
+    for (const byte of bytes) {
+        crc ^= byte;
+        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
+    }
+    return (crc ^ 0xffffffff) >>> 0;
+}
+
 export function retainAvatarSource(portrait, original) {
     const mime = avatarSourceType(original);
     if (!mime || original.byteLength > avatarSourceLimit || !portrait.startsWith('data:image/png;base64,')) {
@@ -29,12 +38,7 @@ export function retainAvatarSource(portrait, original) {
     view.setUint32(0, original.length + 2);
     chunk.set([102, 111, 67, 65, 1, mimeTypes.indexOf(mime)], 4);
     chunk.set(original, 10);
-    let crc = 0xffffffff;
-    for (const byte of chunk.subarray(4, -4)) {
-        crc ^= byte;
-        for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0);
-    }
-    view.setUint32(chunk.length - 4, crc ^ 0xffffffff);
+    view.setUint32(chunk.length - 4, pngChunkChecksum(chunk.subarray(4, -4)));
     const combined = new Uint8Array(png.length + chunk.length);
     combined.set(png.subarray(0, end));
     combined.set(chunk, end);

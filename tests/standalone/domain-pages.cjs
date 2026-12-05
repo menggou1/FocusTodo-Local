@@ -1038,9 +1038,10 @@ function snapshot(page){return page.evaluate(async()=>{
   await run(browser,engine,'migration storage check measures scoped images and handles missing estimates',async({page})=>{
    await add(page,'Keep this preflight task');
    await page.locator('[data-view=settings]').click();
-   const title='Migration storage check', dialog=page.getByRole('dialog',{name:title});
+   const title='Migration storage check · Local image integrity', dialog=page.getByRole('dialog',{name:title});
    const open=page.getByRole('button',{name:title,exact:true});
-   const row=(label,value)=>dialog.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
+   const measured=dialog.getByRole('table',{name:/^(Local image data|Browser storage estimate for this origin)$/});
+   const row=(label,value)=>measured.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
    const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
    const imageBytes=Buffer.byteLength(image);
    await page.evaluate(image=>{
