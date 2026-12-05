@@ -211,3 +211,70 @@ test('live tags round trip, and removal of a tag updates only that edge of a rec
     await seed(h.data,'Project',[{...tag,state:-1}]);
     await assert.rejects(restore(app,staleTomb),{code:'conflict'});
 });
+
+test('batch review fixes the exact roster, original slots and stable fallback order',async t=>{
+    const {app,data,dispose}=await open();t.after(dispose);
+    const target=await app.business.command({type:'addProject',values:{name:'Another list',type:1000}});
+    const lost=await app.business.command({type:'addProject',values:{name:'Lost list',type:1000}});
+    const existing=await add(app,{projectId:target.id,order:900});
+    const original=await add(app,{projectId:target.id,order:42});
+    const earlier=await add(app,{projectId:lost.id,order:22});
+    const later=await add(app,{projectId:lost.id,order:24});
+    const child=await app.business.command({type:'addSubtask',values:{taskId:earlier.id,name:'Member'}});
+    const independent=await app.business.command({type:'addSubtask',values:{taskId:earlier.id,name:'Independent deletion'}});
+    await app.business.command({type:'removeSubtask',id:independent.id});
+    for(const row of [original,earlier,later])await remove(app,row);
+    await app.business.command({type:'removeProject',id:lost.id});
+    await seed(data,'Task',[{id:'unverified-old',name:'Old row',projectId:listId,state:-1}]);
+    const selection=[later.id,earlier.id,'unverified-old',original.id];
+    const preview=await app.business.prepareTrashRestore(selection);
+    selection.pop();
+    assert.equal(preview.entries.length,4);
+    assert.equal(preview.entries.find(row=>row.id==='unverified-old').reason,'legacy');
+    assert.equal(preview.needsDestination,true);
+    assert(preview.destinations.some(row=>row.id===target.id));
+    const before=await rows(data,'Task');
+    await assert.rejects(preview.confirm(target.id,false),{code:'validation'});
+    await assert.rejects(preview.confirm('id-deadline-today',true),{code:'conflict'});
+    assert.deepEqual(await rows(data,'Task'),before);
+    await preview.confirm(target.id,true);
+    const stored=new Map((await rows(data,'Task')).map(row=>[row.id,row]));
+    assert.deepEqual(stored.get(existing.id),existing);
+    assert.equal(stored.get(original.id).order,42);
+    assert.equal(stored.get(earlier.id).order,10900);
+    assert.equal(stored.get(later.id).order,20900);
+    assert.equal(stored.get('unverified-old').state,-1);
+    for(const item of [original,earlier,later]){
+        assert.equal(stored.get(item.id).projectId,target.id);
+        assert.equal(stored.get(item.id).state,0);
+        assert.equal(Object.hasOwn(stored.get(item.id),'trash'),false);
+    }
+    assert.equal(children(app).find(row=>row.id===child.id).state,0);
+    assert.equal(children(app).find(row=>row.id===independent.id).state,-1);
+    await assert.rejects(preview.confirm(target.id,true),{code:'conflict'});
+});
+
+test('batch rejects a changed member or original list and aborts all rows on transaction failure',async t=>{
+    let fail=false;
+    const {app,data,dispose}=await open({application:{fault(phase,{transaction}={}){if(fail&&phase==='business-commit')transaction.abort()}}});t.after(dispose);
+    const list=await app.business.command({type:'addProject',values:{name:'Original list',type:1000}});
+    const a=await add(app,{projectId:list.id}),b=await add(app);
+    await app.business.command({type:'addSubtask',values:{taskId:a.id,name:'Member'}});
+    for(const row of [a,b])await remove(app,row);
+    const ids=[a.id,b.id];
+    const first=await app.business.prepareTrashRestore(ids);
+    await app.business.command({type:'updateProject',id:list.id,changes:{name:'Renamed'}});
+    await assert.rejects(first.confirm('',false),{code:'conflict'});
+    const second=await app.business.prepareTrashRestore(ids);
+    const [member]=await rows(data,'Subtask');
+    await seed(data,'Subtask',[{...member,name:'Out-of-date member'}]);
+    await assert.rejects(second.confirm('',false),{code:'conflict'});
+    const before=await rows(data,'Task');
+    for(const roster of [[a.id],ids]){
+        const prepared=await app.business.prepareTrashRestore(roster);
+        fail=true;
+        await assert.rejects(prepared.confirm('',false));
+        assert.deepEqual(await rows(data,'Task'),before);
+        assert.equal((await rows(data,'Subtask'))[0].state,-1);
+    }
+});

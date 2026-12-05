@@ -176,6 +176,12 @@ export interface CoreServices {
             repeating: boolean;
             confirm(repeat?: 'current'): Promise<unknown>;
         }>>;
+        prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
+            entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
+            destinations: readonly Entity[];
+            needsDestination: boolean;
+            confirm(fallback: string, acceptExcluded: boolean): Promise<unknown>;
+        }>>;
         batch(commands: BusinessCommand[]): Promise<CompatibleRecord[]>;
         refresh(): Promise<Readonly<BusinessSnapshot>>;
         command(input: BusinessCommand, committed?: (result: CompatibleRecord | CompatibleRecord[]) => void): Promise<CompatibleRecord | CompatibleRecord[]>;

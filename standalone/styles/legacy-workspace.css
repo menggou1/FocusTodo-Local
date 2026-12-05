@@ -125,3 +125,8 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
   .workspace-layout[data-trash=true] .workspace-sidebar>footer button:first-child{font-size:0}
   .workspace-layout[data-trash=true] .workspace-summary-item{flex:0 1 120px;max-width:100%}
 }
+
+.trash-selection-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 12px 4px;color:var(--workspace-muted);font-size:13px}
+.trash-selection-bar button{border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);color:var(--workspace-text);padding:4px 9px;font:inherit}
+.trash-selection-bar button:disabled{opacity:.5}
+.workspace-task input.trash-task-select{flex:none;margin-right:8px}

@@ -1,5 +1,6 @@
 import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
+import { TrashBatchRestoreDialog } from './workspace/TrashBatchRestoreDialog';
 import { Avatar } from './workspace/Avatar';
 import { durationParts } from '../domain/display.mjs';
 import { folderProjects } from '../domain/project-order.mjs';
@@ -69,6 +70,11 @@ function Workspace() {
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const [deletingTask,setDeletingTask]=useState<Entity|null>(null);
   const [restoringTask,setRestoringTask]=useState<Entity|null>(null);
+  const [trashSelection,setTrashSelection]=useState<ReadonlySet<string>|null>(null);
+  const [trashBatch,setTrashBatch]=useState<readonly Entity[]|null>(null);
+  const [restoredCount,setRestoredCount]=useState(0);
+  const batchFocus=useRef<'review'|'heading'|null>(null);
+  const batchReviewButton=useRef<HTMLButtonElement>(null);
   const restoreFocus=useRef<{id:string;restored:boolean}|null>(null);
   const [timerOpen,setTimerOpen]=useState(false),[forestReward,setForestReward]=useState(0);
   const [overlay,setOverlay]=useState<'settings'|'reports'|'forest'|null>(null),[settingsTab,setSettingsTab]=useState('pomodoro');
@@ -116,6 +122,12 @@ function Workspace() {
     );
     (row??heading.current)?.focus();
   },[restoringTask]);
+  useEffect(()=>{
+    if(trashBatch||!batchFocus.current)return;
+    const destination=batchFocus.current==='review'&&!batchReviewButton.current?.disabled?batchReviewButton.current:heading.current;
+    batchFocus.current=null;
+    (destination??heading.current)?.focus();
+  },[trashBatch,trashSelection]);
   const focusHeading = useRef(false);
   useEffect(()=>{if(!sortOpen)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setSortOpen(false)}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey)},[sortOpen]);
   const timerReturn=useRef<{view:View;selected:string}>({view:{kind:'project',id:'id-deadline-today'},selected:''});
@@ -141,6 +153,9 @@ function Workspace() {
   const fallback = projects.find(row => row.type === 7005);
   const project = view.kind === 'project' ? projects.find(row => row.id === view.id && row.state === 0) || fallback : undefined;
   const trashView = project?.id === trashProjectId && project.type === trashProjectType;
+  useEffect(()=>{
+    if(!trashView){setTrashSelection(null);setRestoredCount(0)}
+  },[trashView]);
   const menuTask = taskMenu && snapshot.tasks.find(row => row.id === taskMenu.id && row.state === (trashView ? -1 : 0));
   useEffect(()=>{if(taskMenu&&!menuTask)setTaskMenu(null)},[taskMenu,menuTask]);
   const isTasks = view.kind === 'search' || view.kind === 'project' && ![7001].includes(number(project?.type));
@@ -158,6 +173,12 @@ function Workspace() {
   const active = searchResults ?? (project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id))) : project && isTasks
     ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
   const trashRows = trashView ? [...active] : [];
+  const selectedTrashRows=trashSelection?trashRows.filter(task=>trashSelection.has(task.id)):[];
+  const toggleTrashSelection=(id:string)=>setTrashSelection(previous=>{
+    const selection=new Set(previous);
+    if(selection.has(id))selection.delete(id);else selection.add(id);
+    return selection;
+  });
   const completionRange=(type:number)=>{const lower=new Date();lower.setHours(0,0,0,0);const upper=new Date();if(type===4007){lower.setDate(lower.getDate()-(lower.getDay()+6)%7);upper.setTime(+lower);upper.setDate(upper.getDate()+7)}else upper.setDate(upper.getDate()+1);return [+lower,+upper]};
   const completedInRange=(type:number)=>{const [lower,upper]=completionRange(type);return snapshot.tasks.filter(row=>row.state===0&&row.isFinished&&number(row.finishedDate)>=lower&&number(row.finishedDate)<upper).slice().sort((a,b)=>number(b.finishedDate)-number(a.finishedDate)||a.id.localeCompare(b.id))};
   const completedTasks = project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && row.isFinished && String(row.tags).split(',').includes(project.id))) : project && !completedView && isTasks ? [4000,4007].includes(number(project.type)) ? completedInRange(number(project.type)) : ordered(services.business.tasksInView({ id: project.id, type: number(project.type) }, true)) : [];
@@ -468,6 +489,9 @@ function Workspace() {
       aria-label={(checked ? text.undo : text.complete) + ': ' + task.name} checked={checked} disabled={blocked || pending || spinning}
       onChange={() => completion.toggle(task, completionScope, section, rows)} />
     <button type="button" className="workspace-task-start" aria-label={text.focusTask + ': ' + task.name} disabled={busy || blocked || checked} onClick={async () => { if (await run(() => services.startForTask(task.id))) navigate({ kind: 'timer' }); }}><LegacyIcon name={checked?'task-start-disabled':session?.taskId===task.id&&session.state==='work'?'task-pomo-running':'task-start'}/></button></>}
+    {trashView&&trashSelection&&<input type="checkbox" className="trash-task-select"
+      aria-label={text.trashSelectTask+': '+String(task.name||text.empty)} checked={trashSelection.has(task.id)}
+      onChange={()=>toggleTrashSelection(task.id)}/>}
     {trashView?<div className="legacy-task-name-pomodoros">
       <button type="button" className="workspace-task-name trash-task-name" onClick={event=>{
         const node=event.currentTarget,bounds=node.getBoundingClientRect();
@@ -550,6 +574,16 @@ function Workspace() {
               }}/></div>
             </PickerField>}
           </form>}
+          {trashView&&(trashRows.length>0||trashSelection||restoredCount>0)&&<div className="trash-selection-bar">
+            {(trashRows.length>0||trashSelection)&&<button type="button" onClick={()=>{
+              setRestoredCount(0);setTrashSelection(trashSelection?null:new Set());
+            }}>{trashSelection?text.cancel:text.trashSelect}</button>}
+            {trashSelection?<>
+              <span role="status">{text.trashBatchSelected.replace('{count}',String(selectedTrashRows.length))}</span>
+              <button type="button" ref={batchReviewButton} disabled={!selectedTrashRows.length||busy||blocked}
+                onClick={()=>setTrashBatch(selectedTrashRows)}>{text.trashReview}</button>
+            </>:restoredCount>0&&<span role="status">{text.trashBatchDone.replace('{count}',String(restoredCount))}</span>}
+          </div>}
           {trashView?<ul className="workspace-tasks" aria-label={title}>{trashRows.map(task=>taskRow(task,trashRows))}</ul>:!completedView && taskGroups(visibleActive, searching ? searchGrouping : project, projects, text, services.language.locale).map(group => {
             const sortGroup = customOrder || (folderOrder && composerLists.some(list => list.id === group.id)) ? group.id : null;
             const rows = sortGroup !== null ? committingMoves.reduce(projectTaskMove, group.rows) : group.rows;
@@ -570,6 +604,11 @@ function Workspace() {
       
     </div>
         <Timer expanded={timerOpen} openExpanded={() => navigate({ kind: 'timer' })} closeExpanded={()=>{setTimerOpen(false);focusHeading.current=true;changeView({...timerReturn.current.view});select(timerReturn.current.selected)}} />
+    {trashBatch&&<TrashBatchRestoreDialog selection={trashBatch} close={count=>{
+      batchFocus.current=count?'heading':'review';
+      if(count){setTrashSelection(null);setRestoredCount(count)}
+      setTrashBatch(null);
+    }}/>}
     {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={restored=>closeRestoreDialog(restoringTask,restored)}/>}
     {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}

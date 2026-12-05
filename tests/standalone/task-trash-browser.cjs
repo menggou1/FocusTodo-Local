@@ -542,6 +542,164 @@ async function narrow(browser,origin,url,locale,colorScheme){
         throw error;
     } finally {await h.context.close();}
 }
+async function batchRestore(browser,origin,url,locale,colorScheme,width){
+    const h=await contextFor(browser,origin,{locale,colorScheme});
+    const {page}=h,zh=locale==='zh-CN',local=(en,cn)=>zh?cn:en;
+    const label='batch-restore-'+locale+'-'+colorScheme+'-'+width;
+    const trashLabel=local('Trash','回收站'),defaultList=local('Tasks','任务');
+    const reviewButton=page.getByRole('button',{name:local('Review restore','预览恢复'),exact:true});
+    const dialog=page.getByRole('dialog',{name:local('Restore selected tasks','恢复选中任务')});
+    const submit=dialog.getByRole('button',{name:local('Restore selected tasks','恢复选中任务'),exact:true});
+    const fallback=dialog.getByRole('combobox',{name:local('List','清单'),exact:true});
+    const accept=dialog.getByRole('checkbox',{name:local('Restore only the tasks listed with destinations.','仅恢复已列出去向的任务。')});
+    const choose=async name=>{
+        await fallback.click();
+        await dialog.getByRole('listbox').getByRole('option',{name,exact:true}).click();
+    };
+    const inspect=async name=>{
+        await reviewButton.click();
+        await dialog.getByText(name,{exact:true}).waitFor();
+    };
+    const confirm=async name=>{
+        await action(page,name,local('Delete Task','删除任务'));
+        await deletion(page).getByRole('button',{name:local('Move to Trash','移入回收站'),exact:true}).click();
+        await deletion(page).waitFor({state:'detached'});
+    };
+    const removeList=async (tab,name)=>{
+        await nav(tab,name).click({button:'right'});
+        await menu(tab,local('Delete Project','删除清单')).click();
+        await deletion(tab).locator('button.primary').click();
+        await nav(tab,name).waitFor({state:'detached'});
+    };
+    const taskState=async ()=>Promise.all(['Task','Subtask'].map(table=>read(page,table)));
+    const first=local('Batch original','批量原清单任务');
+    const moved=[local('First fallback','第一条转入任务'),local('Second fallback','第二条转入任务')];
+    const childName='Child to restore in batch';
+    try{
+        await page.goto(url);await ready(page);await seed(page);await page.reload();await ready(page);
+        await select(page,defaultList);
+        assert.equal(await page.getByRole('button',{name:local('Select tasks','选择任务'),exact:true}).count(),0);
+        await create(page,first);await confirm(first);
+        await select(page,'Original list');
+        const ids=[];
+        for(const name of moved){
+            ids.push(await create(page,name));
+            if(!zh&&name===moved[0]){
+                await task(page,name).getByRole('button',{name,exact:true}).click();
+                const input=page.locator('#new-subtask');
+                await input.fill(childName);await input.press('Enter');
+                await page.waitForFunction(()=>document.querySelector('#new-subtask')?.value==='');
+                await page.locator('main h1').click();
+            }
+            await confirm(name);
+        }
+        await removeList(page,'Original list');
+        await select(page,trashLabel);
+        await page.setViewportSize({width,height:740});
+        await page.getByRole('button',{name:local('Select tasks','选择任务'),exact:true}).click();
+        for(const name of [first,...moved,'Historical tombstone']){
+            const checkbox=page.getByRole('checkbox',{name:local('Select','选择')+': '+name,exact:true});
+            await checkbox.press('Space');
+            assert(await checkbox.isChecked());
+        }
+        const before=await taskState();
+        await page.screenshot({path:path.join(evidence,label+'-selection.png')});
+        await inspect('Historical tombstone');
+        await dialog.getByText(local('Selected: 4','已选 4 项'),{exact:true}).waitFor();
+        assert(await submit.isDisabled());
+        assert(await dialog.getByText(local('Older deletion. No verified recovery information.','旧版删除，缺少可验证的恢复信息。')).isVisible());
+        await choose('Destination');
+        assert(await submit.isDisabled());
+        await dialog.getByText(local('Will restore: 3 · Excluded: 1','将恢复 3 项 · 排除 1 项')).waitFor();
+        for(const [name,destination] of [[first,defaultList],...moved.map(name=>[name,'Destination'])]){
+            assert(await dialog.getByRole('listitem').filter({has:page.getByText(name,{exact:true})})
+                .getByText(destination,{exact:true}).isVisible());
+        }
+        assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth));
+        await page.screenshot({path:path.join(evidence,label+'-preview.png')});
+        await dialog.getByRole('button',{name:local('Cancel','取消'),exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        await page.waitForFunction(()=>document.activeElement?.textContent?.includes(document.documentElement.lang==='zh-CN'?'预览恢复':'Review restore'));
+        assert.deepEqual(await taskState(),before);
+        await inspect('Historical tombstone');
+        if(!zh){
+            const other=await h.context.newPage();
+            await other.goto(url);await ready(other);
+            const stale=dialog.getByText('The selection or destinations changed. Review again before restoring.');
+            const again=dialog.getByRole('button',{name:'Review again',exact:true});
+            await choose('Destination');await accept.check();
+            await removeList(other,'Destination');
+            await submit.click();await stale.waitFor();
+            assert.deepEqual(await taskState(),before);
+            await again.click();await choose(defaultList);await accept.check();
+            await select(other,'Trash');await action(other,first,'Restore task');
+            await task(other,first).waitFor({state:'detached'});
+            const afterSingle=await taskState();
+            await submit.click();await stale.waitFor();
+            assert.deepEqual(await taskState(),afterSingle);
+            await again.click();await dialog.getByText('No longer in Trash.',{exact:true}).waitFor();
+            for(const at of [1,2]){
+                await choose(defaultList);await accept.check();
+                await page.evaluate(({ids,at})=>{
+                    const put=IDBObjectStore.prototype.put;
+                    let count=0;
+                    IDBObjectStore.prototype.put=function(row){
+                        if(this.name==='Task'&&row.state===0&&ids.includes(row.id)&&++count===at){
+                            IDBObjectStore.prototype.put=put;
+                            throw new DOMException('Synthetic partial batch failure','QuotaExceededError');
+                        }
+                        return put.call(this,row);
+                    };
+                },{ids,at});
+                await submit.click();
+                await dialog.getByText('The batch could not be restored. Review again before retrying.').waitFor();
+                assert.deepEqual(await taskState(),afterSingle);
+                await again.click();
+            }
+            await choose(defaultList);
+            await dialog.getByText('Will restore: 2 · Excluded: 2').waitFor();
+            await page.screenshot({path:path.join(evidence,label+'-re-reviewed.png')});
+            await other.close();
+        }else await choose('Destination');
+        await accept.check();await submit.click();await dialog.waitFor({state:'detached'});
+        await page.waitForFunction(()=>document.activeElement===document.querySelector('main h1'));
+        await page.getByText(local('Restored: 2','已恢复 3 项'),{exact:true}).waitFor();
+        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),'1');
+        await page.reload();await ready(page);await page.setViewportSize({width:1280,height:900});await select(page,trashLabel);
+        await task(page,'Historical tombstone').waitFor();
+        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),'1');
+        const stored=new Map((await read(page,'Task')).map(row=>[row.id,row]));
+        for(const id of ids){
+            assert.equal(stored.get(id).projectId,zh?'destination':'id-task-tasks');
+            assert.equal(stored.get(id).state,0);
+        }
+        const previous=new Map(before[0].map(row=>[row.id,row]));
+        const [earlier,later]=ids.slice().sort((a,b)=>previous.get(a).order-previous.get(b).order||a.localeCompare(b));
+        assert(stored.get(earlier).order<stored.get(later).order);
+        const earlierHome=before[0].find(row=>row.name===first);
+        assert.equal(stored.get(earlierHome.id).order,earlierHome.order);
+        if(!zh){
+            const recipient=await contextFor(browser,origin,{locale:'en',colorScheme:'dark'});
+            try{
+                await recipient.page.goto(url);await ready(recipient.page);
+                await restoreArchive(recipient.page,await archive(page));
+                const result=await read(recipient.page,'Task');
+                for(const id of ids)assert.deepEqual(result.find(row=>row.id===id),stored.get(id));
+                assert.equal(result.find(row=>row.id==='historic').state,-1);
+                assert.equal((await read(recipient.page,'Subtask')).find(row=>row.name===childName).state,0);
+                await select(recipient.page,'Tasks');
+                for(const name of [first,...moved])await task(recipient.page,name).waitFor();
+            }finally{await recipient.context.close()}
+        }
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS production '+label+': explicit selection, mixed destinations, cancel, confirmed restore and reload'+
+            (zh?'':', two stale tabs, two transaction failures and V3 round trip'));
+    }catch(error){
+        await page.screenshot({path:path.join(evidence,label+'-failure.png')}).catch(()=>{});
+        throw error;
+    }finally{await h.context.close()}
+}
+
 (async()=>{
     fs.mkdirSync(evidence,{recursive:true});
     const server=createAppServer({basePath:'/FocusTodo-Local/'});
@@ -550,14 +708,20 @@ async function narrow(browser,origin,url,locale,colorScheme){
     try{
         const browser=await launch('chromium');
         try{
-            if(!process.env.FOCUS_TRASH_PICKER_ONLY)await ordinaryDeletion(browser,origin,url);
-            if(!process.env.FOCUS_TRASH_PICKER_ONLY){
-                await desktop(browser,origin,url);
-                await narrow(browser,origin,url,'en','light');
-                await narrow(browser,origin,url,'zh-CN','dark');
+            if(!process.env.FOCUS_TRASH_BATCH_ONLY){
+                if(!process.env.FOCUS_TRASH_PICKER_ONLY){
+                    await ordinaryDeletion(browser,origin,url);
+                    await desktop(browser,origin,url);
+                    await narrow(browser,origin,url,'en','light');
+                    await narrow(browser,origin,url,'zh-CN','dark');
+                }
+                for(const [locale,colorScheme,width] of [['en','dark',1280],['en','light',1280],['en','light',375],['zh-CN','dark',375]]){
+                    await restorePicker(browser,origin,url,locale,colorScheme,width);
+                }
             }
-            for(const [locale,colorScheme,width] of [['en','dark',1280],['en','light',1280],['en','light',375],['zh-CN','dark',375]]){
-                await restorePicker(browser,origin,url,locale,colorScheme,width);
+            if(!process.env.FOCUS_TRASH_PICKER_ONLY){
+                await batchRestore(browser,origin,url,'en','light',1280);
+                await batchRestore(browser,origin,url,'zh-CN','dark',375);
             }
         }finally{await browser.close()}
     }finally{server.close()}

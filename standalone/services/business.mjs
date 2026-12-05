@@ -3,7 +3,7 @@ import { immutable, invariant, sameValue, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
 import { aggregateRecords, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
 import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
-import { taskMoveOrders } from '../domain/task-order.mjs';
+import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
 
 const tables = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro', 'TimerSession'];
@@ -53,6 +53,40 @@ function deletionReview(values, id) {
         // phase changes and committed records do invalidate the confirmation.
         sessions:values.sessions.filter(linked).map(({sessionId,state,taskId,subtaskId})=>({sessionId,state,taskId,subtaskId})),
     };
+}
+
+function trashRestoreReview(values, ids) {
+    const { invalidTasks, invalidChildren } = inspectTrashGroups(values);
+    const invalidGroups = new Set(invalidChildren.map(row => row.trashGroup));
+    const tasks = new Map(values.tasks.map(row => [row.id, row]));
+    const projects = new Map(values.projects.map(row => [row.id, row]));
+    const children = new Map();
+    for (const child of values.subtasks) {
+        const rows = children.get(child.taskId) ?? [];
+        rows.push(child);
+        children.set(child.taskId, rows);
+    }
+    const entries = ids.map(id => {
+        const task = tasks.get(id);
+        const original = projects.get(task?.projectId) ?? null;
+        const members = children.get(id) ?? [];
+        const tags = task ? taskTagIds(task).map(tag => projects.get(tag) ?? null) : [];
+        const reason = task?.state !== -1 ? 'gone' : !Object.hasOwn(task, 'trash') ? 'legacy' :
+            !validTrashMarker(task.trash) || invalidTasks.has(task) || invalidGroups.has(task.trash.id) ||
+            !tags.every(tag => tag?.type === 3000 && tag.state === 0) ? 'unsupported' : null;
+        return { id, task: task ?? null, original, members, tags, reason };
+    });
+    const needsDestination = entries.some(entry => !entry.reason && !trashDestination(entry.original));
+    // A fallback appends after active peers and any tasks returning to this list.
+    // Keep the high-water marks in the review so a changed append position also
+    // requires confirmation. The original-list path keeps its stored order.
+    const destinations = needsDestination ? values.projects.filter(trashDestination) : [];
+    const ends = new Map(destinations.map(row => [row.id, 0]));
+    const originalIds = new Set(entries.filter(entry => !entry.reason && trashDestination(entry.original)).map(entry => entry.id));
+    for (const task of values.tasks) if (ends.has(task.projectId) && (task.state === 0 || originalIds.has(task.id))) {
+        ends.set(task.projectId, Math.max(ends.get(task.projectId), Number.isFinite(task.order) ? task.order : 0));
+    }
+    return { entries, needsDestination, destinations, ends: [...ends] };
 }
 
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {} }) {
@@ -125,6 +159,16 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 invariant(validTrashMarker(marker), 'Invalid deletion marker');
                 for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
                 return update('Task', task, { state: -1, trash: marker });
+            };
+            const restoreTrash = (task, destination, members, destinationOrder) => {
+                const ids = new Set(task.trash.children);
+                for (const child of members) if (child.taskId === task.id && ids.has(child.id)) {
+                    const { trashGroup, ...restored } = child;
+                    update('Subtask', restored, { state: 0 });
+                }
+                const { trash, ...restored } = task;
+                const order = destinationOrder === undefined ? {} : { order: destinationOrder };
+                return update('Task', restored, { ...order, state: 0, projectId: destination.id });
             };
             const removeTask = (task, preserveHistory = false) => {
                 detach(session => session.taskId === task.id);
@@ -219,13 +263,30 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 invariant(activeTaskTags(task,values.projects),'A tag is no longer available','conflict');
                 const destination = values.projects.find(row => row.id === (input.projectId ?? task.projectId));
                 invariant(trashDestination(destination), 'Select an active list', 'conflict');
-                const ids = new Set(task.trash.children);
-                for (const child of values.subtasks) if (child.taskId === task.id && ids.has(child.id)) {
-                    const { trashGroup, ...restored } = child;
-                    update('Subtask', restored, { state: 0 });
+                return restoreTrash(task, destination, values.subtasks);
+            }
+            case 'confirmTrashRestore': {
+                const review = trashRestoreReview(values, input.ids);
+                invariant(sameValue(review, input.review), 'Tasks, lists or related data changed; review restoration again', 'conflict');
+                invariant(!review.entries.some(entry => entry.reason) || input.acceptExcluded === true, 'Confirm excluded tasks');
+                const entries = review.entries.filter(entry => !entry.reason);
+                invariant(entries.length, 'No verified deletion groups', 'conflict');
+                const fallback = review.destinations.find(row => row.id === input.fallback);
+                invariant(!review.needsDestination || fallback, 'Select an active list', 'conflict');
+                const transfer = new Map();
+                if (fallback) {
+                    let end = new Map(review.ends).get(fallback.id);
+                    const moving = orderedTasks(entries.filter(entry => !trashDestination(entry.original)).map(entry => entry.task));
+                    for (const task of moving) {
+                        const order = end + Math.max(10000, Math.abs(end) * Number.EPSILON);
+                        invariant(Number.isFinite(order) && order > end, 'No available task order', 'conflict');
+                        transfer.set(task.id, order);
+                        end = order;
+                    }
                 }
-                const { trash, ...restored } = task;
-                return update('Task', restored, { state: 0, projectId: destination.id });
+                return entries.map(entry => transfer.has(entry.id)
+                    ? restoreTrash(entry.task, fallback, entry.members, transfer.get(entry.id))
+                    : restoreTrash(entry.task, entry.original, entry.members));
             }
             case 'dropTaskOnSidebar': {
                 const row = find('tasks', input.id); check(row);
@@ -315,6 +376,20 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 trashing:review.trashing,
                 repeating:!!review.task.rCycle&&!review.task.isFinished,
                 confirm:(repeat)=>command({type:'confirmTaskDeletion',id,review,repeat}),
+            });
+        },
+        async prepareTrashRestore(selection) {
+            invariant(selection.length && new Set(selection).size === selection.length &&
+                selection.every(id => typeof id === 'string' && id), 'Invalid restore selection');
+            const ids = [...selection];
+            const review = immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>trashRestoreReview(values,ids))));
+            return Object.freeze({
+                entries: Object.freeze(review.entries.map(({id,task,reason,original}) => Object.freeze({
+                    id, name: String(task?.name ?? ''), reason, original: trashDestination(original) ? original : null,
+                }))),
+                destinations: Object.freeze(orderedProjects(review.destinations)),
+                needsDestination: review.needsDestination,
+                confirm: (fallback, acceptExcluded) => command({type:'confirmTrashRestore',ids,review,fallback,acceptExcluded}),
             });
         },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,
