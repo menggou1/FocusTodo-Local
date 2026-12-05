@@ -1,5 +1,8 @@
 // UI strings only; user supplied titles, notes and tags never pass through this map.
 const en = {
+  trash: 'Trash', trashTotal: 'Tasks in Trash', trashEmpty: 'Trash is empty', trashMissingList: 'Original list unavailable', trashMove: 'Move to Trash', trashRestore: 'Restore task',
+  trashLegacy: 'Older deletion · original list and date unknown', trashChoose: 'Choose a list to restore this task to.',
+  trashUnavailable: 'This task cannot be moved or restored here. Check for focus history, schedules, a linked timer, repetition, tags or completion.',
   today: 'Today', tomorrow: 'Tomorrow', week: 'This Week', planned: 'Planned', all: 'All tasks', someday: 'Someday', overdue: 'Overdue', seven: 'Next 7 days',
   high: 'High priority', medium: 'Medium priority', low: 'Low priority', completed: 'Completed', tasks: 'Tasks', calendar: 'Schedule', timer: 'Timer', reports: 'Reports', forest: 'Forest', settings: 'Settings',
   search: 'Search', searchHelp: 'Search tasks, notes and subtasks', empty: 'No tasks', addTask: 'Add a task, press Enter to save', createTask: 'Create task',
@@ -35,6 +38,9 @@ const en = {
 };
 export type WorkspaceText = { [K in keyof typeof en]: string };
 const zh: WorkspaceText = {
+  trash: '回收站', trashTotal: '回收站任务', trashEmpty: '回收站为空', trashMissingList: '原清单不可用', trashMove: '移入回收站', trashRestore: '恢复任务',
+  trashLegacy: '旧版删除 · 原清单与时间未知', trashChoose: '请选择要恢复到的清单。',
+  trashUnavailable: '无法在此移入或恢复这项任务。请检查是否有专注历史、日程、关联计时、重复、标签或已完成状态。',
   today: '今天', tomorrow: '明天', week: '本周', planned: '已计划', all: '所有任务', someday: '待定', overdue: '已过期', seven: '未来七天',
   high: '高优先级', medium: '中优先级', low: '低优先级', completed: '已完成', tasks: '任务', calendar: '日程', timer: '计时', reports: '报表', forest: '森林', settings: '设置',
   search: '搜索', searchHelp: '搜索任务、备注和子任务', empty: '暂无任务', addTask: '添加一个任务，按回车保存', createTask: '创建任务',
@@ -71,5 +77,5 @@ const zh: WorkspaceText = {
 export const workspaceText = (locale: string): WorkspaceText => locale.startsWith('zh') ? zh : en;
 export const presetKeys: Record<number, keyof WorkspaceText> = {
   4000: 'today', 4001: 'tomorrow', 4002: 'planned', 4003: 'someday', 4004: 'seven', 4006: 'overdue', 4007: 'week',
-  5001: 'low', 5002: 'medium', 5003: 'high', 7000: 'all', 7001: 'calendar', 7002: 'search', 7003: 'completed', 7005: 'tasks',
+  5001: 'low', 5002: 'medium', 5003: 'high', 7000: 'all', 7001: 'calendar', 7002: 'search', 7003: 'completed', 7005: 'tasks', 7006: 'trash',
 };

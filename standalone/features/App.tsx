@@ -1,3 +1,5 @@
+import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
+import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
 import { Avatar } from './workspace/Avatar';
 import { durationParts } from '../domain/display.mjs';
 import { folderProjects } from '../domain/project-order.mjs';
@@ -66,6 +68,7 @@ function Workspace() {
   const session = useSyncExternalStore(services.timer.subscribe, services.timer.getSnapshot);
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const [deletingTask,setDeletingTask]=useState<Entity|null>(null);
+  const [restoringTask,setRestoringTask]=useState<Entity|null>(null);
   const [timerOpen,setTimerOpen]=useState(false),[forestReward,setForestReward]=useState(0);
   const [overlay,setOverlay]=useState<'settings'|'reports'|'forest'|null>(null),[settingsTab,setSettingsTab]=useState('pomodoro');
   useEffect(()=>{let live=true;const update=()=>services.forest.rewards().then(items=>{if(live)setForestReward(items.reduce((sum,item)=>sum+item.powerValue,0))}).catch(report);void update();const timer=setInterval(update,30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,report,overlay]);
@@ -127,7 +130,9 @@ function Workspace() {
   const projects = snapshot.projects.filter(row => row.state !== -1);
   const fallback = projects.find(row => row.type === 7005);
   const project = view.kind === 'project' ? projects.find(row => row.id === view.id && row.state === 0) || fallback : undefined;
-  const menuTask = taskMenu && snapshot.tasks.find(row => row.id === taskMenu.id && row.state === 0);
+  const trashView = project?.id === trashProjectId && project.type === trashProjectType;
+  const menuTask = taskMenu && snapshot.tasks.find(row => row.id === taskMenu.id && row.state === (trashView ? -1 : 0));
+  useEffect(()=>{if(taskMenu&&!menuTask)setTaskMenu(null)},[taskMenu,menuTask]);
   const isTasks = view.kind === 'search' || view.kind === 'project' && ![7001].includes(number(project?.type));
   const completedView = project?.type === 7003;
   const title = project ? projectName(project, text) : view.kind === 'search' ? services.language.legacyText('tsk_search_result') : text[view.kind];
@@ -142,11 +147,12 @@ function Workspace() {
   }, [searching, selected, selectedTask]);
   const active = searchResults ?? (project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id))) : project && isTasks
     ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
+  const trashRows = trashView ? [...active] : [];
   const completionRange=(type:number)=>{const lower=new Date();lower.setHours(0,0,0,0);const upper=new Date();if(type===4007){lower.setDate(lower.getDate()-(lower.getDay()+6)%7);upper.setTime(+lower);upper.setDate(upper.getDate()+7)}else upper.setDate(upper.getDate()+1);return [+lower,+upper]};
   const completedInRange=(type:number)=>{const [lower,upper]=completionRange(type);return snapshot.tasks.filter(row=>row.state===0&&row.isFinished&&number(row.finishedDate)>=lower&&number(row.finishedDate)<upper).slice().sort((a,b)=>number(b.finishedDate)-number(a.finishedDate)||a.id.localeCompare(b.id))};
   const completedTasks = project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && row.isFinished && String(row.tags).split(',').includes(project.id))) : project && !completedView && isTasks ? [4000,4007].includes(number(project.type)) ? completedInRange(number(project.type)) : ordered(services.business.tasksInView({ id: project.id, type: number(project.type) }, true)) : [];
   const summaryPresetOnly = [4001,4002,4003,4004,4006].includes(number(project?.type));
-  const completedSection = !!project && view.kind==='project' && ![4001,4002,4003,4006,7001,7003].includes(number(project.type));
+  const completedSection = !trashView && !!project && view.kind==='project' && ![4001,4002,4003,4006,7001,7003].includes(number(project.type));
   const duration=(seconds:number)=>{const {hours,minutes}=durationParts(seconds/60),zh=services.language.locale.startsWith('zh');const parts=hours>0?(minutes>0?[[hours,zh?'小时':'h'],[minutes,zh?'分钟':'m']]:[[hours,zh?'小时':'h']]):[[minutes,zh?'分钟':'m']];return <>{parts.flatMap(([value,unit])=>[<span key={'n'+unit} className="workspace-summary-number">{value}</span>,<span key={'u'+unit} className="workspace-summary-unit">{unit}</span>])}</>};
   const visibleActive = completion.retain(active, completionScope, 'active');
   const finished = showCompleted ? completion.retain(completedTasks, completionScope, 'completed') : [];
@@ -275,10 +281,22 @@ function Workspace() {
     clearTaskDrag();
   }
 
-  function sidebarDropTarget(hit: Element | null) {
+  function canDropTask(task: Entity, project: Entity) {
+    if (task.state === -1) return validTrashMarker(task.trash) && trashDestination(project);
+    return task.state === 0 && (project.state===0&&project.id===trashProjectId&&project.type===trashProjectType || !!sidebarTaskDropKind(project));
+  }
+
+  function sidebarDropTarget(hit: Element | null, task: Entity) {
     const item = hit?.closest<HTMLElement>('.workspace-sidebar .sidebar-item');
     const project = projects.find(row => row.id === item?.dataset.projectId);
-    return item && project && sidebarTaskDropKind(project) ? { item, project } : null;
+    return item && project && canDropTask(task,project) ? { item, project } : null;
+  }
+
+  const moveToTrash=(task:Entity)=>queue(()=>services.business.command({type:'trashTask',id:task.id,expected:task}));
+  const restoreTask=(task:Entity,projectId?:string)=>queue(()=>services.business.command({type:'restoreTask',id:task.id,projectId,expected:task}));
+  function restoreFromMenu(task: Entity) {
+    if (trashDestination(projects.find(row=>row.id===task.projectId))) void restoreTask(task);
+    else setRestoringTask(task);
   }
 
   async function dropTask(source: Entity, destination: Entity, target: DOMRect, handoff: DragHandoff) {
@@ -287,10 +305,12 @@ function Workspace() {
     captureTaskMotion('');
     clearTaskDrag();
     try {
-      const saved = await queue(() => services.business.command(
-        { type: 'dropTaskOnSidebar', id: source.id, projectId: destination.id, expected: source },
-        () => { if (currentDragView.current === dragViewKey) captureTaskMotion(''); }
-      ));
+      const saved = source.state===-1 ? await restoreTask(source,destination.id) :
+        destination.id===trashProjectId ? await moveToTrash(source) :
+        await queue(() => services.business.command(
+          { type: 'dropTaskOnSidebar', id: source.id, projectId: destination.id, expected: source },
+          () => { if (currentDragView.current === dragViewKey) captureTaskMotion(''); }
+        ));
       if (currentDragView.current !== dragViewKey) {
         handoff.remove();
         setDragId('');
@@ -311,7 +331,7 @@ function Workspace() {
     move(source, x, y) {
       if (source.viewKey !== dragViewKey) { clearTaskDrag(); return; }
       const point = document.elementFromPoint(x, y);
-      setSidebarTarget(sidebarDropTarget(point)?.project.id || '');
+      setSidebarTarget(sidebarDropTarget(point,source.row)?.project.id || '');
       const group = point?.closest<HTMLElement>('.workspace-task-group');
       const otherList = folderOrder && source.sortGroup !== null && group?.dataset.sortGroup && group.dataset.sortGroup !== source.sortGroup;
       setBlockedGroup(otherList ? group.dataset.sortGroup! : '');
@@ -336,7 +356,7 @@ function Workspace() {
     },
     end(source, x, y, handoff) {
       if (source.viewKey !== dragViewKey) { releaseTask(source.row, handoff); return; }
-      const hit = document.elementFromPoint(x, y), target = sidebarDropTarget(hit);
+      const hit = document.elementFromPoint(x, y), target = sidebarDropTarget(hit,source.row);
       if (target) {
         void dropTask(source.row, target.project, target.item.getBoundingClientRect(), handoff);
         return;
@@ -356,7 +376,7 @@ function Workspace() {
     requestAnimationFrame(() => { if (target?.isConnected) target.focus(); });
   }
   function openTaskMenu(task: Entity, event: ReactMouseEvent<HTMLLIElement>) {
-    if (task.isFinished || (event.target as Element).closest('.domain-inline-subtasks')) return;
+    if ((!trashView&&task.isFinished) || (event.target as Element).closest('.domain-inline-subtasks')) return;
     event.preventDefault(); event.stopPropagation();
     const row = event.currentTarget;
     const name = row.querySelector<HTMLElement>('.workspace-task-name');
@@ -392,12 +412,15 @@ function Workspace() {
   const canDrag = !blocked && !sidebarDropPending.current && (!busy || committingMoves.length > 0);
   const taskRow = (task: Entity, rows: Entity[], section = 'active', sortGroup: string | null = null) => {
     const { finished: checked, spinning, pending } = completion.visual(task, completionScope);
+    const origin=trashView?projects.find(row=>row.id===task.projectId):undefined;
+    const rowDrag=canDrag&&!pending&&(trashView?validTrashMarker(task.trash):!checked);
     const sortBlocked = dragSource && (section !== 'active' || sortGroup === null || sortGroup !== dragSource.sortGroup);
     return <li key={task.id} className="workspace-task" data-testid="task-row" data-task-id={task.id} data-task-motion-id={'task:'+task.id} data-priority={number(task.priority)} data-selected={selected === task.id || undefined} data-dragging={dragId === task.id || undefined} data-sort-blocked={sortBlocked || undefined}
-    onPointerDown={canDrag&&!checked&&!pending?event=>pointerTaskDrag(event,{row:task,rows,sortGroup,viewKey:dragViewKey},'task'):undefined}
+    onPointerDown={rowDrag?event=>pointerTaskDrag(event,{row:task,rows,sortGroup,viewKey:dragViewKey},'task'):undefined}
     onContextMenu={event => openTaskMenu(task, event)}
     onKeyDown={event => openTaskMenuFromKeyboard(task, event)}
     onClick={event => {
+      if(trashView)return;
       // Legacy TaskItem selected from the row itself and stopped propagation
       // so the workspace did not handle the same click again. Complete/start
       // stopped propagation before the row; name/tags/date/pomodoros bubbled
@@ -414,7 +437,7 @@ function Workspace() {
       select(task.id);
     }}
     >
-    <button type="button" className="workspace-handle" aria-label={(sortGroup === null ? text.dragTask : text.reorder) + ': ' + task.name} aria-disabled={!canDrag} disabled={blocked || checked || pending}
+    {(!trashView||validTrashMarker(task.trash))&&<button type="button" className="workspace-handle" aria-label={(sortGroup === null ? text.dragTask : text.reorder) + ': ' + task.name} aria-disabled={!rowDrag} disabled={trashView?!validTrashMarker(task.trash):blocked || checked || pending}
       onKeyDown={event => {
         if (sortGroup === null || !canDrag || dragSource || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
         event.preventDefault();
@@ -425,16 +448,25 @@ function Workspace() {
           captureTaskMotion('task:'+task.id);
           void commitTaskMove(move);
         }
-      }}>⠿</button>
-    <input type="checkbox" data-repeat={number(task.rCycle)>0&&!checked||undefined} data-completion-spin={spinning||undefined}
+      }}>⠿</button>}
+    {!trashView&&<><input type="checkbox" data-repeat={number(task.rCycle)>0&&!checked||undefined} data-completion-spin={spinning||undefined}
       aria-label={(checked ? text.undo : text.complete) + ': ' + task.name} checked={checked} disabled={blocked || pending || spinning}
       onChange={() => completion.toggle(task, completionScope, section, rows)} />
-    <button type="button" className="workspace-task-start" aria-label={text.focusTask + ': ' + task.name} disabled={busy || blocked || checked} onClick={async () => { if (await run(() => services.startForTask(task.id))) navigate({ kind: 'timer' }); }}><LegacyIcon name={checked?'task-start-disabled':session?.taskId===task.id&&session.state==='work'?'task-pomo-running':'task-start'}/></button>
-    <div className="legacy-task-name-pomodoros"><div className="legacy-task-name-line"><TaskName task={task} finished={checked} selected={selected===task.id} select={()=>select(task.id)}/><span className="legacy-task-tags">{projects.filter(tag=>tag.type===3000&&String(task.tags||'').split(',').includes(tag.id)).map(tag=><button key={tag.id} type="button" style={{color:'#'+String(tag.color||'fd5553').replace('#','')}} onClick={()=>select(task.id)}>#{tag.name}</button>)}</span></div>{(number(task.estimatePomoNum)>0||actualPomodoros(task)>0)&&<div className="workspace-task-pomos">{number(task.estimatePomoNum)<=5&&actualPomodoros(task)<=number(task.estimatePomoNum)?Array.from({length:Math.max(number(task.estimatePomoNum),Math.ceil(actualPomodoros(task)))},(_,i)=><LegacyIcon key={i} name={i<actualPomodoros(task)?'task-pomo-actual':'task-pomo-estimate'}/>):<><LegacyIcon name="task-pomo-actual"/><span>{Number(actualPomodoros(task).toFixed(1))}</span>{number(task.estimatePomoNum)>0&&<><i>/</i><LegacyIcon name="task-pomo-estimate"/><small>{number(task.estimatePomoNum)}</small></>}</>}</div>}</div>
+    <button type="button" className="workspace-task-start" aria-label={text.focusTask + ': ' + task.name} disabled={busy || blocked || checked} onClick={async () => { if (await run(() => services.startForTask(task.id))) navigate({ kind: 'timer' }); }}><LegacyIcon name={checked?'task-start-disabled':session?.taskId===task.id&&session.state==='work'?'task-pomo-running':'task-start'}/></button></>}
+    {trashView?<div className="legacy-task-name-pomodoros">
+      <button type="button" className="workspace-task-name trash-task-name" onClick={event=>{
+        const node=event.currentTarget,bounds=node.getBoundingClientRect();
+        taskMenuReturn.current=node;setTaskMenu({id:task.id,x:bounds.left,y:bounds.bottom});
+      }}>{String(task.name||text.empty)}</button>
+      <small className="trash-task-origin">{validTrashMarker(task.trash)
+        ? (trashDestination(origin)?projectName(origin,text):text.trashMissingList)
+          +' · '+new Date(task.trash.deletedAt).toLocaleString(services.language.locale,{dateStyle:'short',timeStyle:'short'})
+        : text.trashLegacy}</small>
+    </div>:<><div className="legacy-task-name-pomodoros"><div className="legacy-task-name-line"><TaskName task={task} finished={checked} selected={selected===task.id} select={()=>select(task.id)}/><span className="legacy-task-tags">{projects.filter(tag=>tag.type===3000&&String(task.tags||'').split(',').includes(tag.id)).map(tag=><button key={tag.id} type="button" style={{color:'#'+String(tag.color||'fd5553').replace('#','')}} onClick={()=>select(task.id)}>#{tag.name}</button>)}</span></div>{(number(task.estimatePomoNum)>0||actualPomodoros(task)>0)&&<div className="workspace-task-pomos">{number(task.estimatePomoNum)<=5&&actualPomodoros(task)<=number(task.estimatePomoNum)?Array.from({length:Math.max(number(task.estimatePomoNum),Math.ceil(actualPomodoros(task)))},(_,i)=><LegacyIcon key={i} name={i<actualPomodoros(task)?'task-pomo-actual':'task-pomo-estimate'}/>):<><LegacyIcon name="task-pomo-actual"/><span>{Number(actualPomodoros(task).toFixed(1))}</span>{number(task.estimatePomoNum)>0&&<><i>/</i><LegacyIcon name="task-pomo-estimate"/><small>{number(task.estimatePomoNum)}</small></>}</>}</div>}</div>
     {!!number(task.reminderDate)&&<span className="workspace-task-status workspace-task-reminder" data-expired={number(task.reminderDate)<Date.now()||undefined} role="img" aria-label={text.reminder}/>}
     {snapshot.subtasks.some(child=>child.taskId===task.id&&child.state===0)&&<span className="workspace-task-status workspace-task-subtask" role="img" aria-label={text.subtasks}/>}
     {!!task.remark&&<span className="workspace-task-status workspace-task-subtask-remark" role="img" aria-label={text.remark}/>}
-    {number(task.deadline)>0&&<span className="workspace-task-date" data-overdue={number(task.deadline)<new Date().setHours(0,0,0,0)||undefined}>{formatTaskDate(number(task.deadline), services.language.locale)}</span>}
+    {number(task.deadline)>0&&<span className="workspace-task-date" data-overdue={number(task.deadline)<new Date().setHours(0,0,0,0)||undefined}>{formatTaskDate(number(task.deadline), services.language.locale)}</span>}</>}
   </li>;
   };
   return <div className="workspace-shell" data-testid="app-shell">
@@ -445,11 +477,11 @@ function Workspace() {
       <div className="workspace-profile-container"><button className="workspace-profile" aria-label={services.language.locale.startsWith('zh')?'本地资料':'Local profile'} aria-expanded={profileMenu} onContextMenu={event=>{event.preventDefault();setProfileMenu(!profileMenu)}} onClick={()=>setProfileMenu(!profileMenu)}><Avatar className="workspace-avatar" src={profile.avatar} alt=""/><span>{profile.name}</span><LegacyIcon className="workspace-profile-arrow" name="user-dropdown"/></button>{profileMenu&&<ProfileMenu close={()=>setProfileMenu(false)} account={()=>{setProfileMenu(false);setSettingsTab('account');setOverlay('settings')}}/>}</div>
       <nav aria-label={text.navigation}>{(['forest','reports'] as const).filter(item=>item!=='forest'||preferences.forestEnabled).map(item=><button key={item} title={text[item]} aria-label={text[item]} data-view={item} aria-current={overlay===item?'page':undefined} onClick={()=>navigate({kind:item})}><LegacyIcon name={item==='forest'?'header-forest':'header-report'}/>{item==='forest'&&forestReward>0&&<small className="legacy-forest-header-count">{forestReward}</small>}</button>)}<Updates openTask={openTask}/><button title={text.settings} aria-label={text.settings} data-view="settings" aria-current={overlay==='settings'?'page':undefined} onClick={()=>navigate({kind:'settings'})}><LegacyIcon name="header-setting"/></button></nav>
     </header>
-    <div className={'workspace-layout' + (selectedTask && isTasks ? ' has-details' : '')}>
+    <div className={'workspace-layout' + (selectedTask && isTasks ? ' has-details' : '')} data-trash={trashView||undefined}>
       <Sidebar projects={projects} view={view} navigate={navigate} searchInput={searchInput} searchReset={searchReset}
         cancelPendingSearch={cancelPendingSearch} summary={sidebarSummary}
         width={resizeWidth ?? preferences.projectRegionWidth} mobileNav={mobileNav}
-        taskDragActive={!!dragSource && !blocked} taskDropTarget={sidebarTarget} />
+        taskDropAllowed={row=>!!dragSource&&!blocked&&canDropTask(dragSource.row,row)} taskDropTarget={sidebarTarget} />
       <div className="workspace-resize" role="separator" aria-label={text.sidebarWidth} aria-orientation="vertical" aria-valuemin={180} aria-valuemax={380} aria-valuenow={resizeWidth ?? preferences.projectRegionWidth} tabIndex={0}
         onPointerDown={event => { if (busy || blocked) return; resizeStart.current = { x: event.clientX, width: preferences.projectRegionWidth }; event.currentTarget.setPointerCapture(event.pointerId); }}
         onPointerMove={event => { if (resizeStart.current) setResizeWidth(Math.min(380, Math.max(180, resizeStart.current.width + event.clientX - resizeStart.current.x))); }}
@@ -458,14 +490,17 @@ function Workspace() {
         onKeyDown={event => { if (['ArrowLeft', 'ArrowRight'].includes(event.key)) { event.preventDefault(); void run(() => services.settings.set('projectRegionWidth', preferences.projectRegionWidth + (event.key === 'ArrowLeft' ? -10 : 10))); } }} />
       <main id="workspace-content" className={'workspace-content'+(project?.type===7001?' calendar-content':'')} tabIndex={-1} onClick={blankClick}>
         {isTasks ? <div className="workspace-task-scroll" ref={taskScroll}>
-        <div className="workspace-view-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1>{project && !completedView && <div className="workspace-sort">
+        <div className="workspace-view-heading"><h1 ref={heading} tabIndex={-1}>{title}</h1>{project && !completedView && !trashView && <div className="workspace-sort">
             <button type="button" className="workspace-sort-trigger" aria-label={text.sort} aria-haspopup="menu" aria-expanded={sortOpen} disabled={busy || blocked} onClick={()=>setSortOpen(!sortOpen)}><span className="workspace-sr">{text.sort}</span></button>
             {sortOpen&&<><button type="button" className="workspace-sort-mask" aria-label={text.close} tabIndex={-1} onClick={()=>setSortOpen(false)} />
               <div className="legacy-sort-menu" role="menu" aria-label={text.sort}>{sortOptions(project).map(option=><button key={option.value} type="button" role="menuitemradio" aria-checked={number(project.orderingRule)===option.value} onClick={()=>{setSortOpen(false);void run(()=>services.business.command({type:'updateProject',id:project.id,changes:{orderingRule:option.value},expected:expected(project,['orderingRule'])}))}}><span>{option.label}</span>{number(project.orderingRule)===option.value&&<i className="legacy-sort-check" />}</button>)}</div>
             </>}
           </div>}</div>
-          {!searching && <div className="workspace-summary"><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(estimatedSeconds)}</div><div className="workspace-summary-title">{text.estimatedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}</div></div>{!summaryPresetOnly&&<><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(spentSeconds)}</div><div className="workspace-summary-title">{text.elapsedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number" data-testid="completed-total">{completedCount}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'已完成任务':'Completed Tasks'}</div></div></>}</div>}
-          {!completedView && view.kind !== 'search' && <form key={project?.id} className="workspace-add-task" data-empty={!visibleActive.length&&!finished.length} onSubmit={async event => {
+          {trashView?<div className="workspace-summary"><div className="workspace-summary-item">
+            <div className="workspace-summary-value"><span className="workspace-summary-number" data-testid="trash-total">{active.length}</span></div>
+            <div className="workspace-summary-title">{text.trashTotal}</div>
+          </div></div>:!searching && <div className="workspace-summary"><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(estimatedSeconds)}</div><div className="workspace-summary-title">{text.estimatedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}</div></div>{!summaryPresetOnly&&<><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(spentSeconds)}</div><div className="workspace-summary-title">{text.elapsedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number" data-testid="completed-total">{completedCount}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'已完成任务':'Completed Tasks'}</div></div></>}</div>}
+          {!completedView && !trashView && view.kind !== 'search' && <form key={project?.id} className="workspace-add-task" data-empty={!visibleActive.length&&!finished.length} onSubmit={async event => {
             event.preventDefault();
             const title = name.trim();
             if (!title) return;
@@ -500,7 +535,7 @@ function Workspace() {
               }}/></div>
             </PickerField>}
           </form>}
-          {!completedView && taskGroups(visibleActive, searching ? searchGrouping : project, projects, text, services.language.locale).map(group => {
+          {trashView?<ul className="workspace-tasks" aria-label={title}>{trashRows.map(task=>taskRow(task,trashRows))}</ul>:!completedView && taskGroups(visibleActive, searching ? searchGrouping : project, projects, text, services.language.locale).map(group => {
             const sortGroup = customOrder || (folderOrder && composerLists.some(list => list.id === group.id)) ? group.id : null;
             const rows = sortGroup !== null ? committingMoves.reduce(projectTaskMove, group.rows) : group.rows;
             const displayed = projectTaskMove(rows, sortGroup !== null ? taskMove : null);
@@ -510,7 +545,7 @@ function Workspace() {
               {blockedGroup && blockedGroup === sortGroup && <div className="workspace-sort-hint" role="status">{text.sidebarTaskMove}</div>}
             </section>;
           })}
-          {!completedView&&!visibleActive.length&&!finished.length&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
+          {!completedView&&!visibleActive.length&&!finished.length&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
           {completedSection && <div className="workspace-completed-section"><button className="workspace-completed-toggle" data-task-motion-id="completed-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted(value => !value)}>{showCompleted ? text.hideCompleted : text.showCompleted}</button>
             {completedTaskGroups(finished,services.language.locale).map(group=><section className="workspace-task-group" key={group.id}><h2 data-task-motion-id={'completed-heading:'+group.id}>{group.title}</h2><ul className="workspace-tasks" aria-label={text.completed+': '+group.title}>{group.rows.map(task=>taskRow(task,group.rows,'completed'))}</ul></section>)}</div>}
           {completedView&&<History openTask={openTask}/>}
@@ -520,7 +555,8 @@ function Workspace() {
       
     </div>
         <Timer expanded={timerOpen} openExpanded={() => navigate({ kind: 'timer' })} closeExpanded={()=>{setTimerOpen(false);focusHeading.current=true;changeView({...timerReturn.current.view});select(timerReturn.current.selected)}} />
-    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
+    {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={()=>setRestoringTask(null)}/>}
+    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} trash={task=>void moveToTrash(task)} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
   {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}
   </div>;

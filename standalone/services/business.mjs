@@ -1,3 +1,4 @@
+import { inspectTrashGroups, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { invariant, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
 import { aggregateRecords, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
@@ -107,6 +108,10 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 if (!preserveHistory) for (const row of values.records.filter(row => row.taskId === task.id && row.state !== -1)) update('Pomodoro', row, { state: -1 });
                 return { ...task, state: -1, sync: 0 };
             };
+            const assertOutsideTrash = row => invariant(
+                !values.tasks.some(task => task.id === row.taskId && Object.hasOwn(task, 'trash')) &&
+                !values.subtasks.some(child => child.id === row.subtaskId && Object.hasOwn(child, 'trashGroup')),
+                'Cannot attach history to a task in Trash', 'trash-unavailable');
             const title = row => invariant(typeof row.name === 'string' && row.name.trim() && row.name.length <= 1000, 'Name must contain 1–1000 characters');
             const apply = request => { input = request; switch (input.type) {
             case 'addProject': {
@@ -137,7 +142,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             }
             case 'setProjectHidden': {
                 const row = find('projects', input.id); check(row); const state = input.hidden ? 1 : 0;
-                for (const task of values.tasks.filter(task => task.projectId === row.id && task.state === (input.hidden ? 0 : 1))) {
+                for (const task of values.tasks.filter(task => row.id !== trashProjectId && task.projectId === row.id && task.state === (input.hidden ? 0 : 1))) {
                     detach(session => session.taskId === task.id); update('Task', task, { state });
                     for (const child of values.subtasks.filter(child => child.taskId === task.id && child.state === (input.hidden ? 0 : 1))) update('Subtask', child, { state });
                 }
@@ -168,6 +173,30 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     'Task order must stay within an active list', 'conflict');
                 return taskMoveOrders(rows, input.from, input.to, input.after)
                     .map(({ id, order }) => update('Task', find('tasks', id), { order }));
+            }
+            case 'trashTask': {
+                const task = find('tasks', input.id); check(task);
+                const children = trashMembers(task, values);
+                invariant(children, 'Task has history or unsupported relationships', 'trash-unavailable');
+                const marker = { version: 1, id: randomUUID(), deletedAt: now(), children: children.map(child => child.id) };
+                invariant(validTrashMarker(marker), 'Invalid deletion marker');
+                for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
+                return update('Task', task, { state: -1, trash: marker });
+            }
+            case 'restoreTask': {
+                const task = values.tasks.find(row => row.id === input.id && row.state === -1);
+                invariant(task && validTrashMarker(task.trash), 'No verified deletion group', 'conflict');
+                check(task);
+                invariant(!inspectTrashGroups(values).invalidTasks.has(task), 'Deletion group has changed', 'trash-unavailable');
+                const destination = values.projects.find(row => row.id === (input.projectId ?? task.projectId));
+                invariant(trashDestination(destination), 'Select an active list', 'conflict');
+                const ids = new Set(task.trash.children);
+                for (const child of values.subtasks) if (child.taskId === task.id && ids.has(child.id)) {
+                    const { trashGroup, ...restored } = child;
+                    update('Subtask', restored, { state: 0 });
+                }
+                const { trash, ...restored } = task;
+                return update('Task', restored, { state: 0, projectId: destination.id });
             }
             case 'dropTaskOnSidebar': {
                 const row = find('tasks', input.id); check(row);
@@ -220,12 +249,14 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             case 'addSchedule': {
                 const row = { id: randomUUID(), objType: 'SCHEDULE', creationDate: now(), state: 0, isAllDay: false, subtaskId: '', taskId: '', sync: 0, ...input.values };
                 invariant(Number.isFinite(row.endDate) && row.interval >= 60 && row.interval <= 28800, 'Invalid schedule');
+                assertOutsideTrash(row);
                 tx.objectStore('Schedule').add(row); return row;
             }
             case 'updateSchedule': case 'removeSchedule': {
                 const row = find('schedules', input.id); check(row);
                 const next = { ...row, ...(input.type === 'removeSchedule' ? { state: -1 } : input.changes) };
                 invariant(Number.isFinite(next.endDate) && next.interval >= 60 && next.interval <= 28800, 'Invalid schedule');
+                if(input.type==='updateSchedule')assertOutsideTrash(next);
                 return update('Schedule', row, next);
             }
             case 'addRecord': case 'updateRecord': case 'removeRecord': {
@@ -234,6 +265,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 check(row);
                 const next = { ...row, ...(input.type === 'removeRecord' ? { state: -1 } : input.changes || {}) };
                 invariant(visibleRecord({ ...next, state: 0 }) && next.interval <= 28800 && next.pomodoroInterval > 0 && next.pomodoroInterval <= 28800, 'Invalid focus record');
+                if (input.type !== 'removeRecord') assertOutsideTrash(next);
                 if (input.type === 'addRecord') tx.objectStore('Pomodoro').add(next); else update('Pomodoro', row, next);
                 return next;
             }
@@ -274,6 +306,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         },
         tasksInView(view, finished = false) {
             const snapshot = state.getSnapshot();
+            if (view.type === trashProjectType) return snapshot.tasks.filter(row => row.state === -1).sort((a,b)=>
+                (b.trash?.deletedAt ?? 0)-(a.trash?.deletedAt ?? 0)||a.id.localeCompare(b.id));
             // Folders aggregate their visible direct lists in the legacy workspace.
             const folderLists = view.type === 2000 ? new Set(folderProjects(snapshot.projects, view.id).map(project => project.id)) : undefined;
             const {start,end} = calendarRange(now()), tomorrow = calendarRange(end), week = calendarRange(now(),'week');

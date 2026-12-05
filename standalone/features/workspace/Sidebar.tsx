@@ -1,3 +1,4 @@
+import { trashProjectType } from '../../domain/task-trash.mjs';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Entity } from '../../services/core.mjs';
@@ -8,7 +9,6 @@ import { ProjectEditor } from './Projects';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useRowDrag } from './useRowDrag';
 import { useRowMotion } from './useRowMotion';
-import { sidebarTaskDropKind } from '../../domain/task-edits.mjs';
 import { sidebarItems, sidebarMinutes, sidebarMove } from './SidebarModel.mjs';
 import { expected, number, projectName } from './model';
 
@@ -29,7 +29,7 @@ interface Props {
   summary(row: Entity): Summary;
   width: number;
   mobileNav: boolean;
-  taskDragActive: boolean;
+  taskDropAllowed(project: Entity): boolean;
   taskDropTarget: string;
 }
 
@@ -37,7 +37,7 @@ const customTypes = [1000, 2000, 3000];
 const isCustom = (row: Entity) => customTypes.includes(number(row.type));
 const menuLabel = (services: ReturnType<typeof useWorkspace>['services']) => services.language.locale.startsWith('zh') ? '清单菜单' : 'List menu';
 
-export function Sidebar({ projects, view, navigate, searchInput, searchReset, cancelPendingSearch, summary, width, mobileNav, taskDragActive, taskDropTarget }: Props) {
+export function Sidebar({ projects, view, navigate, searchInput, searchReset, cancelPendingSearch, summary, width, mobileNav, taskDropAllowed, taskDropTarget }: Props) {
   const { services, text, run, queue, busy, blocked } = useWorkspace();
   const scroll = useRef<HTMLDivElement>(null);
   const projection = useRef<DropPreview | null>(null);
@@ -180,7 +180,7 @@ export function Sidebar({ projects, view, navigate, searchInput, searchReset, ca
     return <div key={item.id} className={'sidebar-item' + (custom ? ' sidebar-custom' : '') + (item.parent ? ' sidebar-child' : '') + (menu?.row.id === project.id ? ' sidebar-menu-open' : '')}
       onPointerDown={custom&&(!busy||committingMoves.length>0)&&!blocked?event=>pointerDrag(event,project,'project'):undefined}
       data-project-id={project.id} data-motion-id={item.id} data-dragging={dragging === project.id || undefined} data-over={overId === project.id || undefined}
-      data-task-drop={taskDragActive && sidebarTaskDropKind(project) ? (taskDropTarget === project.id ? 'over' : 'available') : undefined}
+      data-task-drop={taskDropAllowed(project) ? (taskDropTarget === project.id ? 'over' : 'available') : undefined}
       onContextMenu={event => openMenu(event, project)}>
       {item.parent && <span className="sidebar-child-line" style={{ '--sidebar-parent': '#' + String(item.parent.color || 'aeaeae').replace('#', '') } as CSSProperties} />}
       <button type="button" className="workspace-nav sidebar-nav-main" aria-label={projectName(project, text)} data-project-id={project.id}
@@ -188,7 +188,7 @@ export function Sidebar({ projects, view, navigate, searchInput, searchReset, ca
         onClick={() => chooseRow(project)}>
         <span className="sidebar-nav-icon-slot"><ProjectIcon type={number(project.type)} color={String(project.color || '')} /></span>
         <span className="workspace-nav-name">{projectName(project, text)}</span>
-        {!hideStats && <><span className="workspace-nav-estimate">{sidebarMinutes(counts.minutes)}</span><span className="workspace-nav-count">{counts.count}</span></>}
+        {!hideStats && <>{project.type!==trashProjectType&&<span className="workspace-nav-estimate">{sidebarMinutes(counts.minutes)}</span>}<span className="workspace-nav-count">{counts.count}</span></>}
       </button>
       {custom && <button type="button" className="sidebar-menu-button" aria-label={rowMenuLabel()} title={rowMenuLabel()}
         onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setMenu({ row: project, x: rect.left, y: rect.bottom, trigger: event.currentTarget }); }}>
@@ -207,7 +207,7 @@ export function Sidebar({ projects, view, navigate, searchInput, searchReset, ca
       {items.length > 0 && <div className="sidebar-custom-separator" />}
       <div className="sidebar-customs">{items.map(item => row(item))}</div>
     </div>
-    <footer><button aria-label={text.createList} disabled={busy || blocked} onClick={event => { event.currentTarget.focus(); setEditor({ type: 1000 }); }}><span className="sidebar-new-list-icon" />{services.language.locale.startsWith('zh') ? '创建清单' : 'Add Project'}</button>
+    <footer><button aria-label={text.createList} title={text.createList} disabled={busy || blocked} onClick={event => { event.currentTarget.focus(); setEditor({ type: 1000 }); }}><span className="sidebar-new-list-icon" />{services.language.locale.startsWith('zh') ? '创建清单' : 'Add Project'}</button>
       <button disabled={busy || blocked} aria-label={text.createTag} title={text.createTag} onClick={event => { event.currentTarget.focus(); setEditor({ type: 3000 }); }}><LegacyIcon name="tag-new" /></button>
       <button disabled={busy || blocked} aria-label={text.createFolder} title={text.createFolder} onClick={event => { event.currentTarget.focus(); setEditor({ type: 2000 }); }}><LegacyIcon name="folder-new" /></button>
     </footer>

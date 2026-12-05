@@ -332,7 +332,9 @@ test('reset saves a readable pre-reset backup, keeps language and restores defau
     assert.deepEqual(await rows(h.data, 'Task'), []);
     assert.equal(h.storage.getItem('FocusTodo.language'), 'en');
     assert.equal(h.storage.getItem('UnknownSetting'), null);
-    assert.equal((await rows(h.data, 'Project')).length, 15);
+    const resetProjects=await rows(h.data,'Project');
+    assert.equal(resetProjects.length,16);
+    assert(resetProjects.some(row=>row.id==='id-task-trash'&&row.type===7006&&row.state===0));
     assert.equal(h.storage.getItem('Version'), '6.5');
 });
 

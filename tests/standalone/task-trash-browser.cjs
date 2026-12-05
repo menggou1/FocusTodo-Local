@@ -1,0 +1,259 @@
+const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const { createAppServer } = require('../../scripts/app-server.cjs');
+
+const phrase='Synthetic round-trip trash phrase';
+const ready=page=>page.getByTestId('app-shell').waitFor();
+const nav=(page,label)=>page.locator('.workspace-sidebar').getByRole('button',{name:label,exact:true});
+const task=(page,name)=>page.getByTestId('task-row').filter({has:page.getByRole('button',{name,exact:true})});
+const menu=(page,label)=>page.getByRole('menu').getByRole('menuitem',{name:label,exact:true});
+async function select(page,label){
+    await nav(page,label).click();
+    await page.locator('main h1').getByText(label,{exact:true}).waitFor();
+}
+async function create(page,name){
+    const field=page.locator('main .workspace-add-task input');
+    await field.fill(name);await field.press('Enter');await task(page,name).waitFor();
+    return task(page,name).getAttribute('data-task-id');
+}
+async function action(page,name,label){await task(page,name).click({button:'right'});await menu(page,label).click()}
+function read(page,table){
+    return page.evaluate(table=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('PomodoroDB6',3);
+        open.onsuccess=()=>{
+            const db=open.result, get=db.transaction(table).objectStore(table).getAll();
+            get.onsuccess=()=>{db.close();resolve(get.result)};
+            get.onerror=()=>{db.close();reject(get.error)};
+        };
+        open.onerror=()=>reject(open.error);
+    }),table);
+}
+async function seed(page){
+    await page.evaluate(()=>new Promise((resolve,reject)=>{
+        const open=indexedDB.open('PomodoroDB6',3);
+        open.onsuccess=()=>{
+            const db=open.result,tx=db.transaction(['Project','Task'],'readwrite');
+            for(const [id,type,name,order] of [['original',1000,'Original list',10000],['destination',1000,'Destination',20000],['folder',2000,'Fixture folder',30000]]){
+                tx.objectStore('Project').put({id,type,name,order,state:0,orderingRule:3,color:'4670F6',parentId:''});
+            }
+            tx.objectStore('Task').put({id:'historic',projectId:'original',name:'Historical tombstone',state:-1,isFinished:false});
+            tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
+        };
+    }));
+}
+async function drag(page,source,target,highlight){
+    const from=await source.boundingBox(), to=await target.boundingBox();
+    assert(from&&to);
+    const x=from.x+from.width/2,y=from.y+from.height/2;
+    await page.mouse.move(x,y); await page.mouse.down();
+    await page.mouse.move(x+8,y,{steps:3});
+    await page.mouse.move(to.x+to.width/2,to.y+to.height/2,{steps:12});
+    if(highlight)assert.equal(await target.locator('..').getAttribute('data-task-drop'),'over');
+    await page.mouse.up();
+}
+async function sidebarVisible(page,on){
+    await page.locator('[data-view=settings]').click();
+    await page.locator('[data-settings-tab=projects]').click();
+    const input=page.locator('dialog [data-project-id=id-task-trash]').getByRole('checkbox');
+    if(await input.isChecked()!==on)await input.click();
+    await page.waitForFunction(on=>document.querySelector('dialog [data-project-id=id-task-trash] input').checked===on,on);
+    await page.getByTestId('close-page').click();
+    await page.getByTestId('close-page').waitFor({state:'detached'});
+}
+async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()}
+async function archive(page){
+    await profile(page);
+    await page.getByRole('button',{name:'Download encrypted V3 backup',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Download encrypted V3 backup',exact:true});
+    await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
+    await dialog.getByLabel('Confirm passphrase',{exact:true}).fill(phrase);
+    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Encrypt and download',exact:true}).click()]);
+    return fs.readFileSync(await file.path());
+}
+async function restoreArchive(page,buffer){
+    await profile(page);
+    await page.getByRole('button',{name:'Inspect encrypted V3 backup',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Inspect encrypted V3 backup',exact:true});
+    const [choose]=await Promise.all([page.waitForEvent('filechooser'),dialog.getByRole('button',{name:'Choose V3 file',exact:true}).click()]);
+    await choose.setFiles({name:'trash.ftbackup',mimeType:'application/octet-stream',buffer});
+    await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
+    await dialog.getByRole('button',{name:'Unlock and inspect',exact:true}).click();
+    const [safe]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).click()]);
+    assert.equal(JSON.parse(fs.readFileSync(await safe.path(),'utf8')).meta.exportVersion,2);
+    await page.locator('.legacy-task-delete button.primary').click();
+    await dialog.waitFor({state:'detached'});
+    await page.reload();await ready(page);
+}
+async function desktop(browser,origin,url){
+    const source=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+    const recipient=await contextFor(browser,origin,{locale:'en',colorScheme:'dark'});
+    const page=source.page;
+    try{
+        await page.goto(url);await ready(page);await seed(page);await page.reload();await ready(page);
+        await select(page,'Original list');
+        const id=await create(page,'Task to recycle');
+        await page.getByRole('button',{name:'Task to recycle',exact:true}).click();
+        await page.getByLabel('Add a subtask',{exact:true}).fill('Preserved child');
+        await page.getByLabel('Add a subtask',{exact:true}).press('Enter');
+        await page.getByText('Preserved child',{exact:true}).waitFor();
+        const beforeFolder=(await read(page,'Project')).find(row=>row.id==='folder');
+        await drag(page,nav(page,'Fixture folder'),nav(page,'Trash'),false);
+        assert.deepEqual((await read(page,'Project')).find(row=>row.id==='folder'),beforeFolder);
+        const beforeList=(await read(page,'Project')).find(row=>row.id==='destination');
+        await drag(page,nav(page,'Destination'),nav(page,'Trash'),false);
+        assert.deepEqual((await read(page,'Project')).find(row=>row.id==='destination'),beforeList);
+        const active=task(page,'Task to recycle');
+        await drag(page,active.locator('.workspace-handle'),nav(page,'Trash'),true);
+        await active.waitFor({state:'detached'});
+        await select(page,'Trash');
+        await page.getByTestId('trash-total').getByText('2',{exact:true}).waitFor();
+        assert.equal(await page.locator('main .workspace-summary-item').count(),1);
+        assert.equal(await page.locator('main .workspace-add-task').count(),0);
+        assert.equal(await page.getByRole('button',{name:'Start task: Task to recycle'}).count(),0);
+        await task(page,'Historical tombstone').click({button:'right'});
+        assert(await menu(page,'Older deletion · original list and date unknown').isDisabled());
+        await page.keyboard.press('Escape');
+        await page.getByRole('menu').waitFor({state:'detached'});
+        const tomb=(await read(page,'Task')).find(row=>row.id===id);
+        const group=(await read(page,'Subtask')).find(row=>row.taskId===id);
+        assert.equal(group.trashGroup,tomb.trash.id);
+        await page.screenshot({path:path.join(evidence,'trash-en-light-1280.png')});
+
+        const other=await source.context.newPage();
+        await other.goto(url);await ready(other);await select(other,'Trash');
+        await other.getByTestId('trash-total').getByText('2',{exact:true}).waitFor();
+        await page.evaluate(id=>{
+            const put=IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put=function(row){
+                if(this.name==='Task'&&row?.id===id&&row.state===0){
+                    IDBObjectStore.prototype.put=put;throw Error('Synthetic restore write failure');
+                }
+                return put.call(this,row);
+            };
+        },id);
+        await action(page,'Task to recycle','Restore task');
+        await page.getByRole('alert').filter({hasText:'The change could not be saved'}).waitFor();
+        assert.deepEqual((await read(page,'Task')).find(row=>row.id===id),tomb);
+        assert.deepEqual((await read(page,'Subtask')).find(row=>row.taskId===id),group);
+        await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+        await drag(page,task(page,'Task to recycle').locator('.workspace-handle'),nav(page,'Destination'),true);
+        await task(page,'Task to recycle').waitFor({state:'detached'});
+        await other.getByTestId('trash-total').getByText('1',{exact:true}).waitFor();
+        await select(page,'Destination');
+        await task(page,'Task to recycle').waitFor();
+        assert.equal(await task(page,'Task to recycle').getAttribute('data-task-id'),id);
+        await action(page,'Task to recycle','Move to Trash');
+        await task(page,'Task to recycle').waitFor({state:'detached'});
+        await sidebarVisible(page,false);
+        assert.equal(await nav(page,'Trash').count(),0);
+        assert.equal((await read(page,'Task')).find(row=>row.id===id).state,-1);
+        await sidebarVisible(page,true);
+        await page.reload();await ready(page);await select(page,'Trash');
+        await page.getByTestId('trash-total').getByText('2',{exact:true}).waitFor();
+        await action(page,'Task to recycle','Restore task');
+        await task(page,'Task to recycle').waitFor({state:'detached'});
+        await select(page,'Destination');
+        assert.equal(await task(page,'Task to recycle').getAttribute('data-task-id'),id);
+        await action(page,'Task to recycle','Move to Trash');
+        await task(page,'Task to recycle').waitFor({state:'detached'});
+
+        const blockedId=await create(page,'Scheduled fixture');
+        await page.evaluate(id=>new Promise(resolve=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('Schedule','readwrite');
+                tx.objectStore('Schedule').put({id:'linked-slot',taskId:id,interval:60,endDate:Date.now()+300000,state:0});
+                tx.oncomplete=()=>{db.close();resolve()};
+            };
+        }),blockedId);
+        const originalSlot=(await read(page,'Schedule')).find(row=>row.id==='linked-slot');
+        await action(page,'Scheduled fixture','Move to Trash');
+        await page.getByRole('alert').filter({hasText:'This task cannot be moved or restored here'}).waitFor();
+        assert.equal((await read(page,'Task')).find(row=>row.id===blockedId).state,0);
+        assert.deepEqual((await read(page,'Schedule')).find(row=>row.id==='linked-slot'),originalSlot);
+        await page.getByRole('button',{name:'Dismiss',exact:true}).click();
+        const buffer=await archive(page);
+        const target=recipient.page;await target.goto(url);await ready(target);
+        await restoreArchive(target,buffer);
+        await select(target,'Trash');
+        await target.getByTestId('trash-total').getByText('2',{exact:true}).waitFor();
+        await target.screenshot({path:path.join(evidence,'trash-en-dark-1280.png')});
+        const imported=(await read(target,'Task')).find(row=>row.id===id);
+        assert(imported.trash.children.includes(group.id));
+        await target.evaluate(()=>new Promise(resolve=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onsuccess=()=>{const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
+                const get=store.get('destination');get.onsuccess=()=>store.put({...get.result,state:-1});
+                tx.oncomplete=()=>{db.close();resolve()};
+            };
+        }));
+        await target.reload();await ready(target);await select(target,'Trash');
+        await action(target,'Task to recycle','Restore task');
+        const dialog=target.getByRole('dialog',{name:'Restore task'});
+        assert(await dialog.getByRole('button',{name:'Restore task',exact:true}).isDisabled());
+        await dialog.getByRole('button',{name:'Cancel',exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        assert.equal((await read(target,'Task')).find(row=>row.id===id).state,-1);
+        await action(target,'Task to recycle','Restore task');
+        await dialog.getByRole('combobox',{name:'List',exact:true}).click();
+        await target.getByRole('listbox').getByRole('option',{name:'Original list',exact:true}).click();
+        await dialog.getByRole('button',{name:'Restore task',exact:true}).click();
+        await dialog.waitFor({state:'detached'});
+        await select(target,'Original list');
+        await task(target,'Task to recycle').waitFor();
+        assert.equal((await read(target,'Subtask')).find(row=>row.id===group.id).state,0);
+        await other.close();
+        assert.deepEqual(source.errors,[]);assert.deepEqual(recipient.errors,[]);
+        assert.deepEqual(source.external,[]);assert.deepEqual(recipient.external,[]);
+        console.log('PASS production desktop: real in/out drag, legacy refusal, two tabs, rollback, visibility, V3 and restore destination');
+    } catch(error){
+        await page.screenshot({path:path.join(evidence,'trash-desktop-failure.png')}).catch(()=>{});
+        await recipient.page.screenshot({path:path.join(evidence,'trash-recipient-failure.png')}).catch(()=>{});
+        throw error;
+    } finally {await source.context.close();await recipient.context.close()}
+}
+async function narrow(browser,origin,url,locale,colorScheme){
+    const h=await contextFor(browser,origin,{locale,colorScheme,viewport:{width:1280,height:900}});
+    const {page}=h,zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
+    const name=t('Narrow fixture','窄屏任务');
+    try{
+        await page.goto(url);await ready(page);
+        await select(page,t('Tasks','任务'));
+        await create(page,name);
+        await action(page,name,t('Move to Trash','移入回收站'));
+        await task(page,name).waitFor({state:'detached'});
+        await select(page,t('Trash','回收站'));
+        await page.setViewportSize({width:375,height:740});
+        await page.getByTestId('trash-total').getByText('1',{exact:true}).waitFor();
+        const pane=page.locator('main');
+        const bounds=await pane.evaluate(el=>({right:el.getBoundingClientRect().right,width:el.clientWidth,viewport:innerWidth}));
+        assert(bounds.right<=bounds.viewport+1&&bounds.width>=225,JSON.stringify(bounds));
+        assert(await pane.locator('.workspace-summary-title').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+        assert.equal(await pane.locator('.workspace-add-task').count(),0);
+        await page.screenshot({path:path.join(evidence,'trash-'+locale+'-'+colorScheme+'-375.png')});
+        await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+        await menu(page,t('Restore task','恢复任务')).press('Enter');
+        await task(page,name).waitFor({state:'detached'});
+        await page.getByText(t('Trash is empty','回收站为空'),{exact:true}).waitFor();
+        await select(page,t('Tasks','任务'));
+        await task(page,name).waitFor();
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS production 375 px '+locale+' '+colorScheme+': menu, count and keyboard restore');
+    } catch(error) {
+        await page.screenshot({path:path.join(evidence,'trash-'+locale+'-375-failure.png')}).catch(()=>{});
+        throw error;
+    } finally {await h.context.close();}
+}
+(async()=>{
+    fs.mkdirSync(evidence,{recursive:true});
+    const server=createAppServer({basePath:'/FocusTodo-Local/'});
+    await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/';
+    try{
+        const browser=await launch('chromium');
+        try{
+            await desktop(browser,origin,url);
+            await narrow(browser,origin,url,'en','light');
+            await narrow(browser,origin,url,'zh-CN','dark');
+        }finally{await browser.close()}
+    }finally{server.close()}
+})().catch(error=>{console.error(error);process.exitCode=1});

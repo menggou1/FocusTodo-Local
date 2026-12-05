@@ -1,3 +1,4 @@
+import { inspectTrashGroups, trashProjectId, trashProjectType } from '../domain/task-trash.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
@@ -55,6 +56,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             ['id-deadline-someday', 'PRJ_SOMEDAY', 4003, 0, -2060, 1],
             ['id-task-schedule', 'PRJ_SCHEDULE', 7001, 3, -1090],
             ['id-task-history', 'PRJ_HISTORY', 7003, 3, -1080],
+            [trashProjectId, 'PRJ_TRASH', trashProjectType, 3, -1070],
             ['id-task-tasks', 'PRJ_TASKS', 7005, 3, -1000]
         ].map(([id, name, type, orderingRule, order, state = 0]) => ({
             id, name, type, orderingRule, order, state, objType: 'PROJECT', creationDate: now,
@@ -380,6 +382,9 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 p.source = 'import';
             }
         });
+        const invalidTrash = inspectTrashGroups({ tasks: data.indexedDB.Task, subtasks: data.indexedDB.Subtask,
+            schedules: data.indexedDB.Schedule, records: data.indexedDB.Pomodoro, sessions });
+        if (invalidTrash.invalidTasks.size || invalidTrash.invalidChildren.length) throw new ServiceError('validation', translate('备份包含无效的任务回收组。'));
         data.indexedDB.TimerSession = sessions;
         data.localStorage.Version = '6.5';
         data.localStorage.ExpiredDate = '0';
@@ -607,15 +612,29 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             const req = tx.objectStore('TimerSession').get('active'); req.onsuccess = () => done(req.result || null);
         });
     }
+    function writeOutsideTrash(tx, record, write, fail) {
+        const references = [['Task','taskId','trash'],['Subtask','subtaskId','trashGroup']]
+            .filter(([,key])=>typeof record[key]==='string'&&record[key]);
+        if (record.state===-1 || !references.length) { write(); return; }
+        let pending=references.length;
+        for (const [table,key,marker] of references) {
+            const request=tx.objectStore(table).get(record[key]);
+            request.onsuccess=()=>{
+                if (request.result && Object.hasOwn(request.result,marker)) {
+                    fail(new ServiceError('trash-unavailable','Cannot add a reference to a task in Trash'));
+                } else if (!--pending) write();
+            };
+        }
+    }
     async function putPomodoro(record) {
         return exclusive(async () => {
             if (maintenance) throw new Error(translate('数据维护中，无法保存专注记录。'));
             const db = await open();
-            await transaction(db, ['Pomodoro', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
+            await transaction(db, ['Pomodoro', 'Task', 'Subtask', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
                 const marker = tx.objectStore('LocalMeta').get('maintenance'), journal = tx.objectStore('LocalMeta').get('settings-journal');
                 journal.onsuccess = () => {
                     if (marker.result || journal.result) { fail(new Error(translate('存在进行中或待恢复的数据导入，请刷新页面。'))); return; }
-                    tx.objectStore('Pomodoro').put(record); done(record);
+                    writeOutsideTrash(tx,record,()=>{tx.objectStore('Pomodoro').put(record);done(record)},fail);
                 };
             });
             calendarChanged();
@@ -689,7 +708,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         if (!record || typeof record.id !== 'string' || !record.id || !validDate(record.endDate) ||
             !Number.isFinite(record.interval) || record.interval < 60 || !validDate(record.endDate - record.interval * 1000) ||
             (expected && expected.id !== record.id)) return Promise.reject(new Error('Invalid schedule'));
-        return calendarWrite(['Schedule'], (tx, done, fail) => {
+        return calendarWrite(['Schedule', 'Task', 'Subtask'], (tx, done, fail) => {
             const store = tx.objectStore('Schedule'), request = store.get(record.id);
             request.onsuccess = () => {
                 const current = request.result;
@@ -699,7 +718,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 if (changed || current && current.state === -1 && record.state !== -1) {
                     fail(new ServiceError('conflict', translate('数据已在另一个标签页更新，请刷新本页。'))); return;
                 }
-                store.put(record); done(record);
+                writeOutsideTrash(tx,record,()=>{store.put(record);done(record)},fail);
             };
         });
     }

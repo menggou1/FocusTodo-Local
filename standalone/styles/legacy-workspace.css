@@ -114,3 +114,14 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
 .workspace-completed-toggle:after{height:20px;vertical-align:bottom;transform-origin:4px 10.5px}.workspace-completed-toggle[aria-expanded=false]:after{transform:none}
 .workspace-completed-section>.workspace-task-group{margin-top:24px}
 .workspace-shell .workspace-task-start:disabled{opacity:1}
+
+.workspace-trash-icon{color:var(--workspace-muted)}
+.trash-task-name{display:block;border:0;background:none;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.trash-task-origin{display:block;color:var(--workspace-muted);font-size:12px;line-height:17px;overflow-wrap:anywhere}
+@media(max-width:540px){
+  .workspace-shell:has(.workspace-layout[data-trash=true]){min-width:0}
+  .workspace-layout[data-trash=true] .workspace-sidebar{flex-basis:145px;width:145px;min-width:0}
+  .workspace-layout[data-trash=true] .workspace-nav-estimate{display:none}
+  .workspace-layout[data-trash=true] .workspace-sidebar>footer button:first-child{font-size:0}
+  .workspace-layout[data-trash=true] .workspace-summary-item{flex:0 1 120px;max-width:100%}
+}

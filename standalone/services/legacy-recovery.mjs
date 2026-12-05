@@ -1,3 +1,4 @@
+import { inspectTrashGroups } from '../domain/task-trash.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { sameLegacyValue } from './legacy-json-keys.mjs';
@@ -291,6 +292,17 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
             for (const key of ['priority', 'estimatePomoNum', 'estimatedPomoNum']) {
                 if (has(row, key) && !integer(row[key], 0, key === 'priority' ? 3 : Number.MAX_SAFE_INTEGER)) set(row, key, 0);
             }
+        }
+    }
+
+    // Keep tombstones when a damaged legacy backup cannot establish the group.
+    const trash = inspectTrashGroups({ tasks: data.indexedDB.Task, subtasks: data.indexedDB.Subtask,
+        schedules: data.indexedDB.Schedule, records: data.indexedDB.Pomodoro, sessions: data.indexedDB.TimerSession });
+    for (const [rows,key] of [[trash.invalidTasks,'trash'],[trash.invalidChildren,'trashGroup']]) {
+        for (const row of rows) {
+            delete row[key];
+            repairs.removedInvalid++;
+            detail('invalidField', at(row, key));
         }
     }
 

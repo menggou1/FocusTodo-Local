@@ -1,3 +1,4 @@
+import { validTrashMarker } from '../../domain/task-trash.mjs';
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent as ReactChangeEvent, type KeyboardEvent, type WheelEvent as ReactWheelEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { Entity } from '../../services/core.mjs';
@@ -30,7 +31,10 @@ function quickDeadline(kind: 'today' | 'tomorrow' | 'nextWeek' | 'someday') {
   return endOfLocalDay(date);
 }
 
-export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x: number; y: number; close(): void; remove(task:Entity):void }) {
+export function TaskContextMenu({ task, x, y, close, remove, trash, restore }: {
+  task: Entity; x: number; y: number; close(): void; remove(task:Entity):void;
+  trash(task:Entity):void; restore?: (task:Entity)=>void;
+}) {
   const { services, text, queue } = useWorkspace();
   const menu = useRef<HTMLDivElement>(null), buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const estimateInput = useRef<HTMLInputElement>(null), widthNode = useRef<HTMLSpanElement>(null);
@@ -73,7 +77,8 @@ export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x
     const frame = requestAnimationFrame(() => {
       setOpen(true);
       const index = options.findIndex(option => option.value === number(task.priority));
-      buttons.current[Math.max(0, index)]?.focus();
+      if(restore)element.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+      else buttons.current[Math.max(0, index)]?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [x, y, task.priority]);
@@ -139,7 +144,7 @@ export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x
     requestClose();
   }
 
-  function requestClose() {
+  function requestClose(afterClose?:()=>void) {
     if (closingRef.current) return;
     closingRef.current = true;
     commitEstimate();
@@ -147,7 +152,7 @@ export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x
     setOpen(false); setClosing(true); setSubmenuClosing(true);
     // Legacy ContextMenu unmounts 120ms after hiding even though its exit
     // stylesheet declares 250ms. Keep the actual 1.9.3 visible exit timing.
-    closeTimer.current = setTimeout(close, 120);
+    closeTimer.current = setTimeout(() => { close(); afterClose?.(); }, 120);
   }
 
   function choose(priority: number) {
@@ -195,9 +200,12 @@ export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x
   }
 
   return createPortal(<div data-app-interaction-root className="legacy-context-layer" onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}>
-    <div className="legacy-context-mask" onClick={requestClose} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); requestClose(); }} />
+    <div className="legacy-context-mask" onClick={()=>requestClose()} onContextMenu={event => { event.preventDefault(); event.stopPropagation(); requestClose(); }} />
     <div ref={menu} role="menu" aria-label={services.language.locale.startsWith('zh') ? '任务操作' : 'Task actions'} className={'legacy-context-menu' + (ready ? ' ready' : '') + (open ? ' is-open' : '') + (closing ? ' is-closing' : '')}
       style={{ left: position.left, top: position.top, transformOrigin: position.originX + ' ' + position.originY }} onKeyDown={navigate}>
+      {restore?<div className="legacy-context-group legacy-menu-actions">{validTrashMarker(task.trash)
+        ?<button type="button" role="menuitem" onClick={()=>requestClose(()=>restore(task))}>{text.trashRestore}</button>
+        :<button type="button" role="menuitem" disabled>{text.trashLegacy}</button>}</div>:<>
       {!task.isFinished&&<><div className="legacy-context-group">
         <div className="legacy-estimate-menu" onMouseEnter={() => estimateInput.current?.focus()}
           onMouseLeave={() => { commitEstimate(); if (document.activeElement === estimateInput.current) estimateInput.current?.blur(); }}>
@@ -234,7 +242,7 @@ export function TaskContextMenu({ task, x, y, close, remove }: { task: Entity; x
       </div>
       <div className="legacy-context-group">{parent('projects',services.language.legacyText('tsk_move_prj'),!destinations.length)}</div>
       <div className="legacy-context-group">{parent('tags',services.language.legacyText('tag'),!tags.length)}</div></>}
-      <div className="legacy-context-group legacy-menu-actions">{!!task.isFinished&&<button type="button" role="menuitem" onClick={()=>{requestClose();void queue(async()=>{const current=services.business.getSnapshot().tasks.find(row=>row.id===task.id);if(current)await services.business.command({type:'uncompleteTask',id:current.id,expected:current})})}}>{services.language.legacyText('tsk_uncomplete')}</button>}<button type="button" role="menuitem" onClick={()=>{requestClose();remove(task)}}>{services.language.legacyText('tsk_del')}</button></div>
+      <div className="legacy-context-group legacy-menu-actions">{!!task.isFinished&&<button type="button" role="menuitem" onClick={()=>{requestClose();void queue(async()=>{const current=services.business.getSnapshot().tasks.find(row=>row.id===task.id);if(current)await services.business.command({type:'uncompleteTask',id:current.id,expected:current})})}}>{services.language.legacyText('tsk_uncomplete')}</button>}<button type="button" role="menuitem" onClick={()=>requestClose(()=>trash(task))}>{text.trashMove}</button><button type="button" role="menuitem" onClick={()=>{requestClose();remove(task)}}>{services.language.legacyText('tsk_del')}</button></div></>}
     </div>
   </div>, document.body);
 }
