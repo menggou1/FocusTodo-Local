@@ -1,7 +1,7 @@
 @font-face{font-family:DINCond-Black;src:url('../../public/font/DINCond-Black.otf') format('opentype');font-display:swap}
 .legacy-forest{display:flex;gap:12px;margin:16px 20px;height:447px;min-width:668px;position:relative}
 .legacy-forest .domain-forest-scene{flex:none;width:380px;height:447px;max-height:none;margin:0;background-color:#b5dafa;background-size:cover;background-position:center;border-radius:12px;position:relative;overflow:hidden}
-.legacy-forest .domain-tree{position:absolute;left:50%;transform:translateX(-50%);height:auto;object-fit:contain;top:auto;max-height:none}
+.forest-tree-art{position:absolute;left:50%;bottom:16%;transform:translateX(-50%);height:auto;object-fit:contain;top:auto;max-height:none;pointer-events:none}
 .legacy-forest-user{position:absolute;top:32px;left:0;width:148px;height:44px;border-radius:0 25px 25px 0;background:#d7e9ff;display:flex;align-items:center;padding:0 5px 0 8px;z-index:3}
 .legacy-forest-user>div{flex:1;margin:0 8px 4px 0}.legacy-forest-user strong{font:16px DINCond-Black;color:#3fa94b;display:block;margin:4px 0 0 2px}.legacy-forest-user>img{width:36px;height:36px;border:1px solid #fff;border-radius:50%;object-fit:cover}
 .legacy-forest-exp{position:relative;background:#fff;height:14px;border:1px solid #fff;border-radius:7px;overflow:hidden}.legacy-forest-exp i{height:100%;display:block;background:#ffcf23}.legacy-forest-exp span{position:absolute;inset:0;font:10px/12px DINCond;text-align:center;color:#d69c00;white-space:nowrap}
@@ -68,3 +68,27 @@
  .legacy-forest-drawer{width:100%;height:390px;top:auto;bottom:0;z-index:6;transform:none;opacity:0;transition:opacity .2s ease}
  .legacy-forest-drawer[data-visible=true]{transform:none;opacity:1}
 }
+
+.forest-current-tree{border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:3px}
+.forest-current-tree:hover{text-decoration:underline}
+.forest-current-tree:focus-visible,.forest-tree-guide button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
+.forest-tree-guide[open]{width:648px;display:flex;flex-direction:column;overflow:hidden}
+.forest-tree-guide>header,.forest-tree-guide>footer{flex:none}
+.forest-tree-guide>footer{padding-top:10px;gap:8px;flex-wrap:wrap}
+.forest-tree-guide-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;font:13px/1.5 var(--workspace-font)}
+.forest-tree-guide-scroll>p{margin:0 0 10px}
+.forest-tree-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,46%),1fr));gap:8px;list-style:none;margin:0;padding:3px}
+.forest-tree-guide-grid button{width:100%;height:100%;padding:0 5px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid var(--workspace-line);background:var(--workspace-panel);border-radius:8px;color:var(--workspace-text);cursor:pointer}
+.forest-tree-guide-grid button:hover{background:var(--workspace-selected)}
+.forest-tree-guide-grid [aria-current=true]{border-color:var(--workspace-accent)}
+.forest-tree-guide-grid small{color:var(--workspace-text)}
+.forest-tree-guide-tile,.forest-tree-guide-stage{display:block;position:relative;aspect-ratio:380/447;width:100%;overflow:hidden;background:var(--workspace-bg);border-radius:8px}
+.forest-tree-guide-tile{aspect-ratio:1}
+.forest-tree-guide-stage{width:min(100%,380px);margin:8px auto 0}
+:root[data-theme=dark] .forest-tree-guide :is(.forest-tree-guide-stage,.forest-tree-guide-tile){background:#56645d}
+.forest-tree-guide-stage[data-enlarged] .forest-tree-art{transform:translateX(-50%) scale(var(--tree-preview-zoom));transform-origin:50% 100%}
+.forest-tree-guide-detail-head,.forest-tree-guide-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.forest-tree-guide-detail-head h3{margin:0 0 4px;font-size:16px}
+.forest-tree-guide-detail-head span{color:var(--workspace-text)}
+.forest-tree-guide-controls button{padding:5px 8px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);cursor:pointer}
+.forest-tree-guide-controls [aria-disabled=true]{opacity:.55;cursor:default}

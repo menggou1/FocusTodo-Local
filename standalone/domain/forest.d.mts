@@ -5,6 +5,8 @@ export const forestStageModes: readonly ['auto','1','2','3','4'];
 export type ForestStageMode = typeof forestStageModes[number];
 export function forestBackgroundStage(level: number, mode: ForestStageMode): number;
 export const forestRules:{levels:readonly number[];singleLimit:number;pendingLimit:number;makeupPrice:number;loginBase:number;loginBonusCap:number};
+export const forestTrees: readonly Readonly<{level:number;threshold:number;asset:string;sourceWidth:number;sourceHeight:number;widthPercent:number}>[];
+export function hasRecordedMaximumTree(state: unknown, now:number):boolean;
 export const day:number;
 export function localDay(time:number|Date,offset?:number):string;
 export function streak(dates:Set<string>,end:string):number;

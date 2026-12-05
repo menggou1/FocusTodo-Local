@@ -54,6 +54,10 @@ Enable Focus Forest in Settings → General and open it from the top bar. Focus 
 
 ![Forest](../guide-images/forest.png)
 
+### Browse the Tree guide
+
+Open “Tree guide” in Focus Forest for all twelve original tree appearances and sunlight thresholds. Select the level readout in the forest to open the current tree. In the detail screen you can enlarge the tree, step between levels or return to the guide. A recorded medal purchase matching the current threshold can establish that you previously reached the maximum. Other past levels are marked unknown. Previewing a tree leaves your forest and sunlight intact.
+
 ### Download a focus card or statistics CSV
 
 Open Reports, then choose “Focus keepsake card” or “Export focus statistics CSV.” Select a year, month or inclusive custom date range and optionally a list. The landscape and portrait previews let you show your nickname, avatar, list name and dates separately. The available forest ledger cannot reproduce past artwork. “Download PNG” saves the preview.
