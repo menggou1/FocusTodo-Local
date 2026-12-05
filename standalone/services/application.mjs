@@ -1,4 +1,4 @@
-import { createPresetJournal } from './preset-journal.mjs';
+import { createPresetJournal, presetJournalKey } from './preset-journal.mjs';
 import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
@@ -39,7 +39,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const core = createTimerCore({ translate }), codec = createBackupCodec({ compression, translate });
     const themeFactory = createThemeJournal({ now, random, translate });
     let timer, data, settings, business, audio, reminders, ready = false, disposed = false, halted = false, poll;
-    let lastWallpaperCheck = null;
+    let lastWallpaperCheck = null, imageStageRevision = 0;
+    const imageHealthListeners = new Set();
     const refreshWallpaper = () => {
         if (disposed || halted || !ready || data.maintenance || !settings.getSnapshot().externalNetwork) return;
         const time = now();
@@ -60,6 +61,10 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         now, randomUUID, appVersion: appVersion || releases.version, encodeBase64, locks, channel, saveBackup, translate, fault,
         recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
         emit(type, detail) {
+            if (['image-stage-changed','maintenance','versionchange','blocked','invalidated'].includes(type)) {
+                imageStageRevision++;
+                for (const listener of imageHealthListeners) listener();
+            }
             if (type === 'maintenance' || type === 'versionchange' || type === 'blocked') audio?.suspend();
             if (['versionchange','blocked','invalidated'].includes(type)) { halted = true; cancel(poll); network?.cancel(); }
             if (ready && !data.maintenance && ['timer-changed','tasks-changed','calendar-changed','settings-changed'].includes(type)) Promise.resolve().then(refresh).catch(report);
@@ -130,13 +135,15 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         poll = schedule(polling, 1000); poll?.unref?.();
     } catch (error) { dispose(); throw error; }
     const captureImages = () => captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
-        () => disposed || halted || data.maintenance);
+        () => disposed || halted || data.maintenance || storage.getItem(presetJournalKey) !== null);
     const yieldTurn = () => new Promise(resolve => schedule(resolve, 0));
     const scanImages = (snapshot, signal, onReadable) => inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn, onReadable });
     const imageStage = createImageStage({
         indexedDB, name: databaseName + '-image-stage', crypto: backupCrypto,
         protectSource: data.themeStorageOperation, capture: captureImages, scan: scanImages,
     });
+    const imageStorageKeys = new Set(['Portrait', presetJournalKey, themeFactory.JOURNAL_KEY, ...Object.values(themeFactory.KEYS)]
+        .map(key => storagePrefix + key));
     const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate });
     async function inspectImport(input) {
         const t = (zh, en) => language.locale.startsWith('zh') ? zh : en;
@@ -169,10 +176,37 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         async inspectStoredImages(signal) {
             await yieldTurn();
             signal?.throwIfAborted();
-            return scanImages(captureImages(), signal);
+            const source = captureImages();
+            const revision = imageStageRevision, readable = [];
+            const inventory = await scanImages(source, signal, ref => { readable.push(ref); });
+            const stage = await imageStage.inspect(inventory, readable, signal);
+            signal.throwIfAborted();
+            let current;
+            try { current = captureImages(); } catch { /* A write or recovery is in progress. */ }
+            invariant(current && revision === imageStageRevision &&
+                Object.keys(source).every(key => current[key] === source[key]),
+                'Images changed during the check', 'image-health-stale');
+            const {references, knownThemes, ...summary} = inventory;
+            return {...summary, stage};
         },
-        prepareImageStage: imageStage.prepare,
-        clearImageStage: imageStage.clear,
+        isImageHealthStorageKey: key => key === null || imageStorageKeys.has(key),
+        subscribeImageHealth(listener) {
+            imageHealthListeners.add(listener);
+            return () => { imageHealthListeners.delete(listener); };
+        },
+        async prepareImageStage(signal) {
+            const {preview, commit} = await imageStage.prepare(signal);
+            return {preview, async commit(signal, available) {
+                const result = await commit(signal, available);
+                if (result === 'created') data.changed('image-stage');
+                return result;
+            }};
+        },
+        async clearImageStage(signal) {
+            const result = await imageStage.clear(signal);
+            if (result === 'cleared') data.changed('image-stage');
+            return result;
+        },
         repository: data, timer, settings, presets, language, business, themes, wallpaper, network, notifications, reminders, release, audio, forest,
         calendar: Object.freeze({ layoutEvents, deadlineInSevenDays: (value = now()) => deadlineInSevenDays(value),
             events(start, end) {

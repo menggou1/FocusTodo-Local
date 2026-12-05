@@ -747,6 +747,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         else if (message.type === 'achievements') emit('achievements-changed');
         else if (message.type === 'tasks') emit('tasks-changed');
         else if (message.type === 'settings') emit('settings-changed');
+        else if (message.type === 'image-stage') emit('image-stage-changed');
         else emit('timer-changed', { records: message.records || [] });
     };
     let ready;

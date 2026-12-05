@@ -120,6 +120,13 @@ export interface AudioService {
     previewWhiteNoiseVolume(value: number | null): void;
     suspend(): void; resume(): void; dispose(): void;
 }
+export type LocalImageKind = 'avatar'|'avatarOriginal'|'wallpaper'|'wallpaperOriginal'|'thumbnail';
+export type LocalImageReference = {kind: LocalImageKind; themeId: string|null};
+export type ImageStageHealth =
+    | {state: 'empty'|'unavailable'|'damaged'|'limited'}
+    | {state: 'checked'; unlinked: number; results: (LocalImageReference & {
+        state: 'matching'|'changed'|'missingSource'|'unknownSource'|'sourceOnly'|'missingCopy'|'damagedCopy';
+    })[]};
 export interface CoreServices {
     readonly presets: {
         subscribe(listener: () => void): () => void;
@@ -139,16 +146,20 @@ export interface CoreServices {
         preview: {refs:number; unique:number; bytes:number; reserve:number; skipped:number; excluded:number; libraryUnknown:boolean; missingActive:boolean};
         commit(signal: AbortSignal, available: number | null): Promise<'created'|'reused'>;
     }>;
+    isImageHealthStorageKey(key: string|null): boolean;
+    subscribeImageHealth(listener: () => void): () => void;
     inspectStoredImages(signal: AbortSignal): Promise<{
         bytes: {avatar: number | null; wallpapers: number | null};
-        counts: Record<'avatar'|'avatarOriginal'|'wallpaper'|'wallpaperOriginal'|'thumbnail',
+        counts: Record<LocalImageKind,
             {readable:number;damaged:number;unclassified:number}>;
         libraryState: 'readable'|'damaged'|'unclassified';
-        activeState: 'builtin'|'present'|'missing'|'unclassified';
+        activeState: 'builtin'|'present'|'missing'|'damaged'|'unclassified';
         excludedEntries: number;
         unscannedEntries: number;
         duplicateGroups: number;
         duplicateEntries: number;
+        duplicateDetails: LocalImageReference[][];
+        stage: ImageStageHealth;
     }>;
     inspectLocalRecords(): Promise<{schema:number;counts:Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro',number>}>;
     readonly repository: DataRepository;

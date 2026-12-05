@@ -2,13 +2,14 @@ import {useEffect,useState} from 'react';
 import {useWorkspace} from './Context';
 import {Dialog} from './Dialog';
 import {ImageStage} from './ImageStage';
-import type {CoreServices} from '../../services/core.mjs';
+import type {CoreServices, LocalImageReference} from '../../services/core.mjs';
 
 type Estimate =
   | {state:'pending'|'unavailable'|'failed'}
   | {state:'reported';usage:number|null;quota:number|null};
 
 type Images = Awaited<ReturnType<CoreServices['inspectStoredImages']>>;
+type Health = Images|'pending'|'failed'|'stale';
 export const storageHealthLabel = ['迁移前空间预检 · 本地图片完整性','Migration storage check · Local image integrity'] as const;
 
 const bytes = (value?:number) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
@@ -18,15 +19,30 @@ export function MigrationStorageCheck({close}:{close():void}) {
   const locale=services.language.locale;
   const t=(zh:string,en:string)=>locale.startsWith('zh')?zh:en;
   const [attempt,setAttempt]=useState(0);
-  const [health,setHealth]=useState<Images|'pending'|'failed'>('pending');
+  const [health,setHealth]=useState<Health>('pending');
   const images=typeof health==='object'?health:null;
 
   useEffect(()=>{
     const controller=new AbortController();
+    const invalidate=()=>{
+      controller.abort();
+      setHealth(current=>current==='failed'?current:'stale');
+    };
+    const changed=(event:StorageEvent)=>{
+      if(event.storageArea===localStorage&&services.isImageHealthStorageKey(event.key))invalidate();
+    };
+    const unsubscribe=services.subscribeImageHealth(invalidate);
+    window.addEventListener('storage',changed);
     void services.inspectStoredImages(controller.signal).then(result=>{
       if(!controller.signal.aborted)setHealth(result);
-    },()=>{if(!controller.signal.aborted)setHealth('failed')});
-    return()=>controller.abort();
+    },error=>{
+      if(!controller.signal.aborted)setHealth(error?.code==='image-health-stale'?'stale':'failed');
+    });
+    return()=>{
+      controller.abort();
+      unsubscribe();
+      window.removeEventListener('storage',changed);
+    };
   },[services,attempt]);
   const [estimate,setEstimate]=useState<Estimate>({state:'pending'});
 
@@ -93,8 +109,9 @@ export function MigrationStorageCheck({close}:{close():void}) {
   </>}</Dialog>;
 }
 
-function ImageHealth({health,t}:{health:Images|'pending'|'failed';t:(zh:string,en:string)=>string}) {
+function ImageHealth({health,t}:{health:Health;t:(zh:string,en:string)=>string}) {
   if(health==='pending')return <p role="status">{t('正在检查本地图片…','Checking local images…')}</p>;
+  if(health==='stale')return <p role="status">{t('检查期间或之后图片来源已变化，请重新检查。','Images changed during or after this check. Check again for current results.')}</p>;
   if(health==='failed')return <p role="status">{t('无法读取一致的图片设置。请在数据维护结束后重试。','Could not read a consistent image inventory. Retry when data maintenance has finished.')}</p>;
   const labels={
     avatar:t('头像','Avatar'),
@@ -107,6 +124,7 @@ function ImageHealth({health,t}:{health:Images|'pending'|'failed';t:(zh:string,e
     builtin:t('内置或默认主题','Built-in or default theme'),
     present:t('找到当前主题图片条目','Active theme image entry found'),
     missing:t('当前主题缺少本地图片','Active theme image is missing'),
+    damaged:t('当前主题的本地图片损坏','Active theme local image is damaged'),
     unclassified:t('无法确认当前主题引用','Active theme reference could not be verified'),
   };
   return <>
@@ -126,7 +144,56 @@ function ImageHealth({health,t}:{health:Images|'pending'|'failed';t:(zh:string,e
     <p>{active[health.activeState]}</p>
     <p>{t('可读图片中内容完全相同的组数：','Same-byte groups among readable images: ')}{health.duplicateGroups}
       {t('，涉及图片数：',' · entries: ')}{health.duplicateEntries}{t('。共享内容和未使用的库图片仍可能需要保留。','. Shared content and inactive library images may still be needed.')}</p>
+    {health.duplicateDetails.length>0&&<details className="image-health-details">
+      <summary>{t('查看同字节组','View same-byte groups')}</summary>
+      <ol>{health.duplicateDetails.map((members,index)=><li key={index}>
+        {members.map((ref,i)=><div key={i}>{referenceName(ref,labels)}</div>)}
+      </li>)}</ol>
+      <p>{t('只按保存的字节分组。同一画面的不同编码可能分在不同组。','Groups compare stored bytes. Different encodings of the same picture may be in different groups.')}</p>
+    </details>}
+    <StageHealth stage={health.stage} labels={labels} t={t}/>
     {(health.excludedEntries>0||health.unscannedEntries>0)&&<p>{t('未检查的库条目：','Unchecked library entries: ')}{health.excludedEntries+health.unscannedEntries}</p>}
     <p>{t('旧图缺少可选原图或缩略图属于正常情况。检查限于本地头像和自定义壁纸的受支持格式，并受大小与解码时限约束。其他格式、远程图片、Bing 缓存内容和未来资源表均未验证。结果不会验证来源，也不会修改任何数据。','Older images may lack optional originals or thumbnails. The check covers supported local avatars and custom wallpapers within size and decoding limits. Other formats, remote images, Bing cache contents and future resource tables are outside this check. It verifies readability, without authenticating provenance or changing data.')}</p>
   </>;
+}
+
+function referenceName(ref:LocalImageReference,labels:Record<LocalImageReference['kind'],string>) {
+  return ref.themeId ? labels[ref.kind]+' · '+ref.themeId : labels[ref.kind];
+}
+
+function StageHealth({stage,labels,t}:{stage:Images['stage'];labels:Record<LocalImageReference['kind'],string>;t:(zh:string,en:string)=>string}) {
+  const messages={
+    empty:t('尚无暂存副本。','No staged copy exists.'),
+    unavailable:t('当前环境无法核验暂存副本。','The staged copy could not be verified in this browser.'),
+    damaged:t('暂存清单格式损坏或无法识别。','The staging manifest is damaged or unrecognized.'),
+    limited:t('暂存清单超过检查上限。','The staging manifest exceeds this check’s limits.'),
+  };
+  const states={
+    matching:t('与当前来源一致','Matches current source'),
+    changed:t('与当前来源字节不同','Different bytes from current source'),
+    missingSource:t('当前来源确实缺失','Current source is missing'),
+    unknownSource:t('当前来源无法核验','Current source could not be verified'),
+    sourceOnly:t('当前来源未暂存','Current source has no staged reference'),
+    missingCopy:t('暂存引用缺少副本','Staged reference has no copy'),
+    damagedCopy:t('暂存副本校验失败','Staged copy failed verification'),
+  };
+  return <section className="image-stage-health" aria-label={t('暂存副本核对','Staged copy comparison')}>
+    <h3>{t('暂存副本核对','Staged copy comparison')}</h3>
+    <p>{t('将已识别的图片角色与暂存清单逐项核对。应用仍使用当前来源，暂存只供试运行。','Compares recognized image roles with the staging manifest. The app uses the current source. Staging is a trial copy.')}</p>
+    {stage.state!=='checked'?<p role="status">{messages[stage.state]}</p>:<>
+      <table className="legacy-backup-analysis">
+        <caption>{t('按图片引用统计','Counts by image reference')}</caption>
+        <tbody>{(Object.keys(states) as (keyof typeof states)[]).map(state=><tr key={state}>
+          <th scope="row">{states[state]}</th><td>{stage.results.filter(ref=>ref.state===state).length}</td>
+        </tr>)}</tbody>
+      </table>
+      {stage.unlinked>0&&<p>{t('暂存清单未引用的副本：','Copies without a reference in the staging manifest: ')}{stage.unlinked}</p>}
+      {stage.results.some(ref=>ref.state!=='matching')&&<details className="image-health-details">
+        <summary>{t('查看差异和未核验的引用','View differences and unverified references')}</summary>
+        <ul>{stage.results.filter(ref=>ref.state!=='matching').map(ref=><li key={ref.kind+'/'+ref.themeId}>
+          <strong>{referenceName(ref,labels)}</strong><div>{states[ref.state]}</div>
+        </li>)}</ul>
+      </details>}
+    </>}
+  </section>;
 }

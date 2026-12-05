@@ -334,3 +334,9 @@
 .task-trash-batch-entries li{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:6px 0;overflow-wrap:anywhere}
 .task-trash-batch-entries li+li{border-top:1px solid var(--legacy-setting-split)}
 .task-trash-batch-entries small{color:var(--workspace-text)}
+
+.image-health-details{margin:8px 0;overflow-wrap:anywhere}
+.image-health-details summary{cursor:pointer}
+.image-health-details :is(ol,ul){padding-inline-start:24px}
+.image-health-details li+li{margin-top:6px}
+.image-stage-health h3{font-size:inherit;margin:14px 0 4px}

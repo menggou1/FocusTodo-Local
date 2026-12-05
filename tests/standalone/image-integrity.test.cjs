@@ -32,6 +32,7 @@ test('checks known images and embedded source bytes without treating missing opt
         custom_old:{dataUrl:alternate},
         custom_render:{dataUrl:png,thumbnail:'data:image/png;base64,bad!'},
         retained_unknown:{dataUrl:png},
+        custom_cached:{dataUrl:png,type:'bing'},
         __bing_daily__:{dataUrl:png},
     })});
     assert.equal(result.activeState,'present');
@@ -41,6 +42,9 @@ test('checks known images and embedded source bytes without treating missing opt
     assert.equal(result.counts.thumbnail.damaged,1);
     assert.equal(result.duplicateGroups,1);
     assert.equal(result.duplicateEntries,3);
+    assert.deepEqual(result.duplicateDetails, [[
+        {kind:'avatarOriginal',themeId:null},{kind:'wallpaper',themeId:'custom_old'},{kind:'wallpaper',themeId:'custom_render'},
+    ]]);
     assert.equal(result.excludedEntries,1);
     const bytes=Buffer.from(portrait.split(',')[1],'base64');
     bytes[bytes.indexOf('foCA')+6]^=1;
@@ -51,6 +55,10 @@ test('checks known images and embedded source bytes without treating missing opt
 
 test('missing active target, malformed storage, unknown types, and caps have distinct results', async () => {
     assert.equal((await check({active:'custom_missing'})).activeState,'missing');
+    for(const [dataUrl,state] of [[null,'damaged'],['bad','damaged'],['https://example.invalid/sample','unclassified']]){
+        const active=await check({active:'custom_sample',library:table({custom_sample:{dataUrl}})});
+        assert.equal(active.activeState,state);
+    }
     const malformed=await check({active:'custom_missing',library:'{'});
     assert.equal(malformed.libraryState,'damaged');
     assert.equal(malformed.activeState,'unclassified');
@@ -73,4 +81,19 @@ test('missing active target, malformed storage, unknown types, and caps have dis
     assert.equal(many.unscannedEntries,4);
     const controller = new AbortController();
     await assert.rejects(check({portrait:png},{signal:controller.signal,yieldTurn:async()=>controller.abort()}), {name:'AbortError'});
+});
+
+test('different encodings with equal lengths stay separate and limits retain reference identities',async()=>{
+    const a=Buffer.from(raw,'base64'), b=Buffer.from(raw,'base64');
+    a[a.length-1]^=1;
+    b[b.length-1]^=2;
+    const url=bytes=>'data:image/png;base64,'+bytes.toString('base64');
+    const oversized=Buffer.from(raw,'base64');
+    oversized.writeUInt32BE(8193,16);
+    const result=await check({portrait:url(a),library:table({
+        custom_equalLength:{dataUrl:url(b),thumbnail:url(a),originalDataUrl:url(oversized)},
+    })});
+    assert.equal(result.duplicateGroups,1);
+    assert.deepEqual(result.duplicateDetails, [[{kind:'avatar',themeId:null},{kind:'thumbnail',themeId:'custom_equalLength'}]]);
+    assert(result.references.some(row=>row.kind==='wallpaperOriginal'&&row.themeId==='custom_equalLength'&&row.state==='unclassified'));
 });

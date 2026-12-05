@@ -1,3 +1,5 @@
+import { customImageThemeId, imageKinds } from './image-integrity.mjs';
+
 // The application never reads its avatars or wallpapers from this trial store.
 const storeName = 'snapshots';
 const copyKey = 'verified';
@@ -68,6 +70,65 @@ async function sameCopy(existing, expected, contents, signal) {
         signal.throwIfAborted();
     }
     return true;
+}
+
+const referenceKey = ({kind, themeId}) => kind + '/' + (themeId ?? '');
+const isDigest = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const digestHex = async (crypto, bytes, signal) => Array.from(
+    new Uint8Array(await untilAbort(crypto.subtle.digest('SHA-256', bytes), signal)),
+    byte => byte.toString(16).padStart(2, '0')).join('');
+
+async function compareStage(copy, inventory, readable, crypto, signal) {
+    if (copy === undefined) return {state:'empty'};
+    if (copy?.version !== 1 || !Array.isArray(copy.refs) || !Array.isArray(copy.resources)) return {state:'damaged'};
+    if (copy.refs.length > 64 || copy.resources.length > 64) return {state:'limited'};
+    const blobs = new Map(), refs = new Set();
+    let total = 0;
+    for (const row of copy.resources) {
+        if (!isDigest(row?.digest) || blobs.has(row.digest) || !(row.blob instanceof Blob)) return {state:'damaged'};
+        total += row.blob.size;
+        if (total > 10 * 1024 * 1024) return {state:'limited'};
+        blobs.set(row.digest, row.blob);
+    }
+    for (const ref of copy.refs) {
+        if (!imageKinds.includes(ref?.kind) || !isDigest(ref.digest) ||
+            (ref.kind.startsWith('avatar') ? ref.themeId !== null :
+                typeof ref.themeId !== 'string' || ref.themeId.length > 256 || !customImageThemeId(ref.themeId))) return {state:'damaged'};
+        const key = referenceKey(ref);
+        if (refs.has(key)) return {state:'damaged'};
+        refs.add(key);
+    }
+    if (!crypto?.subtle) return {state:'unavailable'};
+    const classifications = Object.fromEntries(inventory.references.map(ref => [referenceKey(ref), ref.state]));
+    const knownThemes = new Set(inventory.knownThemes);
+    const source = new Map(readable.map(ref => [referenceKey(ref), ref.bytes]));
+    const results = [];
+    // Hash each staged Blob once. Keep its bytes only long enough to compare all
+    // refs of that digest; a valid shared Blob may serve several distinct roles.
+    const byDigest = new Map();
+    for (const ref of copy.refs) {
+        const members = byDigest.get(ref.digest) ?? [];
+        members.push(ref);
+        byDigest.set(ref.digest, members);
+    }
+    for (const [digest, members] of byDigest) {
+        signal.throwIfAborted();
+        const blob = blobs.get(digest);
+        const bytes = blob ? new Uint8Array(await untilAbort(blob.arrayBuffer(), signal)) : null;
+        const intact = bytes && await digestHex(crypto, bytes, signal) === digest;
+        for (const ref of members) {
+            const key = referenceKey(ref), canonical = source.get(key);
+            const absent = classifications[key] === 'absent' || (ref.themeId !== null &&
+                inventory.libraryState === 'readable' && !inventory.unscannedEntries && !knownThemes.has(ref.themeId));
+            const state = !blob ? 'missingCopy' : !intact ? 'damagedCopy' :
+                canonical ? (sameBytes(bytes, canonical) ? 'matching' : 'changed') : absent ? 'missingSource' : 'unknownSource';
+            results.push({kind:ref.kind, themeId:ref.themeId, state});
+        }
+    }
+    for (const ref of readable) {
+        if (!refs.has(referenceKey(ref))) results.push({kind:ref.kind, themeId:ref.themeId, state:'sourceOnly'});
+    }
+    return {state:'checked', results, unlinked: [...blobs.keys()].filter(digest => !byDigest.has(digest)).length};
 }
 
 function replaceVerified(db, expected, contents, checkSource, signal) {
@@ -171,8 +232,7 @@ export function createImageStage({indexedDB, name, crypto, protectSource, captur
         const contents = new Map(), refs = [];
         const inventory = await scan(source, signal, async ({kind, themeId, bytes, mime}) => {
             if (themeId?.length > 256) return;
-            const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
-                n => n.toString(16).padStart(2, '0')).join('');
+            const digest = await digestHex(crypto, bytes, signal);
             const existing = contents.get(digest);
             if (existing && !sameBytes(bytes, existing)) throw stageError('verification');
             if (!existing) contents.set(digest, bytes);
@@ -230,5 +290,19 @@ export function createImageStage({indexedDB, name, crypto, protectSource, captur
             finally { db.close(); }
         });
     }
-    return {prepare, clear};
+    async function inspect(inventory, readable, signal) {
+        if (typeof indexedDB.databases !== 'function') return {state:'unavailable'};
+        const budget = AbortSignal.any([signal, AbortSignal.timeout(transactionLimit)]);
+        let db;
+        try {
+            db = await openStage(indexedDB, name, budget, false);
+            if (!db) return {state:'empty'};
+            const copy = await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)), budget);
+            return await compareStage(copy, inventory, readable, crypto, budget);
+        } catch {
+            signal.throwIfAborted();
+            return {state:'unavailable'};
+        } finally { db?.close(); }
+    }
+    return {prepare, clear, inspect};
 }

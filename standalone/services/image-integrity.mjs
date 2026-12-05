@@ -4,8 +4,8 @@ const encodedLimit = 4 * 1024 * 1024;
 const entryLimit = 64;
 const libraryEntryLimit = 128;
 const pixelLimit = 16 * 1024 * 1024;
-const kinds = ['avatar', 'avatarOriginal', 'wallpaper', 'wallpaperOriginal', 'thumbnail'];
-const customId = id => /^custom_[\w-]+$/.test(id);
+export const imageKinds = ['avatar', 'avatarOriginal', 'wallpaper', 'wallpaperOriginal', 'thumbnail'];
+export const customImageThemeId = id => /^custom_[\w-]+$/.test(id);
 const bingId = '__bing_daily__';
 const classic = new Set(['Leaf','Ocean','Sea','Trees','StarrySky','Desert','Forest','Mountain','Beach','City','Lake']);
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -125,9 +125,9 @@ async function checkRaster(image, decode, signal) {
 }
 
 export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn = () => Promise.resolve(), clock = () => performance.now(), onReadable } = {}) {
-    const counts = Object.fromEntries(kinds.map(kind => [kind, { readable: 0, damaged: 0, unclassified: 0 }]));
+    const counts = Object.fromEntries(imageKinds.map(kind => [kind, { readable: 0, damaged: 0, unclassified: 0 }]));
     const bytes = { avatar: 0, wallpapers: 0 };
-    const shared = new Map();
+    const shared = new Map(), references = [], knownThemes = [];
     let library = snapshot.library === null ? {} : null, libraryState = 'readable', excludedEntries = 0;
     const active = snapshot.active || snapshot.theme;
     if (snapshot.library?.length > encodedLimit) libraryState = 'unclassified';
@@ -137,18 +137,26 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
     }
     let checked = 0, unscannedEntries = 0;
     const deadline = clock() + 8000;
+    const note = (kind, themeId, state) => { references.push({kind, themeId, state}); };
     async function check(kind, image, themeId = null, eligible = true) {
         signal?.throwIfAborted();
-        if (++checked > entryLimit || clock() >= deadline) { counts[kind].unclassified++; return; }
+        if (++checked > entryLimit || clock() >= deadline) {
+            counts[kind].unclassified++;
+            if (eligible) note(kind, themeId, 'unclassified');
+            return;
+        }
         await yieldTurn();
         signal?.throwIfAborted();
         const state = await checkRaster(image, decode, signal);
         signal?.throwIfAborted();
         counts[kind][state]++;
-        if (state === 'readable') {
+        if (eligible) note(kind, themeId, state);
+        if (eligible && state === 'readable') {
             const key = image.key ?? binaryString(image.bytes);
-            shared.set(key, (shared.get(key) || 0) + 1);
-            if (eligible && onReadable) await onReadable({kind, themeId, bytes: image.bytes, mime: image.mime});
+            const members = shared.get(key) ?? [];
+            members.push({kind, themeId});
+            shared.set(key, members);
+            if (onReadable) await onReadable({kind, themeId, bytes: image.bytes, mime: image.mime});
         }
     }
     const measure = (value, previous) => {
@@ -162,33 +170,50 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
         if (portrait.mime === 'image/png' && counts.avatar.readable) {
             const source = avatarOriginal(portrait.bytes);
             if (source) await check('avatarOriginal', source);
-        }
+            else note('avatarOriginal', null, 'absent');
+        } else note('avatarOriginal', null, counts.avatar.readable ? 'absent' : 'unclassified');
+    } else {
+        note('avatar', null, 'absent');
+        note('avatarOriginal', null, 'absent');
     }
-    const recognizedActive = active && (customId(active) || active === bingId);
+    const recognizedActive = active && (customImageThemeId(active) || active === bingId);
     let activeState = !active || classic.has(active) ? 'builtin' : 'unclassified';
     if (recognizedActive && library) {
-        const row = Object.hasOwn(library, active) ? library[active] : null;
-        activeState = record(row) && typeof row.dataUrl === 'string' && row.dataUrl.length > 0 ? 'present' : 'missing';
+        const row = library[active];
+        if (!Object.hasOwn(library, active) || record(row) && !Object.hasOwn(row, 'dataUrl')) activeState = 'missing';
+        else activeState = record(row) && typeof row.dataUrl === 'string' && row.dataUrl.length ? 'present' : 'damaged';
     }
     if (library) {
         const ids = Object.keys(library);
         unscannedEntries = Math.max(0, ids.length - libraryEntryLimit);
         for (const id of ids.slice(0, libraryEntryLimit)) {
-            if (!customId(id) && id !== bingId) { excludedEntries++; continue; }
-            const row = library[id];
+            if (!customImageThemeId(id) && id !== bingId) { excludedEntries++; continue; }
+            const row = library[id], eligible = id !== bingId && record(row) && row.type !== 'bing' && id.length <= 256;
+            if (id !== bingId) knownThemes.push(id);
             for (const [kind, field] of Object.entries(variants)) {
                 const value = record(row) ? row[field] : undefined;
-                if (value === undefined && field !== 'dataUrl') continue;
+                if (value === undefined && field !== 'dataUrl') {
+                    if (eligible) note(kind, id, 'absent');
+                    continue;
+                }
                 bytes.wallpapers = measure(value, bytes.wallpapers);
                 if (id === bingId) continue;
-                if (checked >= entryLimit) counts[kind].unclassified++;
-                else await check(kind, parseImage(value), id, row?.type !== 'bing');
+                if (checked >= entryLimit) {
+                    counts[kind].unclassified++;
+                    if (eligible) note(kind, id, 'unclassified');
+                } else await check(kind, parseImage(value), id, eligible);
             }
         }
     }
+    if (activeState === 'present' && active !== bingId && recognizedActive) {
+        const checkedActive = references.find(ref => ref.kind === 'wallpaper' && ref.themeId === active);
+        if (checkedActive?.state === 'damaged') activeState = 'damaged';
+        else if (checkedActive?.state !== 'readable') activeState = 'unclassified';
+    }
     if (!library || unscannedEntries) bytes.wallpapers = null;
-    const duplicates = [...shared.values()].filter(count => count > 1);
+    const duplicates = [...shared.values()].filter(members => members.length > 1);
     return { bytes, counts, libraryState, activeState, excludedEntries, unscannedEntries,
         cachedBing: !!library && Object.hasOwn(library, bingId),
-        duplicateGroups: duplicates.length, duplicateEntries: duplicates.reduce((total, count) => total + count, 0) };
+        duplicateGroups: duplicates.length, duplicateEntries: duplicates.reduce((total, members) => total + members.length, 0),
+        duplicateDetails: duplicates, references, knownThemes };
 }

@@ -9,7 +9,7 @@ async function fixture() {
     const indexedDB = new IDBFactory();
     const source = {value:'initial', reads:0, changeAt:Infinity, blocked:false};
     let tail=Promise.resolve();
-    const {prepare,clear}=createImageStage({
+    const {prepare,clear,inspect}=createImageStage({
         indexedDB, name, crypto:globalThis.crypto,
         protectSource:body=>{
             const run=tail.then(async()=>{
@@ -43,7 +43,7 @@ async function fixture() {
             open.onerror=()=>reject(open.error);
         });
     }
-    return {prepare,clear,indexedDB,source,read};
+    return {prepare,clear,inspect,indexedDB,source,read};
 }
 
 test('image staging prepares without opening IndexedDB; quota and cancellation before confirm make no writes', async()=>{
@@ -126,4 +126,44 @@ test('the existing-only probe cannot persist a new database without the listing 
     indexedDB.databases=undefined;
     assert.equal(await clear(signal()),'empty');
     assert.deepEqual(await IDBFactory.prototype.databases.call(indexedDB),[]);
+});
+
+test('read-only staging comparison verifies bytes, known absent sources and unknown coverage',async()=>{
+    const {prepare,inspect,indexedDB,read}=await fixture();
+    const none={references:[],knownThemes:[],libraryState:'readable',unscannedEntries:0};
+    assert.deepEqual(await inspect(none,[],signal()),{state:'empty'});
+    assert.deepEqual(await indexedDB.databases(),[]);
+    await (await prepare(signal())).commit(signal(),null);
+    const avatar={kind:'avatar',themeId:null}, extra={kind:'thumbnail',themeId:'custom_sample'};
+    const scope={...none,references:[{...avatar,state:'readable'}]};
+    const usable=[{...avatar,bytes:new TextEncoder().encode('changed')},{...extra,bytes:new Uint8Array([5])}];
+    const original=await read();
+    const result=await inspect(scope,usable,signal());
+    assert.deepEqual(result.results.map(row=>row.state).sort(),['changed','missingSource','sourceOnly']);
+    assert.equal(result.unlinked,0);
+    assert.deepEqual((await inspect({...scope,unscannedEntries:1},usable,signal())).results.map(row=>row.state).sort(),
+        ['changed','sourceOnly','unknownSource']);
+    assert.deepEqual(await read(),original);
+    indexedDB.databases=undefined;
+    assert.deepEqual(await inspect(none,[],signal()),{state:'unavailable'});
+});
+
+test('inspection stops before reading staged content beyond its byte limit',async()=>{
+    const {prepare,read,inspect,indexedDB}=await fixture();
+    await (await prepare(signal())).commit(signal(),null);
+    const snapshot=await read();
+    snapshot.resources[0].blob=new Blob([new Uint8Array(10*1024*1024+1)]);
+    const db=await new Promise((resolve,reject)=>{
+        const q=indexedDB.open(name);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error);
+    });
+    try{
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction('snapshots','readwrite');
+            tx.objectStore('snapshots').put(snapshot,'verified');
+            tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+        });
+        const inventory={references:[],knownThemes:[],libraryState:'readable',unscannedEntries:0};
+        assert.deepEqual(await inspect(inventory,[],signal()),{state:'limited'});
+        assert.equal((await read()).resources[0].blob.size,10*1024*1024+1);
+    }finally{db.close()}
 });
