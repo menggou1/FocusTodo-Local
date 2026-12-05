@@ -54,6 +54,12 @@ Enable Focus Forest in Settings → General and open it from the top bar. Focus 
 
 ![Forest](../guide-images/forest.png)
 
+### Download a focus card or statistics CSV
+
+Open Reports, then choose “Focus keepsake card” or “Export focus statistics CSV.” Select a year, month or inclusive custom date range and optionally a list. The landscape and portrait previews let you show your nickname, avatar, list name and dates separately. The available forest ledger cannot reproduce past artwork. “Download PNG” saves the preview.
+
+CSV uses local calendar dates and elapsed seconds, with the time zone and UTC day boundaries included. It splits focus time at local midnight, follows each task’s current list and counts task completions with a retained completion date. A range without records exports headers only. Both files are generated locally and cannot restore app data.
+
 ## Settings and backups
 
 General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account holds the local name/avatar and backup controls; it does not provide account sync. About links to the repository and this guide.

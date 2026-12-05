@@ -1,16 +1,20 @@
 import { invariant } from '../services/errors.mjs';
 import { orderedProjects } from './project-order.mjs';
 export const visibleRecord = row => row && row.state !== -1 && Number.isFinite(row.interval) && row.interval > 0 && Number.isFinite(row.endDate) && row.endDate > 0;
+export function reportOverlap(row, start, end) {
+    if (row.endDate < start || row.endDate >= end + 28800000) return null;
+    // The legacy report uses elapsed overlap in [start, end), including across DST.
+    return Math.max(0, (Math.min(end, row.endDate) - Math.max(start, row.endDate - row.interval * 1000)) / 1000);
+}
+export const reportEquivalent = (row, seconds) => Math.min(seconds / row.pomodoroInterval, 1);
 export function aggregateRecords(records, start, end, tasks = []) {
     invariant(Number.isFinite(start) && Number.isFinite(end) && end > start, 'Invalid report range');
     let seconds = 0, count = 0; const byTask = Object.create(null), byProject = Object.create(null);
     const projects = new Map(tasks.map(row => [row.id, row.projectId]));
     for (const row of records.filter(visibleRecord)) {
-        // Legacy report intervals are [start, end); overlap is elapsed time,
-        // independent of wall-clock labels on DST days.
-        if (row.endDate < start || row.endDate >= end + 28800000) continue;
-        const amount = Math.max(0, (Math.min(end, row.endDate) - Math.max(start, row.endDate - row.interval * 1000)) / 1000);
-        seconds += amount; count += Math.min(amount / row.pomodoroInterval, 1);
+        const amount = reportOverlap(row, start, end);
+        if (amount === null) continue;
+        seconds += amount; count += reportEquivalent(row, amount);
         const task = row.taskId || 'null', project = projects.get(row.taskId) || 'null';
         if (amount) { byTask[task] = (byTask[task] || 0) + amount; byProject[project] = (byProject[project] || 0) + amount; }
     }
