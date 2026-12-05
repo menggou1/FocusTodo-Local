@@ -1,6 +1,7 @@
 /* Cold dialog fonts: geometry must wait for the actual face, not a timer. */
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {seed}=require('./ui-fixtures.cjs');
+const {repeatDeleteParity}=require('./repeat-delete-parity.cjs');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/font-readiness');
 (async()=>{
  fs.mkdirSync(output,{recursive:true});
@@ -26,12 +27,12 @@ const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/fon
   await n.evaluate(()=>new Promise(resolve=>requestAnimationFrame(resolve)));
   assert.equal(resolved,false,'Geometry must not resolve while the displayed font is loading');
   release();
-  const actual=(await pending).root,expected=(await metrics(o,{root:'[class*=MultiActionsDialog-root]'})).root;
+  const loaded=(await pending).root;
   assert(await n.evaluate(()=>[...document.fonts].some(f=>f.family==='Noto Sans SC'&&f.weight==='700'&&f.status==='loaded')));
-  for(const field of ['x','y','width','height'])assert(Math.abs(actual[field]-expected[field])<=1,field+': '+actual[field]+' / '+expected[field]);
-  for(const field of ['font','background','borderRadius'])assert.equal(actual[field],expected[field],field);
+  const parity=await repeatDeleteParity(pair,'zh-CN');
+  assert.deepEqual(loaded,parity.actual.root,'font-ready geometry is the measured dialog');
   for(const h of pair.handles){assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[])}
-  fs.writeFileSync(path.join(output,'dialog-font-readiness.json'),JSON.stringify({passed:true,before,actual,expected},null,2));
-  console.log('PASS cold dialog font readiness '+JSON.stringify({pendingY:before.box.y,loadedY:actual.y,loadedHeight:actual.height}));
+  fs.writeFileSync(path.join(output,'dialog-font-readiness.json'),JSON.stringify({passed:true,before,...parity},null,2));
+  console.log('PASS cold dialog font readiness '+JSON.stringify({pendingY:before.box.y,loadedY:loaded.y,loadedHeight:loaded.height,warningHeight:parity.actual.warning.height}));
  }finally{release();await pair.close()}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});

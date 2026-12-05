@@ -37,7 +37,8 @@ export function TaskDeleteDialog({task,close,afterDelete}:{task:Entity;close():v
  const repeating=review?.repeating&&!review.trashing;
  const title=services.language.legacyText('tsk_del_title',String(review?.name??task.name));
  const message=review?.trashing?text.taskDeleteTrash:
-  review?text.taskDeleteLegacy+(repeating?'\n'+services.language.legacyText('tsk_del_repeat_prompt'):''):
+  review?<><span className="task-delete-legacy-warning">{text.taskDeleteLegacy}</span>
+   {repeating&&<span className="task-delete-repeat-detail">{services.language.legacyText('tsk_del_repeat_prompt')}</span>}</>:
   failure?'':text.taskDeleteChecking;
  const retry=()=>{setFailure('');setAttempt(value=>value+1)};
  return <ConfirmDialog motion={pending?'legacy-window-exit':undefined}

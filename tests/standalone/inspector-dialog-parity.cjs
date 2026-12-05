@@ -58,6 +58,7 @@ async function check(locale,dark){
   const a=(await metrics(o,{root:'[class*=ConfirmDialog-root]'})).root,b=(await metrics(n,{root:'.legacy-task-delete'})).root;
   for(const field of ['x','y','width','height'])assert(Math.abs(a[field]-b[field])<=1,field+': '+a[field]+'/'+b[field]);for(const field of ['font','background','borderRadius'])assert.equal(a[field],b[field]);
   const content=n.locator('dialog.legacy-task-delete[open] .legacy-delete-content');
+  assert.equal(await content.locator('.task-delete-legacy-warning').count(),0,'subtask confirmation is the unchanged warning-free path');
   assert.equal(await content.locator('strong').innerText(),await o.locator('[class*=ConfirmDialog-title]').innerText());
   assert.equal(await content.locator('p').innerText(),await o.locator('[class*=ConfirmDialog-detail] p').innerText());
   await o.locator('[class*=ConfirmDialog-cancel]').click();await n.locator('.legacy-task-delete footer button:first-child').click();await n.locator('.legacy-task-delete').waitFor({state:'hidden'});assert.equal((await rows(n,'Subtask')).filter(row=>row.state===0).length,1);
@@ -65,7 +66,9 @@ async function check(locale,dark){
   const deleteTask = n.locator('.legacy-detail-bottom').getByRole('button',{name:zh?'删除':'Delete',exact:true});
   const dialog = n.locator('dialog.legacy-task-delete');
   const dialogContent = async () => {
-   await dialog.waitFor();
+   const warning=dialog.locator('.task-delete-legacy-warning');
+   await warning.waitFor();
+   assert.match(await warning.innerText(),zh?/无法从回收站恢复/:/cannot be restored from Trash/);
    assert.equal(await dialog.getByRole('checkbox').count(),0);
    return { text:await dialog.locator('.legacy-delete-content').innerText(), options:await dialog.locator('footer button').allTextContents() };
   };

@@ -338,6 +338,7 @@ async function narrow(browser,origin,url,locale,colorScheme){
         await menu(page,t('Delete Task','删除任务')).press('Enter');
         const confirm=deletion(page).getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true});
         await confirm.waitFor();
+        assert.equal(await deletion(page).locator('.task-delete-legacy-warning').count(),0);
         await page.setViewportSize({width:375,height:740});
         assert(await deletion(page).evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.scrollWidth<=el.clientWidth+1));
         await page.screenshot({path:path.join(evidence,'delete-confirm-'+locale+'-'+colorScheme+'-375.png')});
@@ -362,7 +363,35 @@ async function narrow(browser,origin,url,locale,colorScheme){
         await select(page,t('Tasks','任务'));
         await task(page,name).waitFor();
         assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
-        console.log('PASS production 375 px '+locale+' '+colorScheme+': menu, count and keyboard restore');
+        await page.setViewportSize({width:1280,height:900});
+        const repeated=await create(page,t('Repeating fixture','重复任务'));
+        await page.evaluate(id=>new Promise(resolve=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task');
+                const get=store.get(id);get.onsuccess=()=>store.put({...get.result,rCycle:1,rId:'narrow-repeat'});
+                tx.oncomplete=()=>{db.close();resolve()};
+            };
+        }),repeated);
+        await action(page,t('Repeating fixture','重复任务'),t('Delete Task','删除任务'));
+        const repeat=page.locator('dialog.legacy-task-delete.repeat');
+        const warning=repeat.locator('.task-delete-legacy-warning');
+        await warning.waitFor();
+        await page.setViewportSize({width:375,height:740});
+        assert.match(await warning.innerText(),t(/cannot be restored from Trash/,/无法从回收站恢复/));
+        assert(await repeat.evaluate(el=>{
+            const dialog=el.getBoundingClientRect(),warning=el.querySelector('.task-delete-legacy-warning').getBoundingClientRect();
+            return dialog.left>=0&&dialog.right<=innerWidth&&dialog.top>=0&&dialog.bottom<=innerHeight&&
+                warning.width>0&&warning.height>0&&warning.bottom<el.querySelector('footer').getBoundingClientRect().top&&
+                el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
+        }));
+        assert.equal(await repeat.locator('footer button').count(),3);
+        assert.equal(await repeat.getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true}).count(),0);
+        await page.screenshot({path:path.join(evidence,'repeat-warning-'+locale+'-'+colorScheme+'-375.png')});
+        await repeat.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();
+        await repeat.waitFor({state:'detached'});
+        assert.equal((await read(page,'Task')).find(row=>row.id===repeated).state,0);
+        console.log('PASS production 375 px '+locale+' '+colorScheme+': keyboard restore, repeat warning geometry and cancellation');
     } catch(error) {
         await page.screenshot({path:path.join(evidence,'trash-'+locale+'-375-failure.png')}).catch(()=>{});
         throw error;

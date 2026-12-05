@@ -4,7 +4,7 @@ import {useWindowClose} from './Dialog';
 import warning from '../../../public/img/WarningTip.png?url';
 
 /** Shared 1.9.x ConfirmDialog shell, isolated from navigation/inspector CSS. */
-export function ConfirmDialog({title,message,close,children,className='',canClose=true,motion:controlledMotion,extra}:{title:string;message:string;close():void;children:ReactNode|((dismiss:()=>void)=>ReactNode);className?:string;canClose?:boolean;motion?:string;extra?:ReactNode}) {
+export function ConfirmDialog({title,message,close,children,className='',canClose=true,motion:controlledMotion,extra}:{title:string;message:ReactNode;close():void;children:ReactNode|((dismiss:()=>void)=>ReactNode);className?:string;canClose?:boolean;motion?:string;extra?:ReactNode}) {
  const ref=useRef<HTMLDialogElement>(null);
  const {close:dismiss,motion}=useWindowClose(close);
  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;const dialog=ref.current!;dialog.showModal();return()=>{dialog.close();if(previous?.isConnected)previous.focus()}},[]);

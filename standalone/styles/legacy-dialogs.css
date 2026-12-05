@@ -14,6 +14,7 @@
 :is(.legacy-task-delete,.recovery-dialog) footer{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 :is(.legacy-task-delete,.recovery-dialog) footer button{flex:none;box-sizing:border-box;height:30px;min-width:75px;padding:0 8px;border:1px solid var(--confirm-border);border-radius:6px;font:12px/28px var(--workspace-font);background:transparent;color:var(--workspace-text)}
 :is(.legacy-task-delete,.recovery-dialog) footer button.primary{background:#fd5553;border-color:#fd5553;color:#fff;line-height:30px}
+.legacy-task-delete.repeat :is(.task-delete-legacy-warning,.task-delete-repeat-detail){display:block}
 .legacy-task-delete.repeat{min-width:298px;max-width:min(320px,calc(100vw - 24px))}
 .legacy-task-delete.repeat footer{flex-direction:column;margin-top:10px}
 .legacy-task-delete.repeat footer button{line-height:30px}
