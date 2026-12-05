@@ -1,4 +1,4 @@
-import { Children, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { Children, isValidElement, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SelectHTMLAttributes } from 'react';
 import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
 import { useWorkspace } from './Context';
@@ -8,7 +8,7 @@ import { usePreferenceChanges } from './usePreferenceChanges';
 const settingsSelectWidth=200;
 
 /** Rebuilt React settings Select: old geometry, filtering, keyboard choice and blur dismissal. */
-export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,fitDialog=false,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;fitDialog?:boolean;optionAction?:(value:string,label:string)=>ReactNode}) {
+export function SettingsSelect({children,value,onChange,disabled,searchable=true,selectedMark=true,fitDialog=false,layoutSource,optionAction,...props}:SelectHTMLAttributes<HTMLSelectElement>&{searchable?:boolean;selectedMark?:boolean;fitDialog?:boolean;layoutSource?:RefObject<HTMLElement|null>;optionAction?:(value:string,label:string)=>ReactNode}) {
   const select=useRef<HTMLSelectElement>(null),search=useRef<HTMLInputElement>(null),menu=useRef<HTMLDivElement>(null),scrollActive=useRef(false),id=useId();
   const options=useMemo(()=>Children.toArray(children).filter(isValidElement).map(child=>{const option=child.props as {value?:string|number;children?:string|number;disabled?:boolean;'data-search-value'?:number};return {value:String(option.value??option.children??''),label:String(option.children??''),searchValue:String(option['data-search-value']??option.value??''),disabled:!!option.disabled}}),[children]);
   const selected=options.findIndex(option=>option.value===String(value)),[open,setOpen]=useState(false),[active,setActive]=useState(selected),[query,setQuery]=useState(''),[position,setPosition]=useState<{left:number;top:number;width:number;maxHeight?:number}>({left:0,top:0,width:settingsSelectWidth});
@@ -36,31 +36,43 @@ export function SettingsSelect({children,value,onChange,disabled,searchable=true
   useLayoutEffect(()=>{
     if(!open||!fitDialog)return;
     const trigger=select.current!,list=menu.current!,surface=list.parentElement!;
-    const rect=trigger.getBoundingClientRect(),bounds=trigger.closest('dialog')?.getBoundingClientRect();
-    // The portal is fixed inside the dialog. Convert viewport geometry back to
-    // its CSS coordinates when the dialog is zoomed.
-    const measured=surface.getBoundingClientRect(),style=surface.style;
-    const scale=measured.width/parseFloat(style.width)||1,gap=8*scale;
-    const originX=measured.left-parseFloat(style.left)*scale,originY=measured.top-parseFloat(style.top)*scale;
-    const leftLimit=Math.max(0,bounds?.left??0)+gap,rightLimit=Math.min(document.documentElement.clientWidth,bounds?.right??Infinity)-gap;
-    const width=Math.min(Math.max(rect.width,settingsSelectWidth*scale),rightLimit-leftLimit);
-    const left=Math.max(leftLimit,Math.min(rect.left,rightLimit-width));
-    style.width=width/scale+'px';
-    const naturalHeight=list.getBoundingClientRect().height;
-    const topLimit=Math.max(0,bounds?.top??0)+gap;
-    const bottomLimit=Math.min(document.documentElement.clientHeight,bounds?.bottom??Infinity)-gap;
-    const below=bottomLimit-rect.bottom-gap,above=rect.top-topLimit-gap;
-    const opensUp=below<naturalHeight&&above>below;
-    const height=Math.min(naturalHeight,Math.max(0,opensUp?above:below));
-    const top=opensUp?rect.top-gap-height:rect.bottom+gap;
-    setPosition({left:(left-originX)/scale,top:(top-originY)/scale,width:width/scale,maxHeight:height/scale});
+    const place=()=>{
+      const rect=trigger.getBoundingClientRect(),bounds=trigger.closest('dialog')?.getBoundingClientRect();
+      // The portal is fixed inside the dialog. Convert viewport geometry back to
+      // its CSS coordinates when the dialog is zoomed.
+      const measured=surface.getBoundingClientRect(),style=surface.style;
+      const scale=measured.width/parseFloat(style.width)||1,gap=8*scale;
+      const originX=measured.left-parseFloat(style.left)*scale,originY=measured.top-parseFloat(style.top)*scale;
+      const leftLimit=Math.max(0,bounds?.left??0)+gap,rightLimit=Math.min(document.documentElement.clientWidth,bounds?.right??Infinity)-gap;
+      const width=Math.min(Math.max(rect.width,settingsSelectWidth*scale),rightLimit-leftLimit);
+      const left=Math.max(leftLimit,Math.min(rect.left,rightLimit-width));
+      style.width=width/scale+'px';
+      const previousLimit=list.style.maxHeight,previousScroll=list.scrollTop;
+      list.style.maxHeight='';
+      const naturalHeight=list.getBoundingClientRect().height;
+      list.style.maxHeight=previousLimit;
+      list.scrollTop=previousScroll;
+      const topLimit=Math.max(0,bounds?.top??0)+gap;
+      const bottomLimit=Math.min(document.documentElement.clientHeight,bounds?.bottom??Infinity)-gap;
+      const below=bottomLimit-rect.bottom-gap,above=rect.top-topLimit-gap;
+      const opensUp=below<naturalHeight&&above>below;
+      const height=Math.min(naturalHeight,Math.max(0,opensUp?above:below));
+      const top=opensUp?rect.top-gap-height:rect.bottom+gap;
+      const next={left:(left-originX)/scale,top:(top-originY)/scale,width:width/scale,maxHeight:height/scale};
+      setPosition(current=>current.left===next.left&&current.top===next.top&&current.width===next.width&&current.maxHeight===next.maxHeight?current:next);
+    };
+    place();
+    // A preceding block can move the trigger without resizing the trigger or dialog.
+    const source=layoutSource?.current;
+    const observer=source?new ResizeObserver(place):null;
+    if(source)observer!.observe(source);
     // Dismiss if the anchor moves. Scrolling the options leaves the menu open.
     const dismiss=()=>setOpen(false);
     const scroll=(event:Event)=>{if(event.target===document||event.target instanceof Element&&event.target.contains(trigger))dismiss()};
     window.addEventListener('resize',dismiss);
     document.addEventListener('scroll',scroll,true);
-    return()=>{window.removeEventListener('resize',dismiss);document.removeEventListener('scroll',scroll,true)};
-  },[open,fitDialog]);
+    return()=>{observer?.disconnect();window.removeEventListener('resize',dismiss);document.removeEventListener('scroll',scroll,true)};
+  },[open,fitDialog,layoutSource]);
   useEffect(()=>{if(!open)return;if(searchable)search.current?.focus();const outside=(event:PointerEvent)=>{if(!select.current?.parentElement?.contains(event.target as Node)&&!menu.current?.parentElement?.contains(event.target as Node))setOpen(false)};document.addEventListener('pointerdown',outside,true);return()=>document.removeEventListener('pointerdown',outside,true)},[open,searchable]);
   useEffect(()=>{if(open&&(!fitDialog||position.maxHeight!==undefined)&&scrollActive.current&&menu.current){const option=menu.current.querySelector<HTMLElement>('[data-active=true]');if(option){const top=option.offsetTop,bottom=top+option.offsetHeight,list=menu.current;if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight+option.offsetHeight/3;else if(top<list.scrollTop)list.scrollTop=Math.max(0,top-option.offsetHeight/3)}scrollActive.current=false}},[open,active,fitDialog,position.maxHeight]);
   return <span className="legacy-settings-select" data-query={!!query||undefined}><select {...props} ref={select} value={value} disabled={disabled} aria-expanded={open} aria-controls={open?id:undefined} onChange={event=>{if(unavailable){event.currentTarget.value=String(value);return}onChange?.(event);setOpen(false)}} onPointerDown={event=>{if(event.button===0)event.preventDefault()}} onClick={event=>{event.preventDefault();select.current?.focus();reveal()}} onKeyDown={keys}/>{open&&searchable&&<input ref={search} className="legacy-settings-search" aria-label={document.documentElement.lang.startsWith('zh')?'筛选选项':'Filter options'} value={query} onMouseDown={event=>{event.preventDefault();setOpen(false);select.current?.focus()}} onChange={event=>{scrollActive.current=false;setQuery(event.target.value);setActive(options.findIndex(option=>(option.label+' '+option.searchValue).toLocaleLowerCase().includes(event.target.value.toLocaleLowerCase())))}} onKeyDown={keys} style={{opacity:query?1:0}}/>}{open&&createPortal(<div className="legacy-settings-menu-surface" data-app-interaction-root style={{left:position.left,top:position.top,width:position.width}}><div className="legacy-settings-menu" style={fitDialog?{maxHeight:position.maxHeight,boxSizing:'border-box',overscrollBehavior:'contain'}:undefined} data-selected-mark={selectedMark||undefined} ref={menu} id={id} role="listbox">{!visible.length&&<div className="legacy-settings-no-options">No options</div>}{visible.map(option=>{const action=optionAction?.(option.value,option.label),attributes={role:'option','aria-selected':String(value)===option.value,'data-active':option.index===active||undefined,onMouseMove:()=>setActive(option.index),onMouseDown:(event:React.MouseEvent)=>event.preventDefault(),onClick:()=>choose(option.index)};return action?<div {...attributes} className="legacy-settings-option" key={option.value}><span>{option.label}</span>{action}</div>:<button {...attributes} type="button" disabled={option.disabled} key={option.value}>{option.label}</button>})}</div></div>,select.current?.closest('dialog')||document.body)}</span>;

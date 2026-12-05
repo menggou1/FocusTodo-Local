@@ -227,7 +227,16 @@ function snapshot(page){return page.evaluate(async()=>{
     const background=forest.getByRole('combobox',{name:zh?'森林背景':'Forest background'});
     const stage=forest.getByRole('combobox',{name:zh?'底图阶段':'Background stage'});
     const list=page.getByRole('listbox');
+    if(width===1280){
+     // Hold the real write lock until the menu is open over the loading panel.
+     await page.evaluate(()=>new Promise(resolve=>{
+      void navigator.locks.request('FocusTodoStandalone.PomodoroDB6:write',()=>new Promise(release=>{
+       window.releaseForestCapacity=release;resolve();
+      }));
+     }));
+    }
     await page.locator('[data-view=forest]').click();
+    if(width===1280)await forest.getByText('Loading pending sunlight…',{exact:true}).waitFor();
     await background.click();
     await list.waitFor();
     assert.equal(await list.getByRole('option').count(),6);
@@ -259,6 +268,13 @@ function snapshot(page){return page.evaluate(async()=>{
      }
     }
     await assertPlacement();
+    if(width===1280){
+     const initialTop=await background.evaluate(el=>el.getBoundingClientRect().top);
+     await page.evaluate(()=>window.releaseForestCapacity());
+     await forest.getByText('Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
+     assert(await background.evaluate(el=>el.getBoundingClientRect().top)>initialTop,'loading capacity moves the existing trigger');
+     await assertPlacement();
+    }
     await page.screenshot({path:path.join(evidence,engine+'-forest-select-'+scheme+'-'+width+'.png')});
     if(width===1280){
      await page.setViewportSize({width:1200,height:820});
