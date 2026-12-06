@@ -464,11 +464,17 @@ function snapshot(page){return page.evaluate(async()=>{
    }finally{release();await page.unroute('**/forest-scene-creek-dusk-4-*.webp')}
 
    async function spend(){
+    // The capacity result moves the controls below it. A decoded scene can
+    // already be painted while that read is pending after a reload.
+    await forest.getByText('Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
     await forest.getByRole('button',{name:'Shop',exact:true}).click();
-    await forest.getByRole('button',{name:/Buy medal/}).click();
+    const drawer=forest.locator('.legacy-forest-drawer[data-drawer=shop]');
+    await drawer.getByText('Available sunlight · 36000 g',{exact:true}).waitFor();
+    await drawer.getByRole('button',{name:/Buy medal/}).click();
+    await drawer.getByText('Available sunlight · 0 g',{exact:true}).waitFor();
     await current().getByText('LV.0',{exact:true}).waitFor();
-    await forest.locator('.legacy-forest-drawer-close').click();
-    await forest.locator('.legacy-forest-drawer').waitFor({state:'detached'});
+    await drawer.locator('.legacy-forest-drawer-close').click();
+    await drawer.waitFor({state:'detached'});
    }
    await seed(35998,'stage-fixed-focus');
    assert.equal(await pick.inputValue(),'3');await waitPaint('forest-scene-creek-dusk-3-');
