@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {Dialog,useWindowClose} from './Dialog';
 import {useWorkspace} from './Context';
+import type {V3BackupPreview,V3InspectionPhase} from '../../services/core.mjs';
 
 export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';close():void;onRestored():void}) {
   const {services,text,run,blocked}=useWorkspace();
@@ -9,34 +10,89 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
   const [pass,setPass]=useState(''),[confirm,setConfirm]=useState('');
   const [file,setFile]=useState<File>(),[busy,setBusy]=useState(false);
-  const [preview,setPreview]=useState<Awaited<ReturnType<typeof backup.prepareRestore>>>();
+  const [preview,setPreview]=useState<V3BackupPreview>();
   const [restoring,setRestoring]=useState(false);
+  const [phase,setPhase]=useState<V3InspectionPhase>();
+  const [cancelled,setCancelled]=useState(false);
   const result=preview?.summary;
   const [error,setError]=useState(''),[downloaded,setDownloaded]=useState(false);
-  const input=useRef<HTMLInputElement>(null),live=useRef(true),working=useRef(false);
-  useEffect(()=>{live.current=true;return()=>{live.current=false}},[]);
-  function dismiss(callback:()=>void) {live.current=false;setPass('');setConfirm('');setPreview(undefined);callback()}
+  const input=useRef<HTMLInputElement>(null),passInput=useRef<HTMLInputElement>(null);
+  const live=useRef(true),working=useRef(false),inspection=useRef<AbortController|null>(null);
+  const retained=useRef<V3BackupPreview|undefined>(undefined);
+  useEffect(()=>{
+    live.current=true;
+    return()=>{
+      live.current=false;
+      inspection.current?.abort();
+      retained.current?.discard();
+    };
+  },[]);
+  useEffect(()=>{if(cancelled)passInput.current?.focus()},[cancelled]);
+
+  function clearPreview() {
+    retained.current?.discard();
+    retained.current=undefined;
+    setPreview(undefined);
+  }
+  function cancelCheck(notice=false) {
+    const controller=inspection.current;
+    if(!controller)return;
+    inspection.current=null;
+    controller.abort();
+    setBusy(false);
+    setPhase(undefined);
+    setCancelled(notice);
+  }
+  function dismiss(callback:()=>void) {
+    live.current=false;
+    cancelCheck();
+    clearPreview();
+    setPass('');
+    setConfirm('');
+    callback();
+  }
 
   async function submit() {
-    if(working.current||!backup.supported||(!exporting&&(!file||preview)))return;
-    setError('');setPreview(undefined);setDownloaded(false);
+    if(working.current||inspection.current||!backup.supported||!live.current||(!exporting&&(!file||preview)))return;
+    setError('');
+    setCancelled(false);
+    setDownloaded(false);
     if(exporting&&pass!==confirm){setError('mismatch');return}
     const submitted=pass;
-    setPass('');setConfirm('');setBusy(true);working.current=true;
-    try {
-      if(exporting){
-        const data=await backup.export(submitted);
-        if(!live.current)return;
-        const url=URL.createObjectURL(data),link=document.createElement('a');
-        link.href=url;link.download='FocusTodo-V3-'+new Date().toISOString().replace(/[:.]/g,'-')+'.ftbackup';
-        document.body.append(link);
-        try {link.click();setDownloaded(true)}
-        finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
-      } else if(file) {
-        const prepared=await backup.prepareRestore(file,submitted);
-        if(live.current)setPreview(prepared);
+    setPass('');
+    setConfirm('');
+    setBusy(true);
+    if(!exporting&&file){
+      const controller=new AbortController();
+      inspection.current=controller;
+      try {
+        const prepared=await backup.prepareRestore(file,submitted,controller.signal,value=>{
+          if(inspection.current===controller)setPhase(value);
+        });
+        if(inspection.current!==controller||!live.current){prepared.discard();return}
+        retained.current=prepared;
+        setPreview(prepared);
+      } catch(failure) {
+        if(inspection.current===controller&&live.current)setError((failure as {code?:string})?.code||'failed');
+      } finally {
+        if(inspection.current===controller){
+          inspection.current=null;
+          setBusy(false);
+          setPhase(undefined);
+        }
       }
-    } catch (failure) {
+      return;
+    }
+    working.current=true;
+    try {
+      const data=await backup.export(submitted);
+      if(!live.current)return;
+      const url=URL.createObjectURL(data),link=document.createElement('a');
+      link.href=url;link.download='FocusTodo-V3-'+new Date().toISOString().replace(/[:.]/g,'-')+'.ftbackup';
+      document.body.append(link);
+      try {link.click();setDownloaded(true)}
+      finally {link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
+    } catch(failure) {
       if(live.current)setError((failure as {code?:string})?.code||'failed');
     } finally {
       working.current=false;
@@ -87,22 +143,30 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
         t('解锁后可只读检查，关闭即退出。','Unlock to inspect this backup. Close the dialog to leave without restoring.')}</p>
       {!backup.supported&&<p role="alert">{t('当前环境不可使用 Web Crypto。','Web Crypto is unavailable in this context.')}</p>}
       {!exporting&&<>
-        <button type="button" disabled={busy} onClick={()=>input.current?.click()}>{t('选择 V3 文件','Choose V3 file')}</button>
+        <button type="button" disabled={restoring} onClick={()=>{cancelCheck();input.current?.click()}}>{t('选择 V3 文件','Choose V3 file')}</button>
         <input type="file" hidden ref={input} accept=".ftbackup,application/octet-stream" aria-label={t('V3 文件','V3 file')} onChange={event=>{
           const selected=event.currentTarget.files?.[0];event.currentTarget.value='';
-          if(!selected)return;
-          setPreview(undefined);
+          if(!selected||restoring)return;
+          cancelCheck();
+          clearPreview();
+          setPass('');
+          setCancelled(false);
           if(selected.size>backup.maxBytes){setFile(undefined);setError('v3-size');return}
           setError('');setFile(selected);
         }}/>
         {file&&<p className="legacy-meta">{file.name}</p>}
       </>}
-      {!preview&&<label>{t('备份口令','Backup passphrase')}<input type="password" autoComplete={exporting?'new-password':'off'} maxLength={1024}
+      {!preview&&<label>{t('备份口令','Backup passphrase')}<input ref={passInput} type="password" autoComplete={exporting?'new-password':'off'} maxLength={1024}
         required value={pass} disabled={busy||!backup.supported} onChange={e=>setPass(e.currentTarget.value)}/></label>}
       {exporting&&<label>{t('确认口令','Confirm passphrase')}<input type="password" autoComplete="new-password" maxLength={1024}
         required value={confirm} disabled={busy||!backup.supported} onChange={e=>setConfirm(e.currentTarget.value)}/></label>}
       {exporting&&<p className="legacy-meta">{t('请使用独立口令，至少 12 个字符。忘记口令后无法解锁该文件。','Use a unique passphrase of at least 12 characters. The file cannot be unlocked if you lose it.')}</p>}
-      {busy&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
+      {busy&&(exporting||restoring)&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
+      {busy&&!exporting&&!restoring&&<p role="status" data-v3-phase={phase}>{phase==='reading'?t('正在读取文件…','Reading file…'):
+        phase==='authenticating'?t('正在验证备份口令和文件…','Authenticating the passphrase and file…'):
+        phase==='validating'?t('正在验证已解锁的内容…','Validating authenticated contents…'):
+        t('正在准备检查…','Preparing to inspect…')}</p>}
+      {cancelled&&<p role="status">{t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
       {downloaded&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
       {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
       {result&&<section aria-label={t('已解锁的备份摘要','Unlocked backup summary')}>
@@ -124,7 +188,8 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
         <p>{t('恢复会替换当前任务、历史与统计来源、森林账目、设置和图片。备份中的计时会话不会自动继续。','Restoring replaces current tasks, history and statistics inputs, forest accounts, settings and images. Timers from the backup will not resume automatically.')}</p>
         <p>{t('覆盖前会下载当前数据的未加密安全备份。请妥善保存，并确认它可读取后再继续。','Before replacement, the app downloads an unencrypted safety backup of current data. Store it securely and confirm it is readable before continuing.')}</p>
       </section>}
-      <footer><button type="button" disabled={restoring} onClick={callback}>{busy?text.cancel:text.close}</button>
+      <footer><button type="button" disabled={restoring} onClick={callback}>{exporting&&busy?text.cancel:text.close}</button>
+        {busy&&!exporting&&!restoring&&<button type="button" onClick={()=>cancelCheck(true)}>{t('取消检查','Cancel inspection')}</button>}
         {preview?<button type="button" className="primary" disabled={busy||blocked} onClick={()=>void restore(callback)}>{t('替换数据并恢复 V3','Replace data and restore V3')}</button>:
           <button className="primary" disabled={!backup.supported||busy||!pass||(exporting?!confirm:!file)}>
             {exporting?t('加密并下载','Encrypt and download'):t('解锁并检查','Unlock and inspect')}

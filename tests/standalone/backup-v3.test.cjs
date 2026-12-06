@@ -103,7 +103,7 @@ test('prepared V3 restore binds the authenticated candidate and protects both ti
     let reads = 0;
     const file = { size: archive.size, arrayBuffer() { assert.equal(++reads, 1); return archive.arrayBuffer(); } };
     const preview = await recipient.app.backupV3.prepareRestore(file, phrase);
-    assert.deepEqual(Object.keys(preview), ['summary', 'restore']);
+    assert.deepEqual(Object.keys(preview), ['summary', 'discard', 'restore']);
     assert(Object.isFrozen(preview.summary.counts));
     assert.equal(preview.summary.counts.Task, 1);
     assert.equal(recipient.backups.length, 0);
@@ -147,4 +147,25 @@ test('V3 interruption resumes the existing durable restore journal after reopeni
     assert.equal(reopened.app.business.getSnapshot().tasks[0].name, 'Recovered V3 task');
     assert.equal(reopened.app.settings.getSnapshot().workInterval, 900);
     assert.equal(reopened.app.repository.maintenance, false);
+});
+
+test('V3 aborts a pending fallback read and discarding a preview prevents restoration', async t => {
+    const recipient=await createApplication({application:{backupCrypto:webcrypto}});
+    t.after(recipient.dispose);
+    const archive=await recipient.app.backupV3.export(phrase);
+    const controller=new AbortController();
+    let finish;
+    const slow={size:archive.size,arrayBuffer:()=>new Promise(resolve=>{finish=resolve})};
+    const phases=[];
+    const pending=recipient.app.backupV3.prepareRestore(slow,phrase,controller.signal,phase=>phases.push(phase));
+    assert.deepEqual(phases,['reading']);
+    controller.abort();
+    finish(await archive.arrayBuffer());
+    await assert.rejects(pending,{name:'AbortError'});
+    assert.deepEqual(phases,['reading']);
+    const preview=await recipient.app.backupV3.prepareRestore(archive,phrase);
+    preview.discard();
+    preview.discard();
+    await assert.rejects(preview.restore(),{code:'conflict'});
+    assert.equal(recipient.backups.length,0);
 });

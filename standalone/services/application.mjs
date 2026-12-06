@@ -20,7 +20,7 @@ import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
 import { createForestService } from './forest.mjs';
 import { releaseMetadata, createReleaseService } from '../domain/release.mjs';
-import { invariant } from './errors.mjs';
+import { immutable, invariant } from './errors.mjs';
 import { layoutEvents, deadlineInSevenDays } from '../domain/calendar.mjs';
 import catalog from '../shared/catalog.json' with { type: 'json' };
 import releaseConfig from '../../release.json' with { type: 'json' };
@@ -32,7 +32,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
-    decodeStoredImage, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
+    decodeStoredImage, inspectV3InWorker, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
     const storage = createScopedStorage(physicalStorage, storagePrefix), releases = releaseMetadata(metadataSource);
     invariant(!appVersion || appVersion === releases.version, 'Application/release metadata mismatch');
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
@@ -229,19 +229,26 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         },
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
             export: async passphrase => v3.encode(await data.snapshotForInspection(), passphrase), inspect: v3.inspect,
-            async prepareRestore(file, passphrase) {
-                let { data: candidate, summary } = await v3.open(file, passphrase);
-                let restoring = false;
-                return Object.freeze({ summary, async restore() {
-                    invariant(candidate && !restoring, 'Backup preview is no longer available', 'conflict');
+            async prepareRestore(file, passphrase, signal, phase) {
+                const prepared = inspectV3InWorker ? await inspectV3InWorker(file, passphrase, signal, phase) : null;
+                const opened = prepared ?? await v3.open(file, passphrase, signal, phase);
+                let candidate = opened.data, restoring = false, discarded = false;
+                function discard() {
+                    discarded = true;
+                    candidate = undefined;
+                    prepared?.discard();
+                }
+                return Object.freeze({ summary: prepared ? immutable(opened.summary) : opened.summary, discard, async restore() {
+                    invariant(!discarded && !restoring, 'Backup preview is no longer available', 'conflict');
                     restoring = true;
                     try {
-                        await restorePrepared(candidate, { backup: true, requireIdleTimer: true }, () => { candidate = undefined; });
+                        candidate ??= await prepared.take();
+                        await restorePrepared(candidate, { backup: true, requireIdleTimer: true }, discard);
                     } catch (error) {
-                        if (data.maintenance || !candidate) {
-                            candidate = undefined;
+                        if (data.maintenance || discarded) {
+                            discard();
                             error.recoveryRequired = true;
-                        }
+                        } else if (!candidate) discard();
                         throw error;
                     } finally { restoring = false; }
                 } });

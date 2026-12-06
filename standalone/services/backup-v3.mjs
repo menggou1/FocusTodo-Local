@@ -162,23 +162,31 @@ export function createV3Backup({ crypto, validate }) {
         } finally { encoded.fill(0); }
     }
 
-    async function open(file, passphrase) {
+    async function open(file, passphrase, signal, phase = () => {}) {
+        signal?.throwIfAborted();
         if (!supported) fail('v3-unavailable');
         if (!Number.isSafeInteger(file?.size) || file.size > maxBytes) fail('v3-size');
         if (file.size < headerSize + 16) fail('v3-format');
+        phase('reading');
         const buffer = new Uint8Array(await file.arrayBuffer());
+        signal?.throwIfAborted();
         if (buffer.length !== file.size || !magic.every((byte, index) => byte === buffer[index]) ||
             buffer[8] !== 3 || buffer[9] !== 1) fail('v3-format');
         const header = buffer.subarray(0, headerSize);
+        phase('authenticating');
         const secret = await key(passphrase, header.subarray(10, 26), 'decrypt');
+        signal?.throwIfAborted();
         let plaintext;
         try {
             plaintext = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: header.subarray(26), additionalData: header },
                 secret, buffer.subarray(headerSize)));
         } catch { fail('v3-auth'); }
-        try { return inspectContent(parseBackupObject(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)), validate); }
-        catch { fail('v3-content'); }
-        finally { plaintext.fill(0); }
+        try {
+            signal?.throwIfAborted();
+            phase('validating');
+            try { return inspectContent(parseBackupObject(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)), validate); }
+            catch { fail('v3-content'); }
+        } finally { plaintext.fill(0); }
     }
 
     return Object.freeze({ supported, maxBytes,
