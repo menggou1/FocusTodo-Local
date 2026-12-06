@@ -9,6 +9,31 @@ async function closePage(page){if(await page.getByTestId('close-page').isVisible
 async function add(page,name){await closePage(page);await page.locator('[data-view="tasks"]').click();const input=page.locator('.workspace-add-task input');await input.fill(name);await input.press('Enter');await page.getByRole('button',{name,exact:true}).waitFor()}
 async function formSave(page){const dialog=page.locator('dialog.workspace-dialog[open]').last();await dialog.getByRole('button',{name:'Save',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog.workspace-dialog[open]'))}
 async function detailsSave(page){await page.evaluate(()=>document.activeElement?.blur());await page.waitForFunction(()=>document.querySelector('.workspace-details')?.dataset.pending==='0')}
+async function forestDataScope(page){
+ const names=await page.evaluate(async()=>(await indexedDB.databases()).map(({name})=>name)
+  .filter(name=>name==='PomodoroDB6'||name==='FocusTodoStandalone.PomodoroDB6'));
+ assert.equal(names.length,1,'Expected one initialized forest database');
+ const [databaseName]=names;
+ return {databaseName,ledgerKey:databaseName==='PomodoroDB6'?'FocusTodo.forestState':'FocusTodoStandalone.data.FocusTodo.forestState'};
+}
+function forestControls(forest){
+ return forest.locator(':scope > .legacy-forest-activity').locator('.forest-scene-choice select,.forest-tools > button');
+}
+async function forestControlBounds(forest){
+ return forestControls(forest).evaluateAll(elements=>elements.map(el=>{
+  const {x,y,width,height}=el.getBoundingClientRect();
+  return {name:el.getAttribute('aria-label')||el.textContent,x,y,width,height};
+ }));
+}
+function assertForestControlsStable(before,after){
+ assert.equal(before.length,5);
+ assert.deepEqual(after.map(({name})=>name),before.map(({name})=>name));
+ for(const [index,old] of before.entries()){
+  const current=after[index];
+  for(const key of ['x','y','width','height'])assert(Math.abs(old[key]-current[key])<=0.5,
+   old.name+' moved during capacity update: '+JSON.stringify({before,after}));
+ }
+}
 function assertAvatarPng(rendered,original,side){
  const png=Buffer.from(rendered.split(',')[1],'base64');
  assert.equal(png.readUInt32BE(16),side);assert.equal(png.readUInt32BE(20),side);
@@ -228,7 +253,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const stage=forest.getByRole('combobox',{name:zh?'底图阶段':'Background stage'});
     const list=page.getByRole('listbox');
     if(width===1280){
-     // Hold the real write lock until the menu is open over the loading panel.
+     // Keep the menu open while the capacity panel changes from loading to ready.
      await page.evaluate(()=>new Promise(resolve=>{
       void navigator.locks.request('FocusTodoStandalone.PomodoroDB6:write',()=>new Promise(release=>{
        window.releaseForestCapacity=release;resolve();
@@ -269,10 +294,10 @@ function snapshot(page){return page.evaluate(async()=>{
     }
     await assertPlacement();
     if(width===1280){
-     const initialTop=await background.evaluate(el=>el.getBoundingClientRect().top);
+     const initial=await forestControlBounds(forest);
      await page.evaluate(()=>window.releaseForestCapacity());
      await forest.getByText('Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
-     assert(await background.evaluate(el=>el.getBoundingClientRect().top)>initialTop,'loading capacity moves the existing trigger');
+     assertForestControlsStable(initial,await forestControlBounds(forest));
      await assertPlacement();
     }
     await page.screenshot({path:path.join(evidence,engine+'-forest-select-'+scheme+'-'+width+'.png')});
@@ -408,6 +433,72 @@ function snapshot(page){return page.evaluate(async()=>{
    await scrolled();
    assert(await selected.evaluate(el=>el.getBoundingClientRect().bottom<=el.parentElement.getBoundingClientRect().bottom+1));
   },{hasTouch:true,viewport:{width:375,height:260}});
+  for(const [colorScheme,width,locale] of [['light',1280,'en'],['dark',375,'zh-CN']]){
+   await run(browser,engine,'forest controls survive a capacity update mid-click '+colorScheme+' '+width,async({page})=>{
+    const zh=locale==='zh-CN',forest=page.getByTestId('forest-page');
+    const shopName=zh?'商店':'Shop',shop=forest.getByRole('button',{name:shopName,exact:true});
+    const capacity=forest.getByRole('region',{name:zh?'待领专注阳光':'Pending focus sunlight'});
+    const {databaseName}=await forestDataScope(page);
+    if(zh)await page.evaluate(async databaseName=>{
+     const db=await new Promise((resolve,reject)=>{
+      const request=indexedDB.open(databaseName);
+      request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+     });
+     await new Promise((resolve,reject)=>{
+      const tx=db.transaction('Pomodoro','readwrite');
+      for(let i=0;i<3;i++)tx.objectStore('Pomodoro').put({id:'full-'+i,interval:28800,endDate:Date.now()-3600000,state:0});
+      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+     });db.close();
+    },databaseName);
+    await page.evaluate(databaseName=>new Promise(resolve=>{
+     void navigator.locks.request(databaseName+':write',()=>new Promise(release=>{
+      window.releaseForestCapacity=release;resolve();
+     }));
+    }),databaseName);
+    try{
+     await page.locator('[data-view=forest]').click();
+     await capacity.getByText(zh?'正在读取待领阳光…':'Loading pending sunlight…',{exact:true}).waitFor();
+     await shop.scrollIntoViewIfNeeded();
+     const initial=await forestControlBounds(forest);
+     const box=await shop.boundingBox(),x=box.x+box.width/2,y=box.y+box.height/2;
+     await shop.evaluate(el=>{
+      window.forestShopEvents=[];
+      for(const type of ['pointerdown','pointerup','click'])
+       el.closest('dialog').addEventListener(type,event=>window.forestShopEvents.push([type,event.target===el]),true);
+     });
+     await page.mouse.move(x,y);await page.mouse.down();
+     await page.evaluate(()=>{window.focusBeforeCapacity=document.activeElement});
+     await page.evaluate(()=>window.releaseForestCapacity());
+     await capacity.getByText(zh?'待领专注阳光 · 1440 / 1440 g':'Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
+     if(zh)await capacity.locator('time').waitFor();
+     const settled=await forestControlBounds(forest);
+     assert(await page.evaluate(()=>document.activeElement===window.focusBeforeCapacity));
+     assert.equal(await forest.locator('.legacy-forest-drawer').count(),0);
+     await page.mouse.up();
+     const events=await page.evaluate(()=>window.forestShopEvents);
+     assertForestControlsStable(initial,settled);
+     assert.deepEqual(events,[['pointerdown',true],['pointerup',true],['click',true]]);
+     const drawer=forest.locator('aside[data-drawer=shop]');
+     await forest.locator('aside[data-drawer=shop][data-visible=true]').waitFor();
+     assert.equal(await forest.locator('aside.legacy-forest-drawer').count(),1);
+     assert.equal(await page.getByRole('listbox').count(),0);
+     const close=drawer.locator('.legacy-forest-drawer-close');
+     await close.click();await drawer.waitFor({state:'detached'});
+     const body=forest.locator('..');
+     assert(await body.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+     await page.screenshot({path:path.join(evidence,engine+'-forest-controls-'+colorScheme+'-'+width+'.png')});
+     if(zh){
+      const maturity=capacity.locator('time');
+      await maturity.scrollIntoViewIfNeeded();
+      assert(await maturity.evaluate(el=>{
+       const line=el.getBoundingClientRect(),panel=el.closest('.domain-overlay-body').getBoundingClientRect();
+       return line.top>=panel.top&&line.bottom<=panel.bottom;
+      }));
+      await page.screenshot({path:path.join(evidence,engine+'-forest-controls-capacity-'+width+'.png')});
+     }
+    }finally{await page.evaluate(()=>window.releaseForestCapacity?.())}
+   },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
+  }
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
    const forest=page.getByTestId('forest-page'),pick=forest.getByRole('combobox',{name:'Background stage'});
@@ -573,7 +664,8 @@ function snapshot(page){return page.evaluate(async()=>{
    }finally{await peer.close()}
   },{reducedMotion:'no-preference'});
   await run(browser,engine,'forest focus capacity, exact maturity and ledger filters through the sidebar',async({page})=>{
-   const capacity=page.getByRole('region',{name:'Pending focus sunlight'}),button=name=>page.getByRole('button',{name,exact:true});
+   const forest=page.getByTestId('forest-page');
+   const capacity=forest.getByRole('region',{name:'Pending focus sunlight'}),button=name=>page.getByRole('button',{name,exact:true});
    const openForest=()=>page.locator('[data-view=forest]').click();
    const summary=async(occupied,ready,maturing)=>{
     await capacity.getByText('Pending focus sunlight · '+occupied+' / 1440 g',{exact:true}).waitFor();
@@ -597,9 +689,13 @@ function snapshot(page){return page.evaluate(async()=>{
     });db.close();
    },{time,day});
    await page.goto(url);await ready(page);await openForest();await summary(1440,0,1440);
+   const fullLayout=await forestControlBounds(forest);
    assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+8000).toISOString());
    await button('Collect all (5 g)').click();await button('Collect all (0 g)').waitFor();await summary(1440,0,1440);
-   await summary(1440,480,960);await button('Collect all (480 g)').click();await summary(960,0,960);
+   await summary(1440,480,960);
+   assertForestControlsStable(fullLayout,await forestControlBounds(forest));
+   await button('Collect all (480 g)').click();await summary(960,0,960);
+   assertForestControlsStable(fullLayout,await forestControlBounds(forest));
    assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+3600000).toISOString());
    await page.reload();await ready(page);await openForest();await summary(960,0,960);
    await button('Shop').click();await page.getByRole('button',{name:/Make up yesterday/}).click();
@@ -611,18 +707,35 @@ function snapshot(page){return page.evaluate(async()=>{
    await button('All').click();await log.getByText('-30 g',{exact:true}).waitFor();await log.getByText('+480 g',{exact:true}).waitFor();
    assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).focus['id:clipped']),0);
   });
-  await run(browser,engine,'forest focus capacity shows a read failure separately from an empty field',async({page})=>{
+  await run(browser,engine,'forest focus capacity shows a read failure and recovers on the next refresh',async({page})=>{
+   await page.clock.install({time:new Date('2026-11-08T12:00:00+08:00')});
+   const forest=page.getByTestId('forest-page'),{ledgerKey}=await forestDataScope(page);
+   const capacity=forest.getByRole('region',{name:'Pending focus sunlight'});
+   const open=()=>page.locator('[data-view=forest]').click();
+   const readyCapacity=()=>capacity.getByText('Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
+   await open();await readyCapacity();
+   const initial=await forestControlBounds(forest),ledger=await page.evaluate(key=>localStorage.getItem(key),ledgerKey);
+   assert(ledger,'Expected a persisted forest ledger');
+   await closePage(page);await forest.waitFor({state:'detached'});
    await page.evaluate(()=>{
     const getAll=IDBObjectStore.prototype.getAll;
+    window.restoreForestReads=()=>{IDBObjectStore.prototype.getAll=getAll};
     IDBObjectStore.prototype.getAll=function(...args){
      if(this.name==='Pomodoro')throw Error('Synthetic forest read failure');
      return getAll.apply(this,args);
     };
    });
-   await page.locator('[data-view=forest]').click();
-   const capacity=page.getByRole('region',{name:'Pending focus sunlight'});
-   await capacity.getByRole('alert').waitFor();assert(!(await capacity.innerText()).includes('/ 1440 g'));
-   assert(await page.getByRole('button',{name:'Collect all',exact:true}).isDisabled());
+   await open();
+   await capacity.getByRole('alert').getByText('Could not read pending sunlight. The app will retry automatically.',{exact:true}).waitFor();
+   assert(!(await capacity.innerText()).includes('/ 1440 g'));
+   assert(await forest.getByRole('button',{name:'Collect all',exact:true}).isDisabled());
+   assertForestControlsStable(initial,await forestControlBounds(forest));
+   await page.evaluate(()=>window.restoreForestReads());
+   await page.clock.fastForward(30000);
+   await readyCapacity();
+   assert.equal(await capacity.getByRole('alert').count(),0);
+   assertForestControlsStable(initial,await forestControlBounds(forest));
+   assert.equal(await page.evaluate(key=>localStorage.getItem(key),ledgerKey),ledger);
   });
   await run(browser,engine,'settings search spans tabs, preserves composition and clears on close',async({page})=>{
    const open=()=>page.locator('[data-view=settings]').click();
