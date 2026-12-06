@@ -294,11 +294,16 @@ export function Forest() {
  {makeupDate&&<Dialog className="legacy-backup-dialog forest-makeup-dialog" appTile title={t('确认补签','Confirm makeup')} close={()=>setMakeupDate('')}>{dismiss=>
   <form onSubmit={event=>{event.preventDefault();if(!busy&&!blocked&&cards>0&&!makeupUnavailable)void confirmMakeup()}}>
    <p><time dateTime={makeupDate}>{new Intl.DateTimeFormat(services.language.locale,{dateStyle:'long'}).format(new Date(makeupDate+'T12:00:00'))}</time></p>
-   <p>{t('使用一张补签卡接续昨天的签到。','Use one makeup card to fill yesterday’s missed check-in.')}</p>
-   <p className="forest-makeup-note" role="status">{makeupUnavailable?t('该日期已无法补签。','That date can no longer be made up.'):
-    cards===0?t('没有补签卡。','You have no makeup cards.'):t('剩余补签卡','Makeup cards available')+' · '+cards}</p>
-   <footer><button type="button" disabled={busy} onClick={dismiss}>{text.cancel}</button>
-    <button type="submit" className="primary" disabled={busy||blocked||cards===0||makeupUnavailable}>{t('使用补签卡','Use makeup card')}</button></footer>
+   {cards>0&&<>
+    <p>{t('使用一张补签卡接续昨天的签到。','Use one makeup card to fill yesterday’s missed check-in.')}</p>
+    <p role="status">{makeupUnavailable?t('该日期已无法补签。','That date can no longer be made up.'):
+     t('剩余补签卡','Makeup cards available')+' · '+cards}</p>
+   </>}
+   <footer>
+    <button type="button" disabled={busy} onClick={dismiss}>{text.cancel}</button>
+    {cards>0&&<button type="submit" className="primary" disabled={busy||blocked||makeupUnavailable}>{t('使用补签卡','Use makeup card')}</button>}
+   </footer>
+   {cards===0&&<div className="legacy-forest-tip" role="status">{t('没有补签卡。','You have no makeup cards.')}</div>}
   </form>
  }</Dialog>}
  {treeGuide&&<ForestTreeGuide initial={treeGuide.initial} current={accountLevel} verifiedMaximum={hasRecordedMaximumTree(state,now)} close={()=>setTreeGuide(null)}/>}</section>;

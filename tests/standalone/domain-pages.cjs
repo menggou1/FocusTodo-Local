@@ -728,8 +728,34 @@ function snapshot(page){return page.evaluate(async()=>{
     assert(await forest.locator('.forest-check-in-grid').evaluate(grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length===7));
     await date(page,yesterday).getByRole('button').click();
     const dialog=modal(page);
-    await dialog.getByRole('status').getByText(t('You have no makeup cards.','没有补签卡。'),{exact:true}).waitFor();
-    assert(await submit(dialog).isDisabled());
+    const instruction=dialog.getByText(t('Use one makeup card to fill yesterday’s missed check-in.','使用一张补签卡接续昨天的签到。'),{exact:true});
+    const message=t('You have no makeup cards.','没有补签卡。');
+    const hint=dialog.getByRole('status');
+    await hint.getByText(message,{exact:true}).waitFor();
+    assert.equal(await instruction.count(),0,'An empty backpack must not show the consumption instructions');
+    assert.equal(await submit(dialog).count(),0,'An empty backpack must not offer a consumption action');
+    const actions=dialog.locator('footer');
+    assert.equal(await actions.getByRole('button').count(),1);
+    await actions.getByRole('button',{name:t('Cancel','取消'),exact:true}).waitFor();
+    assert.equal(await dialog.locator('.legacy-dialog-tile').count(),1);
+    assert((await dialog.ariaSnapshot()).includes(message));
+    const presentation=await hint.evaluate(el=>{
+     const form=el.closest('form'),dialog=el.closest('dialog'),style=getComputedStyle(el);
+     const bounds=el.getBoundingClientRect(),modal=dialog.getBoundingClientRect();
+     const luminance=value=>value.match(/[\d.]+/g).slice(0,3).map(Number).map(n=>{
+      const channel=n/255;
+      return channel<=0.04045?channel/12.92:((channel+0.055)/1.055)**2.4;
+     }).reduce((sum,channel,index)=>sum+channel*[0.2126,0.7152,0.0722][index],0);
+     const light=luminance(style.color),dark=luminance(style.backgroundColor);
+     return {
+      below:bounds.top>=form.querySelector('footer').getBoundingClientRect().bottom,
+      visible:bounds.top>=Math.max(0,modal.top)&&bounds.bottom<=Math.min(innerHeight,modal.bottom),
+      inFlow:style.position==='static',contrast:(Math.max(light,dark)+0.05)/(Math.min(light,dark)+0.05),
+      inFocusScope:dialog.contains(document.activeElement),
+     };
+    });
+    assert(presentation.below&&presentation.visible&&presentation.inFlow&&presentation.inFocusScope&&presentation.contrast>=4.5,
+     JSON.stringify(presentation));
     await shot('no-card');await cancel(dialog);
     assert.deepEqual(await read(),before);
     await forest.getByRole('button',{name:t('Shop','商店'),exact:true}).click();
@@ -746,7 +772,9 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.deepEqual(purchased.log.slice(-2).map(({kind,amount})=>[kind,amount]),[['makeup',-30],['makeup',-30]]);
     assert.equal(purchased.lifetime,before.lifetime);
     await date(page,yesterday).getByRole('button').click();
-    await submit(dialog).waitFor();await shot('confirm');await cancel(dialog);
+    await instruction.waitFor();
+    await submit(dialog).waitFor();assert(await submit(dialog).isEnabled());
+    await shot('confirm');await cancel(dialog);
     assert.deepEqual(await read(),purchased);
     const other=await context.newPage();
     try{

@@ -21,7 +21,8 @@
 .legacy-forest .domain-suns{padding:0;max-height:none;overflow:visible;z-index:2}.legacy-forest .legacy-forest-sun{display:flex;flex-direction:column;align-items:center;justify-content:space-between;width:48px;height:68px;border-radius:0;padding:0;font:14px/20px var(--workspace-font);color:#fff;background:none;box-shadow:none;opacity:.35;transition:none}
 .workspace-shell .legacy-forest .legacy-forest-sun{min-width:0;min-height:0;width:48px;height:68px;border-radius:0;padding:0;background:transparent;box-shadow:none}
 .legacy-forest .legacy-forest-sun:disabled{opacity:.35}.legacy-forest .legacy-forest-sun[data-mature=true]{opacity:1}.legacy-forest .legacy-forest-sun>span{position:relative;width:48px;height:48px;display:block}.legacy-forest-sun>span>img{display:block;width:48px;height:48px}.legacy-forest-sun strong{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);font:700 10px/20px var(--workspace-font);color:#fff}.legacy-forest-sun small{position:static;display:flex;align-items:center;font:700 11px/20px var(--workspace-font);color:#fff;margin-top:-3px}.legacy-forest-sun small img{width:14px;height:20px;margin-left:-3px;margin-top:3px}
-.legacy-forest .legacy-forest-sun.collecting{opacity:1}.legacy-forest-tip{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);z-index:5;max-width:80%;padding:8px 17px;border-radius:17px;background:var(--workspace-panel);color:var(--workspace-text);font:14px/20px var(--workspace-font);text-align:center;white-space:normal;width:max-content}
+.legacy-forest .legacy-forest-sun.collecting{opacity:1}.legacy-forest-tip{max-width:100%;padding:8px 17px;border-radius:17px;background:var(--workspace-panel);color:var(--workspace-text);font:14px/20px var(--workspace-font);text-align:center;white-space:normal;width:max-content}
+.domain-forest-scene>.legacy-forest-tip{position:absolute;bottom:24px;left:50%;transform:translateX(-50%);z-index:5;max-width:80%}
 
 .legacy-forest .domain-achievement{flex-wrap:nowrap}.legacy-forest .domain-achievement>img{width:16px;height:18px;object-fit:contain;flex:none}.domain-achievement[data-earned=false]>img{filter:grayscale(1);opacity:.3}.legacy-forest-help{padding:0}.legacy-forest-help section{padding:16px 2px 8px}.legacy-forest-help h3{font-size:14px;font-weight:400;color:#4c9d56;margin:0 0 10px;text-align:left;white-space:nowrap}.legacy-forest-help p{font-size:12px;text-align:left;margin:0 0 8px}.legacy-forest-guide-row{display:flex;align-items:center;text-align:left}.legacy-forest-guide-row>img{width:50px;height:50px;margin-right:8px;margin-bottom:8px}
 @media(prefers-reduced-motion:reduce){.legacy-forest-actions button{transition:none}}
@@ -126,4 +127,4 @@
 .forest-check-in-legend [data-status=makeup]::before{border-color:#4c9d56}
 .forest-check-in-legend [data-status=missing]::before{background:var(--workspace-bg)}
 .forest-check-in-legend [data-status=future]::before{border-style:dashed}
-.forest-makeup-note{color:var(--workspace-muted)}
+.forest-makeup-dialog .legacy-forest-tip{margin:12px auto 0;background:var(--workspace-bg)}
