@@ -340,3 +340,5 @@
 .image-health-details :is(ol,ul){padding-inline-start:24px}
 .image-health-details li+li{margin-top:6px}
 .image-stage-health h3{font-size:inherit;margin:14px 0 4px}
+
+.trash-inspection-name{overflow-wrap:anywhere}

@@ -700,6 +700,112 @@ async function batchRestore(browser,origin,url,locale,colorScheme,width){
     }finally{await h.context.close()}
 }
 
+async function deletionInspection(browser,origin,url,locale,colorScheme,width){
+    const h=await contextFor(browser,origin,{locale,colorScheme});
+    const {page}=h,zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
+    const label=t('Check permanent deletion','永久删除预检');
+    const name=t('Grouped inspection task','删除组预检任务');
+    const trash=t('Trash','回收站');
+    const dialog=page.getByRole('dialog',{name:label});
+    const open=async()=>{
+        await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+        await menu(page,label).press('Enter');
+    };
+    const count=async(title,value)=>{
+        const heading=dialog.getByRole('rowheader',{name:title,exact:true});
+        await heading.waitFor();
+        assert.equal(await heading.locator('..').getByRole('cell').textContent(),String(value));
+    };
+    const data=async()=>Promise.all(['Task','Subtask','Pomodoro','Project','Schedule','TimerSession'].map(table=>read(page,table)));
+    try{
+        await page.goto(url);await ready(page);await seed(page);await page.reload();await ready(page);
+        await select(page,t('Tasks','任务'));
+        const id=await create(page,name);
+        await task(page,name).getByRole('button',{name,exact:true}).click();
+        const child=page.locator('#new-subtask');
+        await child.fill('Synthetic group member');await child.press('Enter');
+        await page.waitForFunction(()=>document.querySelector('#new-subtask')?.value==='');
+        await page.locator('main h1').click();
+        await action(page,name,t('Delete Task','删除任务'));
+        await deletion(page).getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true}).click();
+        await deletion(page).waitFor({state:'detached'});
+        await select(page,trash);
+        await page.setViewportSize({width,height:740});
+        const before=await data(), wallet=await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState'));
+        const restoreFocus=()=>page.waitForFunction(name=>document.activeElement?.textContent?.trim()===name,name);
+        await open();
+        await count(t('Group subtasks','组内子任务'),1);
+        await count(t('Linked focus records','关联专注记录'),0);
+        await count(t('Linked schedules','关联日程'),0);
+        assert(await dialog.getByText(t('Read-only check. Permanent deletion is unavailable.','此处仅供查看，暂不能永久删除。'),{exact:true}).isVisible());
+        assert.deepEqual(await dialog.locator('form > footer button').allTextContents(),[t('Close','关闭')]);
+        assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth));
+        await page.screenshot({path:path.join(evidence,'trash-deletion-inspection-'+colorScheme+'-'+width+'.png')});
+        await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+        await restoreFocus();
+        assert.deepEqual(await data(),before);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),wallet);
+        assert.equal((await page.getByTestId('trash-total').textContent()).trim(),'2');
+        const legacy=task(page,'Historical tombstone').getByRole('button',{name:'Historical tombstone',exact:true});
+        await legacy.press('Shift+F10');
+        assert.equal(await menu(page,label).count(),0);
+        await page.keyboard.press('Escape');
+        await page.getByRole('menu').waitFor({state:'detached'});
+        if(!zh){
+            await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+            await page.evaluate(()=>{
+                const getAll=IDBObjectStore.prototype.getAll;
+                IDBObjectStore.prototype.getAll=function(...args){
+                    const request=getAll.apply(this,args);
+                    const transaction=this.transaction;
+                    if(this.name==='Task'&&transaction.mode==='readonly'&&transaction.objectStoreNames.contains('TimerSession')){
+                        IDBObjectStore.prototype.getAll=getAll;
+                        queueMicrotask(()=>transaction.abort());
+                    }
+                    return request;
+                };
+            });
+            await menu(page,label).press('Enter');
+            await dialog.getByText('Could not read the deletion group. Try again.',{exact:true}).waitFor();
+            assert.equal(await dialog.getByRole('table').count(),0);
+            await dialog.getByRole('button',{name:'Review again',exact:true}).click();
+            await count('Group subtasks',1);
+            await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+            assert.deepEqual(await data(),before);
+            const bytes=await archive(page);
+            const recipient=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+            try{
+                await recipient.page.goto(url);await ready(recipient.page);
+                await restoreArchive(recipient.page,bytes);
+                assert.deepEqual((await read(recipient.page,'Task')).find(row=>row.id===id),before[0].find(row=>row.id===id));
+                assert.deepEqual((await read(recipient.page,'Subtask')).filter(row=>row.taskId===id),before[1].filter(row=>row.taskId===id));
+                await select(recipient.page,'Trash');
+                await task(recipient.page,name).waitFor();
+                await action(recipient.page,name,'Check permanent deletion');
+                await recipient.page.getByRole('dialog',{name:label}).getByRole('rowheader',{name:'Group subtasks',exact:true}).waitFor();
+            }finally{await recipient.context.close()}
+            await page.reload();await ready(page);await select(page,trash);await open();
+            await count('Group subtasks',1);
+            const other=await h.context.newPage();
+            try{
+                await other.goto(url);await ready(other);await select(other,trash);
+                await action(other,name,'Restore task');
+                await task(other,name).waitFor({state:'detached'});
+                await dialog.getByText('This task is no longer available for inspection.',{exact:true}).waitFor();
+                assert.equal(await dialog.getByRole('table').count(),0);
+                await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
+                await page.waitForFunction(()=>document.activeElement===document.querySelector('main h1'));
+                assert.equal((await page.getByTestId('trash-total').textContent()).trim(),'1');
+            }finally{await other.close()}
+        }
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS production deletion inspection '+colorScheme+' '+width+': scope, read-only dismissal, focus, history visibility'+(zh?'':', read failure/retry, V3 round trip, refresh and remote restore'));
+    }catch(error){
+        await page.screenshot({path:path.join(evidence,'trash-deletion-inspection-'+colorScheme+'-'+width+'-failure.png')}).catch(()=>{});
+        throw error;
+    }finally{await h.context.close()}
+}
+
 (async()=>{
     fs.mkdirSync(evidence,{recursive:true});
     const server=createAppServer({basePath:'/FocusTodo-Local/'});
@@ -708,7 +814,7 @@ async function batchRestore(browser,origin,url,locale,colorScheme,width){
     try{
         const browser=await launch('chromium');
         try{
-            if(!process.env.FOCUS_TRASH_BATCH_ONLY){
+            if(!process.env.FOCUS_TRASH_INSPECT_ONLY&&!process.env.FOCUS_TRASH_BATCH_ONLY){
                 if(!process.env.FOCUS_TRASH_PICKER_ONLY){
                     await ordinaryDeletion(browser,origin,url);
                     await desktop(browser,origin,url);
@@ -719,9 +825,13 @@ async function batchRestore(browser,origin,url,locale,colorScheme,width){
                     await restorePicker(browser,origin,url,locale,colorScheme,width);
                 }
             }
-            if(!process.env.FOCUS_TRASH_PICKER_ONLY){
+            if(!process.env.FOCUS_TRASH_INSPECT_ONLY&&!process.env.FOCUS_TRASH_PICKER_ONLY){
                 await batchRestore(browser,origin,url,'en','light',1280);
                 await batchRestore(browser,origin,url,'zh-CN','dark',375);
+            }
+            if(!process.env.FOCUS_TRASH_BATCH_ONLY&&!process.env.FOCUS_TRASH_PICKER_ONLY){
+                await deletionInspection(browser,origin,url,'en','light',1280);
+                await deletionInspection(browser,origin,url,'zh-CN','dark',375);
             }
         }finally{await browser.close()}
     }finally{server.close()}

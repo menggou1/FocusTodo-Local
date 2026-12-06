@@ -278,3 +278,47 @@ test('batch rejects a changed member or original list and aborts all rows on tra
         assert.equal((await rows(data,'Subtask'))[0].state,-1);
     }
 });
+
+test('permanent-deletion inspection is read-only and shows the exact scope or unknown membership',async t=>{
+    const {app,data,storage,dispose}=await open();t.after(dispose);
+    const task=await add(app,{name:'Synthetic inspection'});
+    const groupChild=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Grouped'}});
+    const independent=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Independent'}});
+    await app.business.command({type:'removeSubtask',id:independent.id});
+    const tomb=await remove(app,task);
+    const state=async()=>[await rows(data,'Task'),await rows(data,'Subtask'),await rows(data,'Pomodoro'),
+        await rows(data,'Schedule'),await rows(data,'TimerSession'),storage.getItem('FocusTodo.forestState')];
+    const before=await state();
+    const inspection=await app.business.inspectTrashDeletion(task.id);
+    assert.deepEqual(inspection,{name:task.name,groupChildren:1,olderChildren:1,focus:0,schedules:0,timers:0,repeating:false});
+    assert(Object.isFrozen(inspection));
+    assert.deepEqual(await state(),before);
+
+    await seed(data,'Pomodoro',[{id:'linked-history',state:-1,taskId:'',subtaskId:groupChild.id,interval:60,pomodoroInterval:60,endDate:1794096300000}]);
+    await seed(data,'Schedule',[{id:'linked-schedule',state:-1,taskId:task.id,interval:60,endDate:1794096300000}]);
+    const blocked=await app.business.inspectTrashDeletion(task.id);
+    assert.equal(blocked.groupChildren,null);
+    assert.equal(blocked.olderChildren,1);
+    assert.equal(blocked.focus,1);
+    assert.equal(blocked.schedules,1);
+    assert.equal((await rows(data,'Task')).find(row=>row.id===task.id).trash.id,tomb.trash.id);
+
+    await seed(data,'Task',[{id:'unverified-history',state:-1,name:'Legacy row'}]);
+    await assert.rejects(app.business.inspectTrashDeletion('unverified-history'),{code:'conflict'});
+});
+
+test('the live history guard relies on retaining the task tombstone',async t=>{
+    const first=await open();t.after(first.dispose);
+    const {app,data}=first;
+    const task=await add(app);
+    const other=await open({indexedDB:first.indexedDB,clock:first.clock,storage:first.physicalStorage});t.after(other.dispose);
+    await remove(app,task);
+    const history=()=>other.app.business.command({type:'addRecord',values:{taskId:task.id,interval:60,pomodoroInterval:60}});
+    await assert.rejects(history(),{code:'trash-unavailable'});
+
+    // Direct writes in fake IndexedDB model a physical purge. No production
+    // purge command exists. A stale editor can now create new dangling history.
+    await data.write(['Task'],tx=>{tx.objectStore('Task').delete(task.id)});
+    assert.equal((await history()).taskId,task.id);
+    assert.equal((await rows(data,'Task')).some(row=>row.id===task.id),false);
+});

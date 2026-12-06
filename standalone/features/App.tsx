@@ -1,3 +1,4 @@
+import { TrashDeletionInspection } from './workspace/TrashDeletionInspection';
 import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
 import { TrashBatchRestoreDialog } from './workspace/TrashBatchRestoreDialog';
@@ -70,6 +71,7 @@ function Workspace() {
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const [deletingTask,setDeletingTask]=useState<Entity|null>(null);
   const [restoringTask,setRestoringTask]=useState<Entity|null>(null);
+  const [inspectingTrashTask,setInspectingTrashTask]=useState<Entity|null>(null);
   const [trashSelection,setTrashSelection]=useState<ReadonlySet<string>|null>(null);
   const [trashBatch,setTrashBatch]=useState<readonly Entity[]|null>(null);
   const [restoredCount,setRestoredCount]=useState(0);
@@ -114,14 +116,14 @@ function Workspace() {
   currentDragView.current = dragViewKey;
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(()=>{
-    if(restoringTask||!restoreFocus.current)return;
+    if(restoringTask||inspectingTrashTask||!restoreFocus.current)return;
     const {id,restored}=restoreFocus.current;
     restoreFocus.current=null;
     const row=restored?null:taskScroll.current?.querySelector<HTMLElement>(
       `[data-task-id="${CSS.escape(id)}"] .workspace-task-name`
     );
     (row??heading.current)?.focus();
-  },[restoringTask]);
+  },[restoringTask,inspectingTrashTask]);
   useEffect(()=>{
     if(trashBatch||!batchFocus.current)return;
     const destination=batchFocus.current==='review'&&!batchReviewButton.current?.disabled?batchReviewButton.current:heading.current;
@@ -610,7 +612,11 @@ function Workspace() {
       setTrashBatch(null);
     }}/>}
     {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={restored=>closeRestoreDialog(restoringTask,restored)}/>}
-    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
+    {inspectingTrashTask&&<TrashDeletionInspection task={inspectingTrashTask} close={()=>{
+      restoreFocus.current={id:inspectingTrashTask.id,restored:false};
+      setInspectingTrashTask(null);
+    }}/>}
+    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} inspectDeletion={trashView?setInspectingTrashTask:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
   {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}
   </div>;

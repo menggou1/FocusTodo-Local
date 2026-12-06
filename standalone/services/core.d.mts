@@ -189,6 +189,10 @@ export interface CoreServices {
             repeating: boolean;
             confirm(repeat?: 'current'): Promise<unknown>;
         }>>;
+        inspectTrashDeletion(id: string): Promise<Readonly<{
+            name: string; groupChildren: number|null; olderChildren: number;
+            focus: number; schedules: number; timers: number; repeating: boolean;
+        }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
             entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
             destinations: readonly Entity[];

@@ -89,6 +89,26 @@ function trashRestoreReview(values, ids) {
     return { entries, needsDestination, destinations, ends: [...ends] };
 }
 
+function trashDeletionInspection(values, id) {
+    const task = values.tasks.find(row=>row.id===id && row.state===-1 && validTrashMarker(row.trash));
+    invariant(task,'Task no longer available for inspection','conflict');
+    const children = values.subtasks.filter(row=>row.taskId===id);
+    const childIds = new Set([...task.trash.children,...children.map(row=>row.id)]);
+    const references = row => row.taskId===id || childIds.has(row.subtaskId);
+    const {invalidTasks,invalidChildren} = inspectTrashGroups(values);
+    const groupValid = !invalidTasks.has(task) && !invalidChildren.some(row=>row.trashGroup===task.trash.id) &&
+        !values.tasks.some(row=>row.id!==id && row.trash?.id===task.trash.id);
+    return {
+        name: String(task.name ?? ''),
+        groupChildren: groupValid ? task.trash.children.length : null,
+        olderChildren: children.filter(row=>row.state===-1 && !Object.hasOwn(row,'trashGroup')).length,
+        focus: values.records.filter(references).length,
+        schedules: values.schedules.filter(references).length,
+        timers: values.sessions.filter(references).length,
+        repeating: !!Number(task.rCycle || 0) || !!task.rId,
+    };
+}
+
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {} }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
@@ -377,6 +397,9 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 repeating:!!review.task.rCycle&&!review.task.isFinished,
                 confirm:(repeat)=>command({type:'confirmTaskDeletion',id,review,repeat}),
             });
+        },
+        async inspectTrashDeletion(id) {
+            return immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>trashDeletionInspection(values,id))));
         },
         async prepareTrashRestore(selection) {
             invariant(selection.length && new Set(selection).size === selection.length &&
