@@ -37,7 +37,12 @@ const watchdog=setTimeout(()=>{console.error('1.9 acceptance exceeded four minut
    await p.waitForFunction(()=>{const switcher=document.querySelector('#focus-external-network').parentElement.getBoundingClientRect(),panel=document.querySelector('[class*="Settings-root"]').getBoundingClientRect();return switcher.bottom<=panel.bottom&&switcher.top>=panel.top;});
    await p.waitForTimeout(250);
    await p.screenshot({path:path.join(evidence,'1.9-network-setting.png')});
-   await p.getByText('外观',{exact:true}).click();const bing=p.locator('[data-theme-id="__bing_daily__"]');await bing.focus();await p.keyboard.press('Enter');
+   await p.getByText('外观',{exact:true}).click();
+   const bing=p.locator('[data-theme-id="__bing_daily__"]');
+   await bing.waitFor();
+   // The first card can come from the legacy poller. The Appearance observer can replace it in the next frame's timer.
+   await p.evaluate(()=>new Promise(resolve=>requestAnimationFrame(function finishBingRender(){setTimeout(resolve,0);})));
+   await bing.press('Enter');
    await p.locator('#focus-local-notice').filter({hasText:'请打开外部联网'}).waitFor();assert.equal(await p.evaluate(()=>localStorage.getItem('lexible-active-custom-theme')),null);assert.deepEqual(external,[]);assert.deepEqual(await p.evaluate(()=>startupCsp),[]);
    await p.screenshot({path:path.join(evidence,'1.9-network-prompt.png')});
    await p.getByText('通用',{exact:true}).click();await toggle.focus();await p.keyboard.press('Space');assert.equal(await toggle.isChecked(),true);
