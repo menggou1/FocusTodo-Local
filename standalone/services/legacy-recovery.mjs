@@ -135,6 +135,7 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
                 typeof forest.fields.Sunlight !== 'string' || forest.fields.Sunlight.trim() === '' ||
                 !integer(Number(forest.fields.Sunlight), 0, Number.MAX_SAFE_INTEGER) ||
                 !Number.isFinite(forest.awarded) || forest.awarded < 0 ||
+                (forest.makeupCards !== undefined && (forest.version !== 2 || !integer(forest.makeupCards, 0, Number.MAX_SAFE_INTEGER))) ||
                 (forest.version === 2 && (!integer(forest.lifetime, Number(forest.fields.Sunlight), Number.MAX_SAFE_INTEGER) ||
                     !integer(forest.badges, 0, Number.MAX_SAFE_INTEGER) || !record(forest.focus) ||
                     !record(forest.calendar) || !Array.isArray(forest.pending) || !Array.isArray(forest.log) ||

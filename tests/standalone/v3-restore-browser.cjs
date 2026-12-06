@@ -78,6 +78,8 @@ async function read(page) {
             await new Promise((resolve, reject) => { tx.oncomplete = resolve; tx.onabort = () => reject(tx.error); });
             db.close();
             const ledger = JSON.parse(localStorage.getItem('FocusTodo.forestState'));
+            ledger.fields.Sunlight = '100';
+            ledger.lifetime = Math.max(ledger.lifetime, 100);
             ledger.focus['id:v3-focus'] = 1;
             ledger.pending.push({ itemType: 0, id: 'v3-focus', date: now - 86400000, powerValue: 1 });
             localStorage.setItem('FocusTodo.forestState', JSON.stringify(ledger));
@@ -85,6 +87,15 @@ async function read(page) {
         await sender.reload();
         await ready(sender);
         await sender.locator('[data-view=forest]').click();
+        const senderForest=sender.getByTestId('forest-page');
+        await senderForest.locator('.forest-capacity strong').waitFor();
+        await senderForest.getByRole('button',{name:'Shop',exact:true}).click();
+        const shop=senderForest.locator('aside[data-drawer=shop]');
+        await shop.getByRole('button',{name:'Buy makeup card · 30 g',exact:true}).click();
+        await shop.getByText('Available sunlight · 70 g',{exact:true}).waitFor();
+        await shop.getByRole('button',{name:'Close',exact:true}).click();
+        await shop.waitFor({state:'detached'});
+        await senderForest.getByRole('region',{name:'Backpack'}).getByText('Makeup cards 1',{exact:true}).waitFor();
         await sender.getByRole('combobox',{name:'Forest background'}).selectOption('misty-cliffs');
         await sender.waitForFunction(() => localStorage.getItem('ForestScene') === 'misty-cliffs');
         await sender.getByRole('combobox',{name:'Background stage'}).selectOption('3');
@@ -178,12 +189,15 @@ async function read(page) {
         await recipient.reload();
         await ready(recipient);
         const restored = await read(recipient);
+        assert.equal(JSON.parse(restored.settings['FocusTodo.forestState']).makeupCards,1);
         for (const table of ['Task','Subtask','Pomodoro']) assert.deepEqual(restored.rows[table], expected.rows[table]);
         for (const key of ['FocusTodo.settingPresets','ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
             assert.equal(restored.settings[key], expected.settings[key], key);
         }
         assert(!Object.values(restored.settings).includes(phrase));
         await recipient.locator('[data-view=forest]').click();
+        const restoredBag=recipient.getByRole('region',{name:'Backpack'});
+        await restoredBag.getByText('Makeup cards 1',{exact:true}).waitFor();
         assert.equal(await recipient.getByRole('combobox',{name:'Forest background'}).inputValue(),'misty-cliffs');
         assert.equal(await recipient.getByRole('combobox',{name:'Background stage'}).inputValue(),'3');
         assert(!restored.rows.LocalMeta.some(row=>['maintenance','settings-journal'].includes(row.id)));

@@ -76,6 +76,12 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
         value => { value.indexedDB.Subtask.push({ id: 'child', state: 0, taskId: 'missing' }); },
         value => { value.indexedDB.Schedule.push({ id: 'schedule', endDate: 1, interval: 0 }); },
         value => { value.localStorage['FocusTodo.forestState'] = '{"version":2,"fields":{"Sunlight":"3"},"awarded":0,"log":{}}'; },
+        ...[-1, 1.5, '2', null, Number.MAX_SAFE_INTEGER + 1].map(makeupCards => value => {
+            value.localStorage['FocusTodo.forestState'] = JSON.stringify({
+                version:2, fields:{Sunlight:'3'}, awarded:0, lifetime:3, badges:0,
+                baseline:Date.parse(payload.created), pending:[], focus:{}, calendar:{}, log:[], makeupCards,
+            });
+        }),
     ]) {
         const malformed = structuredClone(payload);
         mutate(malformed);

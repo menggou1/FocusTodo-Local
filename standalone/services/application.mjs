@@ -38,7 +38,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
     const core = createTimerCore({ translate }), codec = createBackupCodec({ compression, translate });
     const themeFactory = createThemeJournal({ now, random, translate });
-    let timer, data, settings, business, audio, reminders, ready = false, disposed = false, halted = false, poll;
+    let timer, data, settings, business, audio, reminders, forest, ready = false, disposed = false, halted = false, poll;
     let lastWallpaperCheck = null, imageStageRevision = 0;
     const imageHealthListeners = new Set();
     const refreshWallpaper = () => {
@@ -68,6 +68,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (type === 'maintenance' || type === 'versionchange' || type === 'blocked') audio?.suspend();
             if (['versionchange','blocked','invalidated'].includes(type)) { halted = true; cancel(poll); network?.cancel(); }
             if (ready && !data.maintenance && ['timer-changed','tasks-changed','calendar-changed','settings-changed'].includes(type)) Promise.resolve().then(refresh).catch(report);
+            if (type === 'achievements-changed') forest?.notifyChanged();
             onEvent(type, detail);
         },
     });
@@ -107,9 +108,10 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const wallpaper = createWallpaperService({ themes, settings, network, image, parseImage: themeFactory.bingImageFromResponse, now, randomUUID });
     reminders = createReminderService({ business, storage, data, notifications, now, setTimeout: schedule, clearTimeout: cancel, onError: report, title: () => language.locale.startsWith('zh') ? '任务到时提醒' : 'Task reminder' });
     const release = createReleaseService({ metadata: releases, storage, data, language });
-    const forest = createForestService({ data, storage, now });
-    const unobserve = observe({ refresh: () => refresh().catch(report), suspend: () => audio?.suspend(),
-        resume: () => { audio?.resume(); refresh().catch(report); }, visibility: () => { audio?.update(); if (visible()) refresh().catch(report); } });
+    forest = createForestService({ data, storage, now });
+    const refreshObserved = () => { forest.notifyChanged(); refresh().catch(report); };
+    const unobserve = observe({ refresh: refreshObserved, suspend: () => audio?.suspend(),
+        resume: () => { audio?.resume(); refreshObserved(); }, visibility: () => { audio?.update(); if (visible()) refreshObserved(); } });
     const dispose = () => {
         disposed = true; ready = false; cancel(poll); unobserve(); unsubscribeTimer();
         wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();

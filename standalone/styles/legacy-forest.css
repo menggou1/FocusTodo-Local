@@ -96,3 +96,34 @@
 .forest-tree-guide-detail-head span{color:var(--workspace-text)}
 .forest-tree-guide-controls button{padding:5px 8px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);cursor:pointer}
 .forest-tree-guide-controls [aria-disabled=true]{opacity:.55;cursor:default}
+
+.forest-home-scroll{display:flex;flex-direction:column;gap:8px}
+.forest-home-scroll>section{flex:none}
+.forest-inventory{display:flex;flex:none;align-items:center;flex-wrap:wrap;gap:4px 6px;padding:6px;font-size:12px}
+.forest-inventory h3,.forest-check-in h3{font-size:inherit;font-weight:500;margin:0}
+.forest-inventory>div{display:flex;align-items:center;gap:4px}
+.forest-item-art{display:block;width:24px;height:24px;object-fit:contain;flex:none}
+.forest-inventory .forest-item-art{width:18px;height:18px}
+.forest-shop-items{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.forest-shop-items button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;aspect-ratio:1;padding:6px;min-width:0}
+.forest-shop-items .forest-item-art{width:28px;height:28px}
+.forest-check-in{padding:6px 8px 8px;font-size:12px}
+.forest-check-in-heading{position:sticky;top:0;z-index:1;background:var(--workspace-panel);padding-top:3px}
+.forest-check-in-week,.forest-check-in-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;text-align:center}
+.forest-check-in-week{margin:4px 0;color:var(--workspace-muted);font-size:10px}
+.forest-check-in-grid{list-style:none;margin:0;padding:0}
+.forest-check-in-grid :is(button,time){display:grid;place-items:center;width:24px;height:24px;max-width:100%;margin:auto;padding:0;border:1px solid transparent;border-radius:50%;color:inherit;font:inherit}
+.forest-check-in-grid [data-status=real] time{background:#226139;color:white}
+.forest-check-in-grid [data-status=makeup] time{border-color:#4c9d56}
+.forest-check-in-grid [data-status=legacy] time{border-color:var(--workspace-line)}
+.forest-check-in-grid [data-status=missing] :is(button,time){background:var(--workspace-bg);color:var(--workspace-muted)}
+.forest-check-in-grid [data-status=future] time{border:1px dashed var(--workspace-line);color:var(--workspace-muted)}
+.forest-check-in-grid [data-status=missing] button{border-color:var(--workspace-accent);color:var(--workspace-text);cursor:pointer}
+.forest-check-in-grid [data-status=missing] button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
+.forest-check-in-legend{display:flex;flex-wrap:wrap;gap:4px 9px;margin-top:6px;font-size:10px}
+.forest-check-in-legend span::before{content:"";display:inline-block;width:8px;height:8px;margin-inline-end:3px;border-radius:50%;border:1px solid var(--workspace-line)}
+.forest-check-in-legend [data-status=real]::before{background:#226139;border-color:#226139}
+.forest-check-in-legend [data-status=makeup]::before{border-color:#4c9d56}
+.forest-check-in-legend [data-status=missing]::before{background:var(--workspace-bg)}
+.forest-check-in-legend [data-status=future]::before{border-style:dashed}
+.forest-makeup-note{color:var(--workspace-muted)}

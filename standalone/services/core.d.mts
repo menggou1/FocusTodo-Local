@@ -222,7 +222,9 @@ export interface CoreServices {
         remove(id: string): Promise<void>; bing(): Promise<CompatibleRecord>; dispose(): void };
     readonly audio: AudioService | undefined;
     readonly forest: { dailyLaunch(): Promise<void>; rewards(): Promise<{itemType: 0 | 1 | 2 | 3; id: string; date: number; powerValue: number}[]>; read(): CompatibleRecord; get(field: string): string | number; set(field: string, value: string | number): Promise<void>;
-        purchase(kind:'badge'|'makeup'):Promise<boolean>;
+        purchase(kind:'badge'):Promise<boolean>;
+        buyMakeupCard():Promise<boolean>; redeemMakeup(date:string):Promise<'redeemed'|'no-card'|'unavailable'>;
+        subscribe(listener:()=>void):()=>void; getSnapshot():string|null;
         collectAll(items:{itemType:number;id:string;date:number;powerValue:number}[]):Promise<{amount:number;totalPoints:number}>;
         collect(item: {itemType: 0 | 1 | 2 | 3; id: string; date: number; powerValue: number}): Promise<CompatibleRecord>;
         syncAchievements(): Promise<{metrics: {seconds: number; tasks: number; days: number; login:number}; earned: Record<string, number>; reward: number; unlocked: string[]}> };

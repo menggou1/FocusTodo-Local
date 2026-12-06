@@ -4,6 +4,7 @@ import { Avatar } from './Avatar';
 import { SettingsSelect } from './SoundSettings';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useWorkspace } from './Context';
+import { Dialog } from './Dialog';
 import { achievementCatalog } from '../../domain/achievements.mjs';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
 
@@ -78,7 +79,7 @@ function ForestGuidance() {
      <h3>{language.legacyText('frt_guide_gen_sun')}</h3>
      <p>{t(`每专注 1 分钟产生 1 g 阳光，单次最多 ${singleLimit} g。待领专注阳光合计最多 ${pendingLimit} g，包含未成熟部分。`,`One minute of focus earns 1 g of sunlight, up to ${singleLimit} g per session. The pending focus pool holds up to ${pendingLimit} g, including immature sunlight.`)}</p>
      <p>{t(`每天首次真实签到立即入账，金额为 ${loginBase} g 加当前连签天数（额外最多 ${loginBonusCap} g）。第 1 天得 ${loginBase+1} g，第 ${loginBonusCap} 天起每天得 ${loginBase+loginBonusCap} g。`,`Your first real check-in of each local day immediately credits ${loginBase} g plus 1 g per day in your streak, up to ${loginBonusCap} g extra. Day 1 earns ${loginBase+1} g. From day ${loginBonusCap} onward, you earn ${loginBase+loginBonusCap} g per day.`)}</p>
-     <p>{t(`昨天缺签时，可在商店花 ${makeupPrice} g 补签一次。补签接续日常连签，不补发昨天的阳光，也不计入真实连续签到成就。`,`If you missed yesterday, spend ${makeupPrice} g in the shop to make up that day once. It bridges the daily streak without paying yesterday’s reward or counting toward real check-in achievements.`)}</p>
+     <p>{t(`可在商店花 ${makeupPrice} g 购买一张补签卡。昨天缺签时，点击该日期并确认使用一张卡。补签接续日常连签，不补发昨天的阳光，也不计入真实连续签到成就。`,`Buy a makeup card in the shop for ${makeupPrice} g. If you missed yesterday, select its date and confirm using a card. This bridges the daily streak without paying yesterday’s reward or counting toward real check-in achievements.`)}</p>
      <p>{t(`成就首次达成时立即入账。首次真实连续签到 ${realStreakRewards}，可与当日签到奖励叠加。完成任务本身没有单独的阳光奖励。`,`Achievements credit sunlight immediately, once per achievement. Uninterrupted real check-ins earn ${realStreakRewards}, each in addition to the daily check-in reward. Completing a task itself does not grant a separate sunlight reward.`)}</p>
     </section>
     <section>
@@ -97,18 +98,63 @@ function ForestGuidance() {
  </div>;
 }
 
+function MakeupCardIcon() {
+ return <svg className="forest-item-art" viewBox="0 0 32 32" aria-hidden="true">
+  <rect x="4" y="6" width="24" height="22" rx="5" fill="#d7e9ff" stroke="#287eb9" strokeWidth="2"/>
+  <path d="M4 12h24M10 5v4m12-4v4" fill="none" stroke="#287eb9" strokeWidth="2" strokeLinecap="round"/>
+  <path d="m11 20 3 3 7-7" fill="none" stroke="#226139" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/>
+ </svg>;
+}
+
+function ForestCheckIn({calendar,now,choose}:{calendar:Record<string,string>;now:number;choose(date:string):void}) {
+ const {services}=useWorkspace(),locale=services.language.locale,t=(zh:string,en:string)=>locale.startsWith('zh')?zh:en;
+ const today=localDay(now),yesterday=localDay(now,-1),first=new Date(localDay(now,-29)+'T12:00:00');
+ const start=-29-(first.getDay()+6)%7,end=(7-new Date(today+'T12:00:00').getDay())%7;
+ const fullDate=new Intl.DateTimeFormat(locale,{dateStyle:'full'}),weekday=new Intl.DateTimeFormat(locale,{weekday:'short'});
+ const labels={real:t('真实签到','Checked in'),makeup:t('补签','Makeup'),legacy:t('旧版登录记录','Legacy login'),
+  missing:t('缺签','Missed'),future:t('未来日期','Future date')};
+ const legend=['real','makeup','missing','future'] as const;
+ const title=t('连续签到','Check-in streak');
+ return <section className="forest-check-in" aria-label={title}>
+  <header className="forest-check-in-heading">
+   <h3>{title} · {streak(new Set(Object.keys(calendar)),today)} {t('天','days')}</h3>
+   <div className="forest-check-in-week" aria-hidden="true">
+    {Array.from({length:7},(_,index)=><span key={index}>{weekday.format(new Date(2024,0,1+index))}</span>)}
+   </div>
+  </header>
+  <ul className="forest-check-in-grid">
+   {Array.from({length:end-start+1},(_,index)=>{
+    const date=localDay(now,start+index),state=(calendar[date]||(date>today?'future':'missing')) as keyof typeof labels;
+    const label=fullDate.format(new Date(date+'T12:00:00'))+' · '+labels[state];
+    const eligible=date===yesterday&&state==='missing';
+    return <li key={date} data-date={date} data-status={state}>
+     {eligible?<button type="button" aria-label={label+' · '+t('可补签','Makeup available')} title={label} onClick={()=>choose(date)}>{Number(date.slice(-2))}</button>
+      :<time dateTime={date} title={label} aria-current={date===today?'date':undefined}>
+       <span aria-hidden="true">{Number(date.slice(-2))}</span><span className="workspace-sr">{label}</span>
+      </time>}
+    </li>;
+   })}
+  </ul>
+  <div className="forest-check-in-legend">
+   {legend.map(state=><span key={state} data-status={state}>{labels[state]}</span>)}
+  </div>
+ </section>;
+}
+
 export function Forest() {
  const {services,text,run,busy,blocked}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
  const profile=useSyncExternalStore(services.settings.subscribeProfile,services.settings.profile);
  const {forestScene,forestStage}=useSyncExternalStore(services.settings.subscribe,services.settings.getSnapshot);
  const snapshot=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot);
+ useSyncExternalStore(services.forest.subscribe,services.forest.getSnapshot);
  const [rewards,setRewards]=useState<Reward[]|null>(null),[earned,setEarned]=useState<Achievements|null>(null),[version,setVersion]=useState(0),[show,setShow]=useState<'achievements'|'help'|'shop'|'log'|null>(null),[error,setError]=useState(false),[flying,setFlying]=useState<Reward[]>([]),[tip,setTip]=useState('');
  const locations=useRef(new Map<string,{x:number;y:number}>()),tree=useRef<HTMLImageElement>(null),sunLayer=useRef<HTMLDivElement>(null),tipTimer=useRef<ReturnType<typeof setTimeout>|null>(null),mounted=useRef(true);
  const collecting=useRef(false),flightVisible=useRef<Reward[]|null>(null),animations=useRef(new Set<Animation>());
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;if(tipTimer.current)clearTimeout(tipTimer.current);for(const animation of animations.current)animation.cancel();animations.current.clear()}},[]);
  useEffect(()=>{let live=true;const refresh=async()=>{try{await services.forest.dailyLaunch();const [items,data]=await Promise.all([services.forest.rewards(),services.forest.syncAchievements()]);if(live){setRewards(items);setEarned(data);setError(false)}}catch{if(live)setError(true)}};void refresh();const timer=setInterval(()=>{void refresh()},30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,version]);
  const [treeGuide,setTreeGuide]=useState<{initial:number|null}|null>(null);
- const state=services.forest.read(),balance=Number((state.fields as Record<string,string>).Sunlight)||0,badges=Number(state.badges)||0;
+ const [makeupDate,setMakeupDate]=useState(''),[makeupUnavailable,setMakeupUnavailable]=useState(false);
+ const state=services.forest.read(),balance=Number((state.fields as Record<string,string>).Sunlight)||0,badges=Number(state.badges)||0,cards=Number(state.makeupCards)||0;
  const [shown,setShown]=useState(balance),[gain,setGain]=useState({sequence:0,amount:0});
  const frame=useRef(0),fade=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
  useEffect(()=>()=>{cancelAnimationFrame(frame.current);clearTimeout(fade.current)},[]);
@@ -129,7 +175,7 @@ export function Forest() {
   meadow['../../../public/img/forest-scene-meadow-'+stage+'.jpg']:
   scenes['../../../public/img/forest-scene-'+forestScene+'-'+stage+'.webp'];
  const paintedScene=usePaintedBackground(sceneUrl);
- const calendar=(state.calendar||{}) as Record<string,string>,today=localDay(Date.now()),yesterday=localDay(Date.now(),-1);
+ const calendar=(state.calendar||{}) as Record<string,string>;
  const log=(state.log||[]) as {kind:string;time:number;amount:number}[];
  const [,tick]=useState(0),now=Date.now();
  const unclaimed=error?[]:rewards??[],available=unclaimed.filter(item=>item.date+day<=now);
@@ -149,9 +195,15 @@ export function Forest() {
  const [filter,setFilter]=useState<'all'|'income'|'expense'>('all');
  const entries=log.filter(entry=>filter==='all'||(filter==='income'?entry.amount>0:entry.amount<0));
 
- const labels:Record<string,string>={real:t('真实签到','Checked in'),legacy:t('旧版登录记录','Legacy login'),makeup:t('补签','Makeup'),missing:t('缺签','Missed')};
  const events:Record<string,string>={login:t('签到奖励','Check-in reward'),collect:t('手动收取','Collected'),badge:t('购买奖章','Medal purchase'),makeup:t('补签卡','Makeup card')};
- async function buy(kind:'badge'|'makeup'){await run(async()=>{await services.forest.purchase(kind)});setVersion(v=>v+1)}
+ async function buyMedal(){await run(()=>services.forest.purchase('badge'));setVersion(v=>v+1)}
+ async function confirmMakeup(){
+  await run(async()=>{
+   const result=await services.forest.redeemMakeup(makeupDate);
+   if(result==='redeemed')setMakeupDate('');
+   else if(result==='unavailable')setMakeupUnavailable(true);
+  });
+ }
  const suns=flightVisible.current||[...unclaimed,...flying.filter(item=>!unclaimed.some(row=>key(row)===key(item)))].slice(-100);
  const missing=suns.filter(item=>!locations.current.has(key(item)));if(missing.length){const generated=generateLocations(suns.length,380,447);for(const item of missing)locations.current.set(key(item),generated[suns.findIndex(row=>key(row)===key(item))])}
  async function collect(items:Reward[]) {
@@ -191,7 +243,7 @@ export function Forest() {
  function explainMaturity(item:Reward){const remaining=(86400000-Date.now()+item.date)/3600000,hours=Math.max(0,Math.floor(remaining)),minutes=Math.max(0,Math.floor(60*(remaining-hours)));setTip(services.language.legacyText('frt_sun_tip',hours,minutes));if(tipTimer.current)clearTimeout(tipTimer.current);tipTimer.current=setTimeout(()=>setTip(''),2500)}
  const titles=['frt_pomo','frt_task','frt_login','frt_login_continue'].map(name=>services.language.legacyText(name,''));
  return <section className="legacy-forest" data-testid="forest-page"><div className="domain-forest-scene" data-scene={forestScene} data-stage={stage} style={{backgroundImage:`url("${paintedScene}")`}}><div className="legacy-forest-user"><div><div className="legacy-forest-level-top"><strong><button type="button" className="forest-current-tree" aria-label={t('查看当前树木','View current tree')} onClick={()=>setTreeGuide({initial:accountLevel})}>LV.{level}</button></strong>{badges>0&&<span className="legacy-forest-badges"><img src={image('forest-badge')} alt=""/>{badges}</span>}{gain.amount>0&&<small key={gain.sequence} className="forest-gain">+{gain.amount} g</small>}</div><div className="legacy-forest-exp"><i style={{width:progress*100+'%'}}/><span>{upper?shown-lower:shown}g{upper?' / '+(upper-lower)+'g':''}</span></div></div><Avatar src={profile.avatar} alt=""/></div><ForestTree ref={tree} scene level={level} alt={'LV.'+level}/><div ref={sunLayer} className="domain-suns">{suns.map(item=>{const ready=now-item.date>=day,remaining=day-now+item.date,hours=Math.max(0,Math.floor(remaining/3600000)),minutes=Math.max(0,Math.floor(remaining/60000)%60),point=locations.current.get(key(item))!,collecting=flying.some(row=>key(row)===key(item));return <button key={key(item)} className={'legacy-forest-sun'+(collecting?' collecting':'')} data-reward={key(item)} data-mature={ready} aria-busy={collecting} style={{left:`calc((100% - 48px) * ${point.x/332})`,top:`calc((100% - 68px) * ${point.y/379})`}} disabled={busy||blocked||collecting} title={titles[item.itemType]} aria-label={titles[item.itemType]+' '+item.powerValue+' g'} onClick={()=>{if(ready)void collect([item]);else explainMaturity(item)}}><span><img src={image('sun')} alt=""/><strong>{item.powerValue}g</strong></span><small><img src={image(ready?'sun-hand':'sun-timer')} alt=""/>{ready?t('收取','Collect'):hours+':'+String(minutes).padStart(2,'0')}</small></button>})}</div>{tip&&<div className="legacy-forest-tip" role="status">{tip}</div>}<div className="legacy-forest-actions"><button aria-label={t('成就','Achievements')} title={t('成就','Achievements')} onClick={()=>setShow('achievements')}><img src={image('forest-badge')} alt=""/></button><button aria-label={t('专注森林攻略','Forest guide')} title={t('专注森林攻略','Forest guide')} onClick={()=>setShow('help')}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 5v15M12 5C8 2 4 3 2 4v14c3-1 6-1 10 2 4-3 7-3 10-2V4c-2-1-6-2-10 1Z"/></svg></button><button disabled={busy||blocked||flying.length>0||!available.length} aria-label={t('一键收取','Collect all')+(rewards&&!error?' ('+available.reduce((n,r)=>n+r.powerValue,0)+' g)':'')} title={t('一键收取','Collect all')} onClick={()=>{void collect(available)}}><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M8 13V6a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-3a1.5 1.5 0 0 1 3 0v6c0 4-2.5 7-6 7h-1c-2 0-3.3-.9-4.5-2.5L4 14a1.6 1.6 0 0 1 2.4-2.1L8 13Z"/></svg></button></div></div>
- <aside className="legacy-forest-activity"><header>{t('连续签到','Check-in streak')} · {streak(new Set(Object.keys(calendar)),today)} {t('天','days')}</header>
+ <aside className="legacy-forest-activity">
  <label className="forest-scene-choice"><span>{t('森林背景','Forest background')}</span>
   <SettingsSelect searchable={false} selectedMark fitDialog aria-label={t('森林背景','Forest background')} value={forestScene} disabled={blocked} aria-disabled={busy||undefined} onChange={event=>{const scene=forestSceneIds.find(id=>id===event.currentTarget.value);if(scene)void run(()=>services.settings.set('forestScene',scene))}}>
    {forestSceneIds.map(id=><option key={id} value={id}>{t(...sceneNames[id])}</option>)}
@@ -206,6 +258,13 @@ export function Forest() {
   </SettingsSelect>
  </label>
  <nav className="forest-tools"><button onClick={()=>setShow('shop')}>{t('商店','Shop')}</button><button onClick={()=>setShow('log')}>{t('阳光日志','Sunlight log')}</button><button type="button" onClick={()=>setTreeGuide({initial:null})}>{t('树木图鉴','Tree guide')}</button></nav>
+ <section className="forest-inventory" aria-label={t('背包','Backpack')}>
+  <h3>{t('背包','Backpack')}</h3>
+  <div><img className="forest-item-art" src={image('forest-badge')} alt=""/>{t('奖章','Medals')} <strong>{badges}</strong></div>
+  <div><MakeupCardIcon/>{t('补签卡','Makeup cards')} <strong>{cards}</strong></div>
+ </section>
+ <div className="legacy-forest-scroll-container">
+ <div className="legacy-forest-activity-list forest-home-scroll" data-forest-scroll="home">
  <section className="forest-capacity" aria-label={t('待领专注阳光','Pending focus sunlight')}>
  {error?<p role="alert">{t('无法读取待领阳光，将自动重试。','Could not read pending sunlight. The app will retry automatically.')}</p>:rewards===null?<p>{t('正在读取待领阳光…','Loading pending sunlight…')}</p>:<>
  <strong>{t('待领专注阳光','Pending focus sunlight')} · {occupied} / {forestRules.pendingLimit} g</strong>
@@ -213,11 +272,34 @@ export function Forest() {
  {Number.isFinite(nextFocus)&&<p>{t('下一笔专注阳光可领时间','Next focus sunlight ready')} · <time dateTime={new Date(nextFocus).toISOString()}>{new Date(nextFocus).toLocaleString(services.language.locale)}</time></p>}
  {occupied===forestRules.pendingLimit&&<p>{readyFocus?t('已满，领取成熟的专注阳光可腾出空间。','Full. Collect mature focus sunlight to free space.'):t('已满，专注阳光成熟并领取后可腾出空间。','Full. Space opens when you collect mature focus sunlight.')}</p>}
  </>}</section>
- <div className="legacy-forest-activity-list">{Array.from({length:30},(_,i)=>localDay(Date.now(),-i)).map(date=><div className="legacy-forest-activity-row" key={date}><time>{date}</time><strong>{labels[calendar[date]||'missing']}</strong></div>)}</div></aside>
+ <ForestCheckIn calendar={calendar} now={now} choose={date=>{setMakeupUnavailable(false);setMakeupDate(date)}}/>
+ </div></div></aside>
  {show&&<ForestDrawer kind={show} title={show==='shop'?t('商店','Shop'):show==='log'?t('阳光日志','Sunlight log'):show==='achievements'?t('成就','Achievements'):services.language.legacyText('frt_guide_title')} closeLabel={text.close} close={()=>setShow(null)}>
- {show==='shop'?<div className="forest-shop"><p>{t('可用阳光','Available sunlight')} · {balance} g</p><button disabled={busy||blocked||balance<thresholds[thresholds.length-1]} onClick={()=>void buy('badge')}>{t('购买奖章','Buy medal')} · {thresholds[thresholds.length-1]} g</button><button disabled={busy||blocked||!!calendar[yesterday]||balance<forestRules.makeupPrice} onClick={()=>void buy('makeup')}>{t('补签昨天','Make up yesterday')} · {forestRules.makeupPrice} g</button></div>:show==='log'?<div className="legacy-forest-activity-list"><p>LV.{accountLevel} · {next?t('距下一级','To next level')+' '+(next-balance)+' g':t('最高等级','Maximum level')}</p><progress aria-label={t('当前等级进度','Current level progress')} max={next?next-thresholds[accountLevel]:1} value={next?balance-thresholds[accountLevel]:1}/><p>{t('可用','Available')} {balance} g · {t('累计获得','Lifetime earned')} {Number(state.lifetime)} g</p><nav className="forest-tools" aria-label={t('账目筛选','Filter transactions')}>{(['all','income','expense'] as const).map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{[t('全部','All'),t('收入','Income'),t('支出','Expenses')][i]}</button>)}</nav>
+ {show==='shop'?<div className="forest-shop">
+  <p>{t('可用阳光','Available sunlight')} · {balance} g</p>
+  <div className="forest-shop-items">
+   <button type="button" aria-label={t('购买奖章','Buy medal')+' · '+thresholds[thresholds.length-1]+' g'}
+    disabled={busy||blocked||balance<thresholds[thresholds.length-1]} onClick={()=>void buyMedal()}>
+    <img className="forest-item-art" src={image('forest-badge')} alt=""/><span>{t('购买奖章','Buy medal')}</span><small>{thresholds[thresholds.length-1]} g</small>
+   </button>
+   <button type="button" aria-label={t('购买补签卡','Buy makeup card')+' · '+forestRules.makeupPrice+' g'}
+    disabled={busy||blocked||state.version!==2||balance<forestRules.makeupPrice} onClick={()=>void run(services.forest.buyMakeupCard)}>
+    <MakeupCardIcon/><span>{t('购买补签卡','Buy makeup card')}</span><small>{forestRules.makeupPrice} g</small>
+   </button>
+  </div>
+ </div>:show==='log'?<div className="legacy-forest-activity-list"><p>LV.{accountLevel} · {next?t('距下一级','To next level')+' '+(next-balance)+' g':t('最高等级','Maximum level')}</p><progress aria-label={t('当前等级进度','Current level progress')} max={next?next-thresholds[accountLevel]:1} value={next?balance-thresholds[accountLevel]:1}/><p>{t('可用','Available')} {balance} g · {t('累计获得','Lifetime earned')} {Number(state.lifetime)} g</p><nav className="forest-tools" aria-label={t('账目筛选','Filter transactions')}>{(['all','income','expense'] as const).map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{[t('全部','All'),t('收入','Income'),t('支出','Expenses')][i]}</button>)}</nav>
  {entries.length===0&&<p>{filter==='income'?t('暂无收入记录','No income yet'):filter==='expense'?t('暂无支出记录','No expenses yet'):t('暂无账目记录','No transactions yet')}</p>}
  {entries.slice().reverse().map((entry,i)=><div className="legacy-forest-activity-row" key={i}><div><strong>{events[entry.kind]||t('成就','Achievement')+' '+entry.kind}</strong><time>{new Date(entry.time).toLocaleString()}</time></div><span>{entry.amount>0?'+':''}{entry.amount} g</span></div>)}</div>:show==='achievements'?<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="achievements">{earned&&achievements.map(([id,zh,en,metric,target,reward],index)=><div key={id} className="domain-achievement" data-achievement={id} data-earned={!!earned.earned[id]}><img src={image('rank-'+['bronze','silver','gold'][index%3])} alt={earned.earned[id]?t('已完成','Completed'):t('未完成','Incomplete')}/><div><strong>{t(zh,en)}</strong><small>{metric==='login'?t('真实连续签到','Consecutive real check-ins'):services.language.text(descriptions[index]) as string} · {Math.min(target/(metric==='seconds'?3600:1),Math.floor(earned.metrics[metric]/(metric==='seconds'?3600:1)))}/{metric==='seconds'?target/3600:target}</small></div><span>+{reward}g</span></div>)}</div></div>:<ForestGuidance/>}
  </ForestDrawer>}
+ {makeupDate&&<Dialog className="legacy-backup-dialog forest-makeup-dialog" appTile title={t('确认补签','Confirm makeup')} close={()=>setMakeupDate('')}>{dismiss=>
+  <form onSubmit={event=>{event.preventDefault();if(!busy&&!blocked&&cards>0&&!makeupUnavailable)void confirmMakeup()}}>
+   <p><time dateTime={makeupDate}>{new Intl.DateTimeFormat(services.language.locale,{dateStyle:'long'}).format(new Date(makeupDate+'T12:00:00'))}</time></p>
+   <p>{t('使用一张补签卡接续昨天的签到。','Use one makeup card to fill yesterday’s missed check-in.')}</p>
+   <p className="forest-makeup-note" role="status">{makeupUnavailable?t('该日期已无法补签。','That date can no longer be made up.'):
+    cards===0?t('没有补签卡。','You have no makeup cards.'):t('剩余补签卡','Makeup cards available')+' · '+cards}</p>
+   <footer><button type="button" disabled={busy} onClick={dismiss}>{text.cancel}</button>
+    <button type="submit" className="primary" disabled={busy||blocked||cards===0||makeupUnavailable}>{t('使用补签卡','Use makeup card')}</button></footer>
+  </form>
+ }</Dialog>}
  {treeGuide&&<ForestTreeGuide initial={treeGuide.initial} current={accountLevel} verifiedMaximum={hasRecordedMaximumTree(state,now)} close={()=>setTreeGuide(null)}/>}</section>;
 }

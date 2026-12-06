@@ -552,7 +552,7 @@ function snapshot(page){return page.evaluate(async()=>{
      t('up to '+rules.loginBonusCap+' g extra','额外最多 '+rules.loginBonusCap+' g'),
      t('Day 1 earns '+(rules.loginBase+1)+' g','第 1 天得 '+(rules.loginBase+1)+' g'),
      t('From day '+rules.loginBonusCap+' onward, you earn '+(rules.loginBase+rules.loginBonusCap)+' g','第 '+rules.loginBonusCap+' 天起每天得 '+(rules.loginBase+rules.loginBonusCap)+' g'),
-     t('spend '+rules.makeupPrice+' g in the shop to make up that day once','在商店花 '+rules.makeupPrice+' g 补签一次'),
+     t('Buy a makeup card in the shop for '+rules.makeupPrice+' g','在商店花 '+rules.makeupPrice+' g 购买一张补签卡'),
      t('without paying yesterday’s reward','不补发昨天的阳光'),
      t('or counting toward real check-in achievements','不计入真实连续签到成就'),
      ...achievementCatalog.filter(item=>item.metric==='login').map(({target,reward})=>t(reward+' g at '+target+' days',target+' 天得 '+reward+' g')),
@@ -588,7 +588,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await show(t('Shop','商店'),'shop',t('Shop','商店'));
     assert.deepEqual(await chrome(),header);
     await drawer.getByRole('button',{name:t('Buy medal','购买奖章')+' · '+rules.levels.at(-1)+' g',exact:true}).waitFor();
-    await drawer.getByRole('button',{name:t('Make up yesterday','补签昨天')+' · '+rules.makeupPrice+' g',exact:true}).waitFor();
+    await drawer.getByRole('button',{name:t('Buy makeup card','购买补签卡')+' · '+rules.makeupPrice+' g',exact:true}).waitFor();
     await shot('shop');await close();
     await show(t('Sunlight log','阳光日志'),'log',t('Sunlight log','阳光日志'));
     assert.deepEqual(await chrome(),header);
@@ -677,6 +677,110 @@ function snapshot(page){return page.evaluate(async()=>{
    await waitPaint('forest-scene-creek-dusk-4-');
    await spend();await waitPaint('forest-scene-creek-dusk-1-');
   });
+  for(const [colorScheme,width,locale] of [['light',1280,'en'],['dark',375,'zh-CN']]){
+   await run(browser,engine,'forest makeup inventory and date confirmation '+colorScheme+' '+width,async({page,context})=>{
+    const zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
+    const clock=new Date('2026-11-10T23:59:00+08:00');
+    await page.clock.setFixedTime(clock);
+    const {ledgerKey}=await forestDataScope(page);
+    const read=(tab=page)=>tab.evaluate(key=>JSON.parse(localStorage.getItem(key)),ledgerKey);
+    await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.version===2,ledgerKey);
+    // Leave the running app so its asynchronous startup check-in cannot overwrite the fixture.
+    const fixture=origin+'/forest-makeup-fixture.html';
+    await page.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<title>Makeup fixture</title>'}));
+    await page.goto(fixture);
+    await page.evaluate(key=>{
+     const state=JSON.parse(localStorage.getItem(key));
+     state.fields.Sunlight='100';state.lifetime=100;state.badges=2;state.calendar={'2026-11-08':'real'};
+     state.log=[];delete state.makeupCards;
+     localStorage.setItem(key,JSON.stringify(state));
+    },ledgerKey);
+    const readyForest=async tab=>{
+     await ready(tab);await tab.locator('[data-view=forest]').click();
+     const forest=tab.getByTestId('forest-page');
+     await forest.locator('.forest-capacity strong').waitFor();
+     return forest;
+    };
+    await page.goto(url);
+    const forest=await readyForest(page),before=await read();
+    const bag=forest.getByRole('region',{name:t('Backpack','背包')});
+    const cardCount=(n)=>bag.getByText(t('Makeup cards','补签卡')+' '+n,{exact:true});
+    const date=(tab,day)=>tab.locator(`.forest-check-in-grid [data-date="${day}"]`);
+    const modal=tab=>tab.getByRole('dialog',{name:t('Confirm makeup','确认补签'),exact:true});
+    const submit=dialog=>dialog.getByRole('button',{name:t('Use makeup card','使用补签卡'),exact:true});
+    const cancel=async dialog=>{
+     await dialog.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();
+     await dialog.waitFor({state:'detached'});
+    };
+    const shop=forest.locator('aside[data-drawer=shop]');
+    const shot=(name)=>page.screenshot({path:path.join(evidence,`${engine}-forest-makeup-${colorScheme}-${width}-${name}.png`)});
+    const yesterday='2026-11-09';
+    await cardCount(0).waitFor();
+    await bag.getByText(t('Medals','奖章')+' 2',{exact:true}).waitFor();
+    assert.equal(before.fields.Sunlight,'104');
+    assert.equal(before.makeupCards,undefined);
+    for(const [day,status,label] of [['2026-11-08','real',t('Checked in','真实签到')],[yesterday,'missing',t('Missed','缺签')],['2026-11-11','future',t('Future date','未来日期')]]){
+     const cell=date(page,day);
+     assert.equal(await cell.getAttribute('data-status'),status);
+     assert.match(await cell.ariaSnapshot(),new RegExp(label));
+    }
+    assert.equal(await forest.locator('.forest-check-in-grid button').count(),1);
+    assert(await forest.locator('.forest-check-in-grid').evaluate(grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length===7));
+    await date(page,yesterday).getByRole('button').click();
+    const dialog=modal(page);
+    await dialog.getByRole('status').getByText(t('You have no makeup cards.','没有补签卡。'),{exact:true}).waitFor();
+    assert(await submit(dialog).isDisabled());
+    await shot('no-card');await cancel(dialog);
+    assert.deepEqual(await read(),before);
+    await forest.getByRole('button',{name:t('Shop','商店'),exact:true}).click();
+    const buy=shop.getByRole('button',{name:t('Buy makeup card','购买补签卡')+' · 30 g',exact:true});
+    await buy.click();
+    await shop.getByText(t('Available sunlight','可用阳光')+' · 74 g',{exact:true}).waitFor();
+    await buy.click();
+    await shop.getByText(t('Available sunlight','可用阳光')+' · 44 g',{exact:true}).waitFor();
+    await shot('shop');await shop.getByRole('button',{name:t('Close','关闭'),exact:true}).click();await shop.waitFor({state:'detached'});
+    await cardCount(2).waitFor();
+    const purchased=await read();
+    assert.deepEqual(purchased.calendar,before.calendar);
+    assert.deepEqual(purchased.pending,before.pending);
+    assert.deepEqual(purchased.log.slice(-2).map(({kind,amount})=>[kind,amount]),[['makeup',-30],['makeup',-30]]);
+    assert.equal(purchased.lifetime,before.lifetime);
+    await date(page,yesterday).getByRole('button').click();
+    await submit(dialog).waitFor();await shot('confirm');await cancel(dialog);
+    assert.deepEqual(await read(),purchased);
+    const other=await context.newPage();
+    try{
+     await other.clock.setFixedTime(clock);await other.goto(url);await readyForest(other);
+     await date(other,yesterday).getByRole('button').click();
+     const otherDialog=modal(other);
+     await page.bringToFront();
+     await date(page,yesterday).getByRole('button').click();
+     await submit(dialog).click();await dialog.waitFor({state:'detached'});
+     await other.bringToFront();
+     await otherDialog.getByRole('status').getByText(t('Makeup cards available','剩余补签卡')+' · 1',{exact:true}).waitFor();
+     await submit(otherDialog).click();
+     await otherDialog.getByRole('status').getByText(t('That date can no longer be made up.','该日期已无法补签。'),{exact:true}).waitFor();
+     await cancel(otherDialog);
+    }finally{await other.close()}
+    await cardCount(1).waitFor();
+    const used=await read();
+    assert.deepEqual(used,{...purchased,makeupCards:1,calendar:{...purchased.calendar,[yesterday]:'makeup'}});
+    assert.equal(await date(page,yesterday).getAttribute('data-status'),'makeup');
+    assert.match(await date(page,yesterday).ariaSnapshot(),new RegExp(t('Makeup','补签')));
+    await date(page,yesterday).scrollIntoViewIfNeeded();await shot('calendar');
+    await page.clock.setFixedTime(new Date('2026-11-13T23:59:00+08:00'));
+    await page.reload();await readyForest(page);
+    await date(page,'2026-11-12').getByRole('button').click();
+    await page.clock.setFixedTime(new Date('2026-11-14T00:01:00+08:00'));
+    await submit(dialog).click();
+    await dialog.getByRole('status').getByText(t('That date can no longer be made up.','该日期已无法补签。'),{exact:true}).waitFor();
+    await cancel(dialog);
+    const midnight=await read();
+    assert.equal(midnight.makeupCards,1);
+    assert.equal(midnight.calendar['2026-11-12'],undefined);
+    assert.deepEqual(midnight.log.filter(row=>row.kind==='makeup'),used.log.filter(row=>row.kind==='makeup'));
+   },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
+  }
   await run(browser,engine,'forest daily check-in, maturity, level transition, purchases and log survive refresh',async({page})=>{
    // This fixture lives only in the temporary browser context created by run().
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);
@@ -695,10 +799,14 @@ function snapshot(page){return page.evaluate(async()=>{
    });
    await button(/Collect all \(40 g\)/).click();await page.getByText('+40 g',{exact:true}).waitFor();await page.locator('.legacy-forest-level-top strong').getByText('LV.11',{exact:true}).waitFor();
    await page.waitForFunction(()=>window.forestProgress.some(text=>/^360(0[1-9]|[12][0-9])g$/.test(text)));
-   await button('Shop').click();await button(/Buy medal/).click();await page.getByText('Available sunlight · 38 g').waitFor();await button(/Make up yesterday/).click();await page.getByText('Available sunlight · 8 g').waitFor();assert(await button(/Make up yesterday/).isDisabled());await close();
+   await button('Shop').click();await button(/Buy medal/).click();await page.getByText('Available sunlight · 38 g').waitFor();await button(/Buy makeup card/).click();await page.getByText('Available sunlight · 8 g').waitFor();assert(await button(/Buy makeup card/).isDisabled());await close();
+   await page.getByRole('button',{name:/Makeup available/}).click();
+   const makeup=page.getByRole('dialog',{name:'Confirm makeup'});
+   await makeup.getByRole('button',{name:'Use makeup card',exact:true}).click();
+   await makeup.waitFor({state:'detached'});
    await button('Sunlight log').click();await page.getByText('-36000 g',{exact:true}).waitFor();await page.getByText('Available 8 g · Lifetime earned 36038 g').waitFor();await close();
-   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();await page.getByText('Checked in',{exact:true}).waitFor();
-   await page.getByText('Makeup',{exact:true}).waitFor();assert.equal(await page.locator('.legacy-forest-level-top strong').textContent(),'LV.0');
+   await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();await page.locator('.forest-check-in-grid [data-status=real] time').first().waitFor();
+   await page.locator('.forest-check-in-grid [data-status=makeup] time').first().waitFor();assert.equal(await page.locator('.legacy-forest-level-top strong').textContent(),'LV.0');
    assert(await button(/Collect all \(0 g\)/).isDisabled());
   },{reducedMotion:'no-preference'});
   await run(browser,engine,'forest daily reduced motion, failed batch retry and closing during collection',async({page})=>{
@@ -797,7 +905,7 @@ function snapshot(page){return page.evaluate(async()=>{
    assertForestControlsStable(fullLayout,await forestControlBounds(forest));
    assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+3600000).toISOString());
    await page.reload();await ready(page);await openForest();await summary(960,0,960);
-   await button('Shop').click();await page.getByRole('button',{name:/Make up yesterday/}).click();
+   await button('Shop').click();await page.getByRole('button',{name:/Buy makeup card/}).click();
    await page.locator('.legacy-forest-drawer-close').evaluate(el=>el.click());await page.locator('.legacy-forest-drawer').waitFor({state:'detached'});
    await button('Sunlight log').click();
    await button('Expenses').click();const log=page.locator('[data-drawer=log].expanded');

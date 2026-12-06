@@ -3,6 +3,7 @@ import { achievementCatalog, achievementMetrics } from '../domain/achievements.m
 import { forestRules as rules, day, localDay, streak } from '../domain/forest.mjs';
 const key='FocusTodo.forestState',fields=['Sunlight','LaunchReward','DailyTaskReward','PomodoroReward','TaskReward'];
 export function createForestService({ data, storage, now }) {
+    const observers=new Set();
     function read(){
         const raw=storage.getItem(key);
         if(raw){
@@ -20,9 +21,16 @@ export function createForestService({ data, storage, now }) {
         state.log.push({kind,amount,time});
     }
     const rows=state=>JSON.parse(state||'[]');
-    async function update(action){
+    function changeLedger(action){
         return data.themeStorageOperation(async()=>{
-            const state=read(),before=JSON.stringify(state),time=now();
+            const state=read(),before=JSON.stringify(state);
+            const result=await action(state,now());
+            if(JSON.stringify(state)!==before){storage.setItem(key,JSON.stringify(state));data.changed('achievements')}
+            return result;
+        });
+    }
+    function update(action){
+        return changeLedger(async(state,time)=>{
             const records=await data.read(['Pomodoro','Task'],(tx,done)=>{
                 const p=tx.objectStore('Pomodoro').getAll(),t=tx.objectStore('Task').getAll();
                 t.onsuccess=()=>done({Pomodoro:p.result,Task:t.result});
@@ -57,9 +65,7 @@ export function createForestService({ data, storage, now }) {
                 room-=grams;
                 if(grams)state.pending.push({itemType:0,id:row.id,date:row.endDate,powerValue:grams});
             }
-            const result=action(state,time,records);
-            if(JSON.stringify(state)!==before){storage.setItem(key,JSON.stringify(state));data.changed('achievements')}
-            return result;
+            return action(state,time,records);
         });
     }
     function checkin(state,time){
@@ -88,13 +94,33 @@ export function createForestService({ data, storage, now }) {
         get(field){invariant(fields.includes(field),'Invalid forest field');const value=read().fields[field];return field==='Sunlight'?Number(value)||0:value||'[]'},
         set:(field,value)=>update(state=>{invariant(fields.includes(field)&&field!=='Sunlight','Invalid forest field');state.fields[field]=String(value)}),
         collectAll,collect:item=>collectAll([item]),
+        getSnapshot:()=>storage.getItem(key),
+        subscribe(listener){observers.add(listener);return()=>observers.delete(listener)},
+        notifyChanged(){for(const listener of observers)listener()},
         purchase:kind=>update((state,time)=>{
-            invariant(['badge','makeup'].includes(kind),'Invalid purchase');
-            const yesterday=localDay(time,-1),price=kind==='badge'?rules.levels.at(-1):rules.makeupPrice;
-            if(Number(state.fields.Sunlight)<price||(kind==='makeup'&&state.calendar[yesterday]))return false;
-            post(state,kind,-price,time);
-            if(kind==='badge')state.badges++;else state.calendar[yesterday]='makeup';
+            invariant(kind==='badge','Invalid purchase');
+            const price=rules.levels.at(-1);
+            if(Number(state.fields.Sunlight)<price)return false;
+            post(state,'badge',-price,time);
+            state.badges++;
             return true;
+        }),
+        buyMakeupCard:()=>changeLedger((state,time)=>{
+            const count=state.makeupCards===undefined?0:state.makeupCards;
+            if(state.version!==2||Number(state.fields.Sunlight)<rules.makeupPrice)return false;
+            invariant(Number.isSafeInteger(count)&&count>=0&&Number.isSafeInteger(count+1),'Invalid makeup card inventory');
+            post(state,'makeup',-rules.makeupPrice,time);
+            state.makeupCards=count+1;
+            return true;
+        }),
+        redeemMakeup:date=>changeLedger((state,time)=>{
+            if(state.version!==2||date!==localDay(time,-1)||Object.hasOwn(state.calendar,date))return 'unavailable';
+            const count=state.makeupCards===undefined?0:state.makeupCards;
+            invariant(Number.isSafeInteger(count)&&count>=0,'Invalid makeup card inventory');
+            if(count===0)return 'no-card';
+            state.makeupCards=count-1;
+            state.calendar[date]='makeup';
+            return 'redeemed';
         }),
         syncAchievements:()=>update((state,time,records)=>{
             const metrics=achievementMetrics(records),earned=state.achievements||{};

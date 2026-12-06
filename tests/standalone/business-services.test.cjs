@@ -287,9 +287,44 @@ test('real dates are unique across tabs and rollback, makeup cannot earn a real 
     const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(other.dispose);
     h.storage.setItem('Sunlight','100');const forest=h.app.forest,day=86400000,start=h.clock.value;
     await Promise.all([forest.dailyLaunch(),other.app.forest.dailyLaunch()]);assert.equal(forest.get('Sunlight'),104);
-    h.clock.value+=2*day;await forest.dailyLaunch();assert(await forest.purchase('makeup'));assert.equal(await forest.purchase('makeup'),false);
+    const {localDay}=await import('../../standalone/domain/forest.mjs');
+    h.clock.value+=2*day;await forest.dailyLaunch();
+    const missed=localDay(h.clock.value,-1);
+    assert.equal(forest.read().makeupCards,undefined);
+    assert.equal(await forest.redeemMakeup(missed),'no-card');
+    const original=forest.read();
+    assert.deepEqual(await Promise.all([forest.buyMakeupCard(),other.app.forest.buyMakeupCard()]),[true,true]);
+    let current=forest.read();
+    assert.equal(current.makeupCards,2);
+    assert.equal(forest.get('Sunlight'),original.fields.Sunlight-60);
+    assert.deepEqual(current.calendar,original.calendar);
+    assert.deepEqual(current.pending,original.pending);
+    assert.equal(current.lifetime,original.lifetime);
+    assert.deepEqual(current.log.slice(-2).map(({kind,amount})=>[kind,amount]),[['makeup',-30],['makeup',-30]]);
+    const expense=current.log;
+    h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    await assert.rejects(forest.buyMakeupCard(),/quota/);
+    await assert.rejects(forest.redeemMakeup(missed),/quota/);
+    assert.deepEqual(forest.read(),current);
+    h.physicalStorage.fault=()=>{};
+    const both=await Promise.all([forest.redeemMakeup(missed),other.app.forest.redeemMakeup(missed)]);
+    assert.deepEqual(both.sort(),['redeemed','unavailable']);
+    current=forest.read();
+    assert.equal(current.calendar[missed],'makeup');
+    assert.equal(current.makeupCards,1);
+    assert.deepEqual(current.log,expense);
+    assert.equal(await forest.redeemMakeup(localDay(h.clock.value)),'unavailable');
+    const yesterday=missed;
+    h.clock.value+=day;
+    assert.equal(await forest.redeemMakeup(yesterday),'unavailable');
+    assert.deepEqual(forest.read(),current);
+    h.clock.value-=day;
     const before=forest.read();h.clock.value=start;await forest.dailyLaunch();assert.deepEqual(forest.read(),before);
-    for(let i=3;i<=361;i++){h.clock.value=start+i*day;await forest.dailyLaunch();if(i===30)assert.equal((await forest.syncAchievements()).metrics.login,29)}
+    for(let i=3;i<=361;i++){
+        h.clock.value=start+i*day;await forest.dailyLaunch();
+        if(i===3)assert.equal(forest.read().log.at(-1).amount,7);
+        if(i===30)assert.equal((await forest.syncAchievements()).metrics.login,29);
+    }
     const result=await forest.syncAchievements();assert.equal(result.metrics.login,360);assert.deepEqual(result.unlocked,['login-30','login-180','login-360']);assert.equal((await forest.syncAchievements()).reward,0);
 });
 

@@ -65,6 +65,7 @@ function inspectForest(storage) {
     if (!record(forest) || ![1, 2].includes(forest.version) || !record(forest.fields) ||
         !Object.hasOwn(forest.fields, 'Sunlight') || !amount(forest.awarded)) fail('v3-content');
     legacy(forest.fields);
+    if (forest.makeupCards !== undefined && (forest.version !== 2 || !amount(forest.makeupCards))) fail('v3-content');
     if (forest.version === 1) return { entries: 0, pending: 0 };
     const { fields, lifetime, badges, baseline, pending, focus, calendar, log, achievements } = forest;
     if (!date(baseline) || !amount(lifetime) || lifetime < Number(fields.Sunlight) || !amount(badges) ||
