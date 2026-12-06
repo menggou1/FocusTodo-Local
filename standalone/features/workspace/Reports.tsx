@@ -3,7 +3,7 @@ import { completionStacks, focusStacks } from '../../domain/reports.mjs';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Entity } from '../../services/core.mjs';
 import { useWorkspace } from './Context';
-import { range, shift, stamp, type Period } from './Dates';
+import { range, shift, stampFormatter, type Period } from './Dates';
 import { RecordEditor, type RecordAnchor } from './RecordEditor';
 import { dateInput, number, projectName } from './model';
 import { LegacyIcon, legacyAsset } from './LegacyIcon';
@@ -119,6 +119,14 @@ function ReviewTimeline({edit}:{edit(row:Entity):void}){
  const revealStart=useRef<number|null>(null);
  const today=range(Date.now()).start,locale=services.language.locale;
  const records=useMemo(()=>snapshot.records.filter(row=>row.state!==-1&&number(row.interval)>0),[snapshot.records]);
+ const timeZone=Intl.DateTimeFormat().resolvedOptions().timeZone;
+ const recordControls=useMemo(()=>{
+  const format=stampFormatter(locale,timeZone);
+  return records.map(record=>{
+   const label=format.format(number(record.endDate));
+   return <button key={record.id} className="workspace-sr" aria-label={label} onClick={()=>edit(record)}>{label}</button>;
+  });
+ },[records,locale,timeZone,edit]);
  const {rows,contentHeight}=useMemo(()=>{
   const first=records.reduce((earliest,row)=>Math.min(earliest,number(row.endDate)-number(row.interval)*1000),today);
   const days=Math.min(1096,Math.max(15,Math.round((today-range(first).start)/86400000)+1));
@@ -222,7 +230,7 @@ function ReviewTimeline({edit}:{edit(row:Entity):void}){
     const hit=byDay.get(row.day)?.find(entry=>entry.start<=at&&at<=entry.end);
     if(hit)edit(hit.record);
    }}/>
-   {records.map(record=><button key={record.id} className="workspace-sr" aria-label={stamp(number(record.endDate),locale)} onClick={()=>edit(record)}>{stamp(number(record.endDate),locale)}</button>)}
+   {recordControls}
   </div></div>
  </section>;
 }

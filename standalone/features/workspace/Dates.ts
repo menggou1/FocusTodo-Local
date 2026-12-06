@@ -18,4 +18,5 @@ export function shift(value: number, amount: number, period: Period) {
   return +date;
 }
 export function localInput(value: number) { const date = new Date(value), pad = (n: number, width = 2) => String(n).padStart(width, '0'); return `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(),3)}`; }
-export function stamp(value: number, locale: string) { return new Intl.DateTimeFormat(locale, {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset'}).format(value); }
+export function stampFormatter(locale: string, timeZone?: string) { return new Intl.DateTimeFormat(locale, {month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',timeZoneName:'shortOffset',timeZone}); }
+export function stamp(value: number, locale: string) { return stampFormatter(locale).format(value); }
