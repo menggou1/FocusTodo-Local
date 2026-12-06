@@ -34,6 +34,10 @@
 /* These legacy text metrics determine the scroll extent and thumb ratio. */
 .legacy-forest-activity-row strong,.legacy-forest-activity-row small,.legacy-forest-activity-row>span{line-height:1.42857143}
 .legacy-forest-help p{line-height:1.42857143}.legacy-forest-help h3{line-height:1.1}
+.forest-guide-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px;margin:0 0 8px}
+.forest-guide-levels>div{border-top:1px solid var(--workspace-line);padding:4px 0;line-height:16px}
+.forest-guide-levels dt{font-weight:500}.forest-guide-levels dd{font-variant-numeric:tabular-nums;margin:0}
+.legacy-forest-activity-list[data-forest-scroll=help]:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
 .legacy-forest-drawer{position:absolute;top:0;right:0;width:276px;height:447px;border-radius:12px;background:var(--workspace-panel);transform:translateX(100%);transition:transform .3s ease}
 .legacy-forest-drawer[data-visible=true]{transform:translateX(0%)}
 .legacy-forest-drawer>.legacy-forest-activity{height:100%;border-color:#f4f4f4;overflow:hidden}

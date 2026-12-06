@@ -499,6 +499,105 @@ function snapshot(page){return page.evaluate(async()=>{
     }finally{await page.evaluate(()=>window.releaseForestCapacity?.())}
    },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
   }
+  for(const [colorScheme,width,locale] of [['light',1280,'en'],['dark',375,'zh-CN']]){
+   await run(browser,engine,'forest guidance uses current rules and original artwork '+colorScheme+' '+width,async({page})=>{
+    const {forestRules:rules}=await import('../../standalone/domain/forest.mjs');
+    const {achievementCatalog}=await import('../../standalone/domain/achievements.mjs');
+    const zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en,forest=page.getByTestId('forest-page');
+    const drawer=forest.locator('aside.legacy-forest-drawer');
+    const {ledgerKey}=await forestDataScope(page);
+    const readLedger=()=>page.evaluate(key=>localStorage.getItem(key),ledgerKey);
+    const show=async(name,kind,title)=>{
+     await forest.getByRole('button',{name,exact:true}).click();
+     await forest.locator(`aside[data-drawer="${kind}"][data-visible=true]`).waitFor();
+     await drawer.locator('header').getByText(title,{exact:true}).waitFor();
+     await drawer.scrollIntoViewIfNeeded();
+    };
+    const close=async()=>{
+     await drawer.getByRole('button',{name:t('Close','关闭'),exact:true}).click();
+     await drawer.waitFor({state:'detached'});
+    };
+    const chrome=()=>drawer.evaluate(panel=>{
+     const bounds=panel.getBoundingClientRect();
+     const header=panel.querySelector('header').getBoundingClientRect();
+     const close=panel.querySelector('.legacy-forest-drawer-close').getBoundingClientRect();
+     return {
+      headerX:header.left-bounds.left,headerY:header.top-bounds.top,
+      closeRight:bounds.right-close.right,closeY:close.top-bounds.top,
+      closeWidth:close.width,closeHeight:close.height,
+     };
+    });
+    const shot=suffix=>page.screenshot({path:path.join(evidence,`${engine}-forest-guide-${colorScheme}-${width}-${suffix}.png`)});
+    await page.locator('[data-view=forest]').click();
+    await forest.locator('.forest-capacity strong').waitFor();
+    const before=await readLedger();assert(before);
+    await show(t('Forest guide','专注森林攻略'),'help',t('Guidance','专注森林攻略'));
+    const guide=drawer.getByRole('region',{name:t('Guidance','专注森林攻略')});
+    const header=await chrome();
+    assert.deepEqual(await guide.getByRole('heading').allTextContents(),t(
+     ['Basic rules and growth','How to generate sunlight','How to collect sunlight'],
+     ['基本规则与成长','如何生成阳光','如何收集阳光']));
+    assert.deepEqual(await guide.locator('dt').allTextContents(),rules.levels.map((_,i)=>'LV.'+i));
+    assert.deepEqual(await guide.locator('dd').allTextContents(),rules.levels.map(value=>value+' g'));
+    const copy=await guide.innerText();
+    for(const phrase of [
+     t('Lifetime earned counts all sunlight credited','累计获得记录历次入账的总量'),
+     t('does not automatically award a medal','不会自动获得奖章'),
+     t('for '+rules.levels.at(-1)+' g','花 '+rules.levels.at(-1)+' g'),
+     t('your remaining balance determines your level','等级按扣款后的余额重算'),
+     t('One minute of focus earns 1 g','每专注 1 分钟产生 1 g'),
+     t(rules.singleLimit+' g per session','单次最多 '+rules.singleLimit+' g'),
+     t('up to '+rules.pendingLimit+' g','合计最多 '+rules.pendingLimit+' g'),
+     t(rules.loginBase+' g plus 1 g per day in your streak','金额为 '+rules.loginBase+' g 加当前连签天数'),
+     t('up to '+rules.loginBonusCap+' g extra','额外最多 '+rules.loginBonusCap+' g'),
+     t('Day 1 earns '+(rules.loginBase+1)+' g','第 1 天得 '+(rules.loginBase+1)+' g'),
+     t('From day '+rules.loginBonusCap+' onward, you earn '+(rules.loginBase+rules.loginBonusCap)+' g','第 '+rules.loginBonusCap+' 天起每天得 '+(rules.loginBase+rules.loginBonusCap)+' g'),
+     t('spend '+rules.makeupPrice+' g in the shop to make up that day once','在商店花 '+rules.makeupPrice+' g 补签一次'),
+     t('without paying yesterday’s reward','不补发昨天的阳光'),
+     t('or counting toward real check-in achievements','不计入真实连续签到成就'),
+     ...achievementCatalog.filter(item=>item.metric==='login').map(({target,reward})=>t(reward+' g at '+target+' days',target+' 天得 '+reward+' g')),
+     t('in addition to the daily check-in reward','可与当日签到奖励叠加'),
+     t('does not grant a separate sunlight reward','没有单独的阳光奖励'),
+     t('matures 24 hours after the session ends','专注结束 24 小时后成熟'),
+     t('collect sunlight manually','手动领取'),
+     t('Mature sunlight does not expire','成熟阳光不会过期'),
+    ])assert(copy.toLowerCase().includes(phrase.toLowerCase()),phrase);
+    assert.doesNotMatch(copy,/329900|249900|\b80 days|\b80 天|N × 6|48 hours|48 小时|within the following 24 hours|完成任务产生 5/);
+    const artwork=guide.locator('.legacy-forest-guide-row img');
+    const files=['forest-sun-unavailable','forest-sun-available'];
+    assert.equal(await artwork.count(),files.length);
+    for(const [index,file] of files.entries()){
+     const pic=artwork.nth(index);
+     const src=await pic.evaluate(async img=>{await img.decode();return img.currentSrc});
+     assert(src.includes('/'+file+'-'),src);
+     const bytes=await page.request.get(src);
+     assert(bytes.ok());
+     assert.deepEqual(await bytes.body(),fs.readFileSync(path.join(root,'public','img',file+'.png')));
+    }
+    assert(await guide.evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth+1));
+    await shot('rules');
+    await guide.press('End');
+    await page.waitForFunction(()=>{const el=document.querySelector('[data-forest-scroll=help]');return el.scrollTop+el.clientHeight>=el.scrollHeight-1});
+    assert.equal(await guide.getByRole('heading',{name:t('How to collect sunlight','如何收集阳光')}).count(),1);
+    await shot('collection');
+    await close();
+    await show(t('Achievements','成就'),'achievements',t('Achievements','成就'));
+    assert.deepEqual(await chrome(),header);
+    await drawer.locator('.domain-achievement').first().waitFor();
+    await shot('achievements');await close();
+    await show(t('Shop','商店'),'shop',t('Shop','商店'));
+    assert.deepEqual(await chrome(),header);
+    await drawer.getByRole('button',{name:t('Buy medal','购买奖章')+' · '+rules.levels.at(-1)+' g',exact:true}).waitFor();
+    await drawer.getByRole('button',{name:t('Make up yesterday','补签昨天')+' · '+rules.makeupPrice+' g',exact:true}).waitFor();
+    await shot('shop');await close();
+    await show(t('Sunlight log','阳光日志'),'log',t('Sunlight log','阳光日志'));
+    assert.deepEqual(await chrome(),header);
+    await drawer.getByRole('button',{name:t('Income','收入'),exact:true}).click();
+    await drawer.getByText(t('Check-in reward','签到奖励'),{exact:true}).waitFor();
+    await shot('log');await close();
+    assert.equal(await readLedger(),before);
+   },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
+  }
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
    const forest=page.getByTestId('forest-page'),pick=forest.getByRole('combobox',{name:'Background stage'});

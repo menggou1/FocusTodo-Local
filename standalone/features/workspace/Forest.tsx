@@ -4,6 +4,7 @@ import { Avatar } from './Avatar';
 import { SettingsSelect } from './SoundSettings';
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useWorkspace } from './Context';
+import { achievementCatalog } from '../../domain/achievements.mjs';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
 
 const artwork=import.meta.glob<string>('../../../public/img/{forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,sun-timer,sun-hand,sun,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
@@ -54,6 +55,48 @@ function ForestDrawer({kind,title,closeLabel,close,children}:{kind:'achievements
   <div className="legacy-forest-activity expanded" data-drawer={kind}><header>{title}</header>{children}</div>
  </aside>;
 }
+function ForestGuidance() {
+ const {services}=useWorkspace(),language=services.language;
+ const t=(zh:string,en:string)=>language.locale.startsWith('zh')?zh:en;
+ const {levels,singleLimit,pendingLimit,loginBase,loginBonusCap,makeupPrice}=forestRules;
+ const highest=levels.length-1,medalPrice=levels[highest],hours=day/3600000;
+ const realStreakRewards=achievementCatalog.filter(item=>item.metric==='login')
+  .map(({target,reward})=>t(`${target} 天得 ${reward} g`,`${reward} g at ${target} days`))
+  .join(t('、',', '));
+ return <div className="legacy-forest-scroll-container">
+  <div className="legacy-forest-activity-list" data-forest-scroll="help" role="region" aria-label={language.legacyText('frt_guide_title')} tabIndex={0}>
+   <div className="legacy-forest-help">
+    <section>
+     <h3>{language.legacyText('frt_guide_rule')}</h3>
+     <p>{t('树木等级按可用阳光余额计算。累计获得记录历次入账的总量，花费阳光不会减少累计。','Your available sunlight balance determines your tree level. Lifetime earned counts all sunlight credited and stays the same when you spend.')}</p>
+     <dl className="forest-guide-levels" aria-label={t('等级所需余额','Balance required by level')}>
+      {levels.map((threshold,level)=><div key={level}><dt>LV.{level}</dt><dd>{threshold} g</dd></div>)}
+     </dl>
+     <p>{t(`达到 LV.${highest} 不会自动获得奖章。可在商店花 ${medalPrice} g 购买一枚，等级按扣款后的余额重算。`,`Reaching LV.${highest} does not automatically award a medal. Buy one in the shop for ${medalPrice} g. Your remaining balance determines your level.`)}</p>
+    </section>
+    <section>
+     <h3>{language.legacyText('frt_guide_gen_sun')}</h3>
+     <p>{t(`每专注 1 分钟产生 1 g 阳光，单次最多 ${singleLimit} g。待领专注阳光合计最多 ${pendingLimit} g，包含未成熟部分。`,`One minute of focus earns 1 g of sunlight, up to ${singleLimit} g per session. The pending focus pool holds up to ${pendingLimit} g, including immature sunlight.`)}</p>
+     <p>{t(`每天首次真实签到立即入账，金额为 ${loginBase} g 加当前连签天数（额外最多 ${loginBonusCap} g）。第 1 天得 ${loginBase+1} g，第 ${loginBonusCap} 天起每天得 ${loginBase+loginBonusCap} g。`,`Your first real check-in of each local day immediately credits ${loginBase} g plus 1 g per day in your streak, up to ${loginBonusCap} g extra. Day 1 earns ${loginBase+1} g. From day ${loginBonusCap} onward, you earn ${loginBase+loginBonusCap} g per day.`)}</p>
+     <p>{t(`昨天缺签时，可在商店花 ${makeupPrice} g 补签一次。补签接续日常连签，不补发昨天的阳光，也不计入真实连续签到成就。`,`If you missed yesterday, spend ${makeupPrice} g in the shop to make up that day once. It bridges the daily streak without paying yesterday’s reward or counting toward real check-in achievements.`)}</p>
+     <p>{t(`成就首次达成时立即入账。首次真实连续签到 ${realStreakRewards}，可与当日签到奖励叠加。完成任务本身没有单独的阳光奖励。`,`Achievements credit sunlight immediately, once per achievement. Uninterrupted real check-ins earn ${realStreakRewards}, each in addition to the daily check-in reward. Completing a task itself does not grant a separate sunlight reward.`)}</p>
+    </section>
+    <section>
+     <h3>{language.legacyText('frt_guide_get_sun')}</h3>
+     <div className="legacy-forest-guide-row">
+      <img src={image('forest-sun-unavailable')} alt=""/>
+      <p>{t(`专注阳光在专注结束 ${hours} 小时后成熟。未成熟时可查看剩余时间。`,`Focus sunlight matures ${hours} hours after the session ends. The timer shows how long remains.`)}</p>
+     </div>
+     <div className="legacy-forest-guide-row">
+      <img src={image('forest-sun-available')} alt=""/>
+      <p>{t('成熟后可点单个阳光或「一键收取」手动领取。图中的时间仅作示意，成熟阳光不会过期。','Once mature, collect sunlight manually by clicking a sun or choosing Collect all. The time printed in the illustration is for reference. Mature sunlight does not expire.')}</p>
+     </div>
+    </section>
+   </div>
+  </div>
+ </div>;
+}
+
 export function Forest() {
  const {services,text,run,busy,blocked}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
  const profile=useSyncExternalStore(services.settings.subscribeProfile,services.settings.profile);
@@ -174,7 +217,7 @@ export function Forest() {
  {show&&<ForestDrawer kind={show} title={show==='shop'?t('商店','Shop'):show==='log'?t('阳光日志','Sunlight log'):show==='achievements'?t('成就','Achievements'):services.language.legacyText('frt_guide_title')} closeLabel={text.close} close={()=>setShow(null)}>
  {show==='shop'?<div className="forest-shop"><p>{t('可用阳光','Available sunlight')} · {balance} g</p><button disabled={busy||blocked||balance<thresholds[thresholds.length-1]} onClick={()=>void buy('badge')}>{t('购买奖章','Buy medal')} · {thresholds[thresholds.length-1]} g</button><button disabled={busy||blocked||!!calendar[yesterday]||balance<forestRules.makeupPrice} onClick={()=>void buy('makeup')}>{t('补签昨天','Make up yesterday')} · {forestRules.makeupPrice} g</button></div>:show==='log'?<div className="legacy-forest-activity-list"><p>LV.{accountLevel} · {next?t('距下一级','To next level')+' '+(next-balance)+' g':t('最高等级','Maximum level')}</p><progress aria-label={t('当前等级进度','Current level progress')} max={next?next-thresholds[accountLevel]:1} value={next?balance-thresholds[accountLevel]:1}/><p>{t('可用','Available')} {balance} g · {t('累计获得','Lifetime earned')} {Number(state.lifetime)} g</p><nav className="forest-tools" aria-label={t('账目筛选','Filter transactions')}>{(['all','income','expense'] as const).map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{[t('全部','All'),t('收入','Income'),t('支出','Expenses')][i]}</button>)}</nav>
  {entries.length===0&&<p>{filter==='income'?t('暂无收入记录','No income yet'):filter==='expense'?t('暂无支出记录','No expenses yet'):t('暂无账目记录','No transactions yet')}</p>}
- {entries.slice().reverse().map((entry,i)=><div className="legacy-forest-activity-row" key={i}><div><strong>{events[entry.kind]||t('成就','Achievement')+' '+entry.kind}</strong><time>{new Date(entry.time).toLocaleString()}</time></div><span>{entry.amount>0?'+':''}{entry.amount} g</span></div>)}</div>:show==='achievements'?<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="achievements">{earned&&achievements.map(([id,zh,en,metric,target,reward],index)=><div key={id} className="domain-achievement" data-achievement={id} data-earned={!!earned.earned[id]}><img src={image('rank-'+['bronze','silver','gold'][index%3])} alt={earned.earned[id]?t('已完成','Completed'):t('未完成','Incomplete')}/><div><strong>{t(zh,en)}</strong><small>{metric==='login'?t('真实连续签到','Consecutive real check-ins'):services.language.text(descriptions[index]) as string} · {Math.min(target/(metric==='seconds'?3600:1),Math.floor(earned.metrics[metric]/(metric==='seconds'?3600:1)))}/{metric==='seconds'?target/3600:target}</small></div><span>+{reward}g</span></div>)}</div></div>:<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="help">{<div className="legacy-forest-help"><section><h3>{services.language.legacyText('frt_guide_rule')}</h3><p>{services.language.legacyText('frt_guide_rule_desc')}</p></section><section><h3>{services.language.legacyText('frt_guide_gen_sun')}</h3><p>{t('每分钟专注产生 1 g，单次最多 480 g。森林可存 1440 g 待领专注阳光。','Each focus minute earns 1 g, up to 480 g per session and 1440 g awaiting collection.')}</p><p>{t('24 小时后手动领取，成熟阳光永久保留。签到与成就奖励直接入账。','Collect manually after 24 hours. Mature sunlight stays available. Check-in and achievement rewards arrive immediately.')}</p></section></div>}</div></div>}
+ {entries.slice().reverse().map((entry,i)=><div className="legacy-forest-activity-row" key={i}><div><strong>{events[entry.kind]||t('成就','Achievement')+' '+entry.kind}</strong><time>{new Date(entry.time).toLocaleString()}</time></div><span>{entry.amount>0?'+':''}{entry.amount} g</span></div>)}</div>:show==='achievements'?<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="achievements">{earned&&achievements.map(([id,zh,en,metric,target,reward],index)=><div key={id} className="domain-achievement" data-achievement={id} data-earned={!!earned.earned[id]}><img src={image('rank-'+['bronze','silver','gold'][index%3])} alt={earned.earned[id]?t('已完成','Completed'):t('未完成','Incomplete')}/><div><strong>{t(zh,en)}</strong><small>{metric==='login'?t('真实连续签到','Consecutive real check-ins'):services.language.text(descriptions[index]) as string} · {Math.min(target/(metric==='seconds'?3600:1),Math.floor(earned.metrics[metric]/(metric==='seconds'?3600:1)))}/{metric==='seconds'?target/3600:target}</small></div><span>+{reward}g</span></div>)}</div></div>:<ForestGuidance/>}
  </ForestDrawer>}
  {treeGuide&&<ForestTreeGuide initial={treeGuide.initial} current={accountLevel} verifiedMaximum={hasRecordedMaximumTree(state,now)} close={()=>setTreeGuide(null)}/>}</section>;
 }
