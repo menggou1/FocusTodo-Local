@@ -86,6 +86,30 @@ async function exercise(browser,origin,url,{locale,colorScheme,width,complete}) 
             DarkMode:String(colorScheme==='dark')});
         await page.reload();await ready(page);await open(true);
         assert.equal(await activeLabel(),defaultName);
+        const rail=await page.locator('.legacy-settings > nav > button[data-settings-tab]').evaluateAll(buttons=>
+            Object.fromEntries(buttons.map(button=>{
+                const icon=button.querySelector('img, svg');
+                const label=button.querySelector('span');
+                const row=button.getBoundingClientRect();
+                const glyph=icon.getBoundingClientRect();
+                const text=label.getBoundingClientRect();
+                const style=getComputedStyle(icon);
+                // Wrapped mobile rows can be different heights, with each icon and label centered in its button.
+                const baseline=row.y+(matchMedia('(max-width:620px)').matches?row.height/2:0);
+                return [button.dataset.settingsTab,{
+                    iconX:glyph.x-row.x,iconY:glyph.y-baseline,width:glyph.width,height:glyph.height,
+                    labelX:text.x-row.x,labelY:text.y-baseline,
+                    marginTop:style.marginTop,marginLeft:style.marginLeft,marginRight:style.marginRight,
+                    tag:icon.localName,
+                }];
+            })));
+        const {tag:presetTag,...presetSlot}=rail.presets;
+        assert.equal(presetTag,'svg','Presets retain their dedicated icon');
+        for(const [tab,{tag,...slot}] of Object.entries(rail)){
+            if(tab!=='presets')assert.deepEqual(presetSlot,slot,'Preset icon and label slot differs from '+tab);
+        }
+        console.log('Preset rail '+file+': '+JSON.stringify(presetSlot));
+        await shot('rail');
         const initial=await menu();
         assert.deepEqual(await initial.getByRole('option').allTextContents(),[defaultName,createLabel]);
         assert(await initial.getByRole('option',{name:defaultName,selected:true}).evaluate(el=>

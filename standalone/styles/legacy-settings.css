@@ -7,7 +7,7 @@
 .legacy-settings{height:550px;display:flex;gap:16px;padding:0;min-width:820px;background:var(--workspace-panel)}
 .legacy-settings>nav{width:264px;min-width:264px;flex:0 0 264px;margin:16px 0 0;display:block;padding:0;border:0;background:transparent}
 .legacy-settings>nav>button{display:flex;align-items:center;gap:8px;padding:8px 12px;width:232px;height:38px;border:0;border-radius:6px;margin:4px 16px;background:transparent;color:var(--workspace-text);font:14px/20px var(--workspace-font);text-align:left}
-.legacy-settings>nav>button>img{width:16px;height:16px;object-fit:contain}.legacy-settings>nav>button[aria-current=page],.legacy-settings>nav>button:hover{background:var(--workspace-selected)}
+.legacy-settings>nav>button>:is(img,svg){width:16px;height:16px;object-fit:contain}.legacy-settings>nav>button[aria-current=page],.legacy-settings>nav>button:hover{background:var(--workspace-selected)}
 .legacy-settings .legacy-settings-content{height:550px;flex:1;min-width:0;overflow:auto;border-radius:0;margin:0;padding:24px 28px 16px 0;border:0;background:transparent}
 .legacy-settings .domain-setting,.legacy-sound-settings label{height:48px;min-height:48px;display:flex;justify-content:flex-start;align-items:center;gap:0;border:0;font-size:14px}
 .legacy-settings .domain-setting>span:first-child,.legacy-sound-settings label{flex:none}.legacy-settings .domain-setting>span:first-child{width:198px;flex:none}
@@ -52,7 +52,7 @@
 .legacy-settings{width:100%;min-width:0;height:550px;display:flex;flex-direction:row;gap:16px}
 .legacy-settings>nav{flex:0 0 264px;width:264px;min-width:264px;margin:14px 0 0;display:block}
 .legacy-settings>nav>button{display:flex;align-items:flex-start;padding:8px 12px;gap:8px}
-.legacy-settings>nav>button>img{margin-top:4px}.legacy-settings>nav>button>span{height:24px;margin-top:2px;line-height:20px}
+.legacy-settings>nav>button>:is(img,svg){margin-top:4px}.legacy-settings>nav>button>span{height:24px;margin-top:2px;line-height:20px}
 .legacy-settings .legacy-settings-content{flex:1;width:0;min-width:0;max-width:none;height:550px;padding:24px 28px 16px 0;overflow:auto;scrollbar-width:none}
 .legacy-settings-content::-webkit-scrollbar{display:none}
 .legacy-settings select,.workspace-shell .legacy-settings-select>select,.task-trash-restore .legacy-settings-select>select{flex:none;max-width:200px!important;border-radius:6px;padding:0 32px 0 8px;font:14px/28px var(--workspace-font);background-image:url('../../public/img/dropdown-indicator.png');background-size:20px;background-repeat:no-repeat;background-position:right 8px center;appearance:none}
@@ -245,7 +245,7 @@
 @media(max-width:620px){
   .legacy-settings[data-tab=about]>nav{flex-basis:clamp(104px,38vw,228px);min-width:0}
   .legacy-settings[data-tab=about]>nav>button{width:calc(100% - 16px);height:auto;min-height:38px;margin-inline:8px;padding-inline:8px}
-  .legacy-settings[data-tab=about]>nav>button>img{flex:none}
+  .legacy-settings[data-tab=about]>nav>button>:is(img,svg){flex:none}
   .legacy-settings[data-tab=about]>nav>button>span{height:auto;overflow-wrap:anywhere}
   .legacy-about .legacy-account-row{grid-template-columns:minmax(0,40%) minmax(0,1fr);column-gap:8px}
 }
@@ -327,6 +327,7 @@
   .legacy-settings[data-tab=presets]>nav>input{flex:1 0 calc(100% - 4px);min-width:0;margin:0}
   .legacy-settings[data-tab=presets]>nav>button{align-items:center;width:auto;height:auto;padding:4px 7px;margin:0;gap:3px;font-size:12px}
   .legacy-settings[data-tab=presets]>nav>button>*{margin:0;height:auto}
+  .legacy-settings[data-tab=presets]>nav>button>:is(img,svg){height:16px}
   .legacy-settings[data-tab=presets] .legacy-settings-content{width:100%;height:auto;min-height:0;padding:8px 12px 16px}
 }
 
@@ -348,7 +349,6 @@
 .legacy-account-backup-actions>.legacy-account-actions{display:flex;flex-wrap:wrap}
 .legacy-account-backup-actions small{line-height:1.35}
 
-.legacy-settings>nav>button>.preset-settings-icon{width:20px;height:20px;margin:0 6px 0 8px;flex:none}
 .legacy-settings[data-tab=presets]:has(.settings-presets) .legacy-settings-content{overflow:hidden}
 .settings-presets{display:flex;flex-direction:column;height:100%;min-height:0}
 .settings-presets>h2,.preset-page-picker,.preset-page-actions{flex:none}
@@ -369,6 +369,3 @@
 .preset-review input[role=switch]{transform:none;cursor:default}
 .preset-page-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--workspace-line)}
 .preset-page-actions button.primary{background:var(--workspace-accent);color:white;border-color:var(--workspace-accent)}
-@media(max-width:620px){
- .legacy-settings>nav>button>.preset-settings-icon{width:15px;height:15px;margin:0}
-}
