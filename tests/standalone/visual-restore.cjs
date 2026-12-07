@@ -1,3 +1,4 @@
+const {forestUI}=require('./forest-ui.cjs');
 /* Both screenshot/style oracle and behavioral tests use the actual 1.9.3 runtime. */
 const {paired,copyFixture,metrics,assert,fs,path,root}=require('./ui-restore-helpers.cjs');
 const {execFileSync}=require('node:child_process');
@@ -29,7 +30,7 @@ async function capture(pair,key,oldSelectors={},newSelectors={}){
  }
  await pair.old.locator('[class^=Settings-root] img[src="img/setting-close.png"]').click();await pair.new.getByTestId('close-page').click();
  await pair.old.locator('[class*=HomeHeader-forest]').click();await pair.new.locator('[data-view=forest]').click();await capture(pair,prefix+'-forest',{modal:'[class*=Forest-container]',scene:'[class*=ForestSection-forestSection]',activity:'[class*=ActivitySection-activitySection]'},{modal:'.domain-overlay:has(.legacy-forest)',scene:'.domain-forest-scene',activity:'.legacy-forest-activity'});
- await pair.old.getByRole('button',{name:locale==='en'?'Achievements':'成就',exact:true}).click();await pair.new.getByRole('button',{name:locale==='en'?'Achievements':'成就',exact:true}).click();await capture(pair,prefix+'-achievements');await pair.old.locator('[class*=Forest-closeBtn]').click();await pair.new.getByTestId('close-page').click();
+ await pair.old.getByRole('button',{name:locale==='en'?'Achievements':'成就',exact:true}).click();await forestUI(pair.new,locale!=='en').drawer(locale==='en'?'Achievements':'成就');await capture(pair,prefix+'-achievements');await pair.old.locator('[class*=Forest-closeBtn]').click();await pair.new.getByTestId('close-page').click();
  await pair.old.getByText(locale==='en'?'Schedule':'日程',{exact:true}).first().click();await pair.new.getByRole('button',{name:locale==='en'?'Schedule':'日程',exact:true}).click();
  for(const mode of ['day','week','month']){await pair.old.locator('.focus-schedule-view').selectOption(mode);await pair.new.getByLabel(locale==='en'?'Schedule view':'日程视图').selectOption(mode);await capture(pair,prefix+'-calendar-'+mode,{body:'[class*=CalendarView-body]'},{body:'.legacy-calendar-body'})}
  await pair.old.getByText(locale==='en'?'Completed':'已完成',{exact:true}).first().click();await pair.new.getByRole('button',{name:locale==='en'?'Completed':'已完成',exact:true}).click();await capture(pair,prefix+'-history');

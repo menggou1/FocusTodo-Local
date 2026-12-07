@@ -1,3 +1,4 @@
+const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
 const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
@@ -17,16 +18,17 @@ async function forestDataScope(page){
  return {databaseName,ledgerKey:databaseName==='PomodoroDB6'?'FocusTodo.forestState':'FocusTodoStandalone.data.FocusTodo.forestState'};
 }
 function forestControls(forest){
- return forest.locator(':scope > .legacy-forest-activity').locator('.forest-scene-choice select,.forest-tools > button');
+ return forest.locator('.legacy-forest-actions > button');
 }
 async function forestControlBounds(forest){
  return forestControls(forest).evaluateAll(elements=>elements.map(el=>{
   const {x,y,width,height}=el.getBoundingClientRect();
-  return {name:el.getAttribute('aria-label')||el.textContent,x,y,width,height};
+  // The circular control scales on hover around its fixed layout center.
+  return {name:el.title||el.getAttribute('aria-label')||el.textContent,x:x+width/2,y:y+height/2,width:el.offsetWidth,height:el.offsetHeight};
  }));
 }
 function assertForestControlsStable(before,after){
- assert.equal(before.length,5);
+ assert.equal(before.length,3);
  assert.deepEqual(after.map(({name})=>name),before.map(({name})=>name));
  for(const [index,old] of before.entries()){
   const current=after[index];
@@ -153,10 +155,10 @@ function snapshot(page){return page.evaluate(async()=>{
    await run(browser,engine,'forest scenes navigation '+scheme+' '+width,async({page,requests})=>{
     const zh=locale==='zh-CN',key='FocusTodoStandalone.data.ForestScene',ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
     const label=(cn,en)=>zh?cn:en,forest=page.getByTestId('forest-page');
-    const scene=forest.locator('.domain-forest-scene'),select=forest.getByRole('combobox',{name:label('森林背景','Forest background')});
+    const scene=forest.locator('.domain-forest-scene'),ui=forestUI(page,zh),select=ui.scene;
     const open=()=>page.locator('[data-view=forest]').click();
     const stageKey='FocusTodoStandalone.data.ForestStage';
-    const stage=forest.getByRole('combobox',{name:label('底图阶段','Background stage')});
+    const stage=ui.stagePreference;
     const waitPaint=url=>page.waitForFunction(fragment=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(fragment),url);
     await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
     await page.evaluate(async()=>{await new Promise((resolve,reject)=>{
@@ -169,13 +171,15 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.reload();await ready(page);await open();
     await forest.locator('[data-mature=true]').waitFor();
     await forest.getByText(label('真实签到','Checked in'),{exact:true}).waitFor();
-    assert.equal(await select.inputValue(),'meadow');
-    assert.equal(await stage.inputValue(),'auto');
-    assert.equal(await stage.locator('option:checked').textContent(),label('随等级变化','Follow level'));
-    assert.equal(await page.evaluate(key=>localStorage.getItem(key),stageKey),null);
-    assert.equal(await select.locator('option:checked').textContent(),label('晴空原野','Sunny meadow'));
-    assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
     assert.equal(requests.filter(url=>/forest-scene-.*\.webp/.test(url)).length,0);
+    await ui.open();
+    assert.equal(await ui.sceneCard('meadow').getAttribute('aria-pressed'),'true');
+    assert.equal(await ui.sceneCard('meadow').textContent(),label('晴空原野','Sunny meadow'));
+    assert.equal(await ui.stage.inputValue(),'auto');
+    assert.equal(await ui.stage.locator('option:checked').textContent(),label('随等级变化','Follow level'));
+    await ui.close();
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),stageKey),null);
+    assert.equal(await page.evaluate(key=>localStorage.getItem(key),key),null);
     const original=await scene.evaluate(el=>getComputedStyle(el).backgroundImage);
     const ledger=await page.evaluate(key=>localStorage.getItem(key),ledgerKey);
     const ids=['creek-dusk','wind-carved-yardang','rainforest-valley','misty-cliffs','snowy-foothills'];
@@ -224,7 +228,7 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.equal(await scene.evaluate(el=>getComputedStyle(el).backgroundImage),original);
 
     for(const [button,drawer] of [[label('商店','Shop'),'shop'],[label('阳光日志','Sunlight log'),'log']]){
-     await forest.getByRole('button',{name:button,exact:true}).click();
+     await ui.drawer(button);
      const panel=forest.locator('.legacy-forest-drawer[data-drawer="'+drawer+'"]');
      await panel.locator('header').getByText(button,{exact:true}).waitFor();
      const close=panel.getByRole('button',{name:label('关闭','Close'),exact:true});
@@ -249,8 +253,7 @@ function snapshot(page){return page.evaluate(async()=>{
   for(const [scheme,width,locale] of [['light',375,'en'],['dark',375,'zh-CN'],['light',1280,'en']]){
    await run(browser,engine,'forest settings select '+scheme+' '+width,async({page})=>{
     const zh=locale==='zh-CN',forest=page.getByTestId('forest-page');
-    const background=forest.getByRole('combobox',{name:zh?'森林背景':'Forest background'});
-    const stage=forest.getByRole('combobox',{name:zh?'底图阶段':'Background stage'});
+    const ui=forestUI(page,zh),stage=ui.stage;
     const list=page.getByRole('listbox');
     if(width===1280){
      // Keep the menu open while the capacity panel changes from loading to ready.
@@ -262,11 +265,11 @@ function snapshot(page){return page.evaluate(async()=>{
     }
     await page.locator('[data-view=forest]').click();
     if(width===1280)await forest.getByText('Loading pending sunlight…',{exact:true}).waitFor();
-    await background.click();
+    await ui.open();await stage.click();
     await list.waitFor();
-    assert.equal(await list.getByRole('option').count(),6);
+    assert.equal(await list.getByRole('option').count(),5);
     const checked=list.getByRole('option',{selected:true});
-    assert.equal(await checked.innerText(),zh?'晴空原野':'Sunny meadow');
+    assert.equal(await checked.innerText(),zh?'随等级变化':'Follow level');
     assert(await checked.evaluate(el=>getComputedStyle(el).backgroundImage.includes('new-task-project-selected')));
     assert.equal(await page.locator('.legacy-settings-search').count(),0);
     async function assertPlacement(){
@@ -285,7 +288,7 @@ function snapshot(page){return page.evaluate(async()=>{
      });
      const details=JSON.stringify(bounds);
      assert(bounds.inside,details);
-     if(width===375)assert(bounds.up,'the narrow menu opens upward above its trigger: '+details);
+     if(width===375)assert(bounds.down,'the upper trigger opens the menu below it: '+details);
      else{
       assert(bounds.up||bounds.down,details);
       assert(bounds.layoutWidth>=200&&bounds.configuredWidth>=200,details);
@@ -304,11 +307,11 @@ function snapshot(page){return page.evaluate(async()=>{
     if(width===1280){
      await page.setViewportSize({width:1200,height:820});
      await list.waitFor({state:'detached'});
-     await page.locator('.domain-overlay').evaluate(el=>{el.style.zoom='0.9'});
-     await background.click();
+     await ui.settings.evaluate(el=>{el.style.zoom='0.9'});
+     await stage.click();
      await assertPlacement();
     }
-    await list.getByRole('option',{name:zh?'雪岭山麓':'Snowy foothills',exact:true}).click();
+    await ui.sceneCard('snowy-foothills').click();
     await list.waitFor({state:'detached'});
     await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
 
@@ -334,18 +337,21 @@ function snapshot(page){return page.evaluate(async()=>{
     assert(await forest.isVisible());
     assert(await stage.evaluate(el=>el===document.activeElement));
     await stage.click();await list.waitFor();
-    await page.locator('.domain-overlay>header h1').click();
+    await ui.settings.getByRole('heading',{name:zh?'森林设置':'Forest settings',exact:true}).click();
     await list.waitFor({state:'detached'});
     assert.equal(await stage.inputValue(),'2');
     await page.reload();await ready(page);
     await page.locator('[data-view=forest]').click();
-    assert.equal(await background.inputValue(),'snowy-foothills');
+    await ui.open();
+    assert.equal(await ui.sceneCard('snowy-foothills').getAttribute('aria-pressed'),'true');
     assert.equal(await stage.inputValue(),'2');
    },{locale,colorScheme:scheme,viewport:{width,height:width===375?720:900}});
   }
   if(engine==='chromium')await run(browser,engine,'forest settings select scrolls in a short touch viewport',async({page,context})=>{
    await page.locator('[data-view=forest]').click();
-   const trigger=page.getByRole('combobox',{name:'Forest background'});
+   const ui=forestUI(page);
+   await ui.settingsButton.tap();
+   const trigger=ui.stage;
    await trigger.evaluate(el=>el.scrollIntoView({block:'center'}));
    await trigger.tap();
    const list=page.getByRole('listbox');
@@ -375,7 +381,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await trigger.tap();await list.waitFor({state:'detached'});
    await trigger.tap();await list.waitFor();
    const client=await context.newCDPSession(page);
-   const last=list.getByRole('option',{name:'Snowy foothills',exact:true});
+   const last=list.getByRole('option',{name:'Stage 4',exact:true});
    const pointInMenu=()=>last.evaluate(el=>{
     const item=el.getBoundingClientRect(),menu=el.parentElement.getBoundingClientRect();
     if(item.top<menu.top-1||item.bottom>menu.bottom+1)return null;
@@ -426,9 +432,9 @@ function snapshot(page){return page.evaluate(async()=>{
    const events=await page.evaluate(()=>window.__forestTapTrace);
    assert(events.some(event=>event.type==='click'&&event.onOption&&event.trusted),JSON.stringify({target,limit,swipeOffsets,events}));
    await list.waitFor({state:'detached'});
-   await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
+   await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.stage==='4');
    await trigger.tap();
-   const selected=list.getByRole('option',{name:'Snowy foothills',selected:true});
+   const selected=list.getByRole('option',{name:'Stage 4',selected:true});
    await selected.waitFor();
    await scrolled();
    assert(await selected.evaluate(el=>el.getBoundingClientRect().bottom<=el.parentElement.getBoundingClientRect().bottom+1));
@@ -436,7 +442,7 @@ function snapshot(page){return page.evaluate(async()=>{
   for(const [colorScheme,width,locale] of [['light',1280,'en'],['dark',375,'zh-CN']]){
    await run(browser,engine,'forest controls survive a capacity update mid-click '+colorScheme+' '+width,async({page})=>{
     const zh=locale==='zh-CN',forest=page.getByTestId('forest-page');
-    const shopName=zh?'商店':'Shop',shop=forest.getByRole('button',{name:shopName,exact:true});
+    const shopName=zh?'商店':'Shop',ui=forestUI(page,zh),shop=ui.moreButton;
     const capacity=forest.getByRole('region',{name:zh?'待领专注阳光':'Pending focus sunlight'});
     const {databaseName}=await forestDataScope(page);
     if(zh)await page.evaluate(async databaseName=>{
@@ -478,6 +484,7 @@ function snapshot(page){return page.evaluate(async()=>{
      const events=await page.evaluate(()=>window.forestShopEvents);
      assertForestControlsStable(initial,settled);
      assert.deepEqual(events,[['pointerdown',true],['pointerup',true],['click',true]]);
+     await ui.more.getByRole('button',{name:shopName,exact:true}).click();
      const drawer=forest.locator('aside[data-drawer=shop]');
      await forest.locator('aside[data-drawer=shop][data-visible=true]').waitFor();
      assert.equal(await forest.locator('aside.legacy-forest-drawer').count(),1);
@@ -508,7 +515,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const {ledgerKey}=await forestDataScope(page);
     const readLedger=()=>page.evaluate(key=>localStorage.getItem(key),ledgerKey);
     const show=async(name,kind,title)=>{
-     await forest.getByRole('button',{name,exact:true}).click();
+     await forestUI(page,zh).drawer(name);
      await forest.locator(`aside[data-drawer="${kind}"][data-visible=true]`).waitFor();
      await drawer.locator('header').getByText(title,{exact:true}).waitFor();
      await drawer.scrollIntoViewIfNeeded();
@@ -600,7 +607,7 @@ function snapshot(page){return page.evaluate(async()=>{
   }
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
-   const forest=page.getByTestId('forest-page'),pick=forest.getByRole('combobox',{name:'Background stage'});
+   const forest=page.getByTestId('forest-page'),ui=forestUI(page),pick=ui.stagePreference;
    const open=()=>page.locator('[data-view=forest]').click();
    const current=()=>forest.locator('.legacy-forest-level-top strong');
    const waitPaint=fragment=>page.waitForFunction(value=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(value),fragment);
@@ -634,7 +641,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await seed(1599,'stage-automatic-focus');
    await current().getByText('LV.2',{exact:true}).waitFor();
    assert.equal(await pick.inputValue(),'auto');
-   await forest.getByRole('combobox',{name:'Forest background'}).selectOption('creek-dusk');
+   await ui.scene.selectOption('creek-dusk');
    await waitPaint('forest-scene-creek-dusk-1-');
    await forest.getByRole('button',{name:'Collect all (2 g)',exact:true}).click();
    await current().getByText('LV.3',{exact:true}).waitFor();await waitPaint('forest-scene-creek-dusk-2-');
@@ -654,10 +661,8 @@ function snapshot(page){return page.evaluate(async()=>{
    }finally{release();await page.unroute('**/forest-scene-creek-dusk-4-*.webp')}
 
    async function spend(){
-    // The capacity result moves the controls below it. A decoded scene can
-    // already be painted while that read is pending after a reload.
     await forest.getByText('Pending focus sunlight · 0 / 1440 g',{exact:true}).waitFor();
-    await forest.getByRole('button',{name:'Shop',exact:true}).click();
+    await forestUI(page).drawer('Shop');
     const drawer=forest.locator('.legacy-forest-drawer[data-drawer=shop]');
     await drawer.getByText('Available sunlight · 36000 g',{exact:true}).waitFor();
     await drawer.getByRole('button',{name:/Buy medal/}).click();
@@ -758,7 +763,7 @@ function snapshot(page){return page.evaluate(async()=>{
      JSON.stringify(presentation));
     await shot('no-card');await cancel(dialog);
     assert.deepEqual(await read(),before);
-    await forest.getByRole('button',{name:t('Shop','商店'),exact:true}).click();
+    await forestUI(page,zh).drawer(t('Shop','商店'));
     const buy=shop.getByRole('button',{name:t('Buy makeup card','购买补签卡')+' · 30 g',exact:true});
     await buy.click();
     await shop.getByText(t('Available sunlight','可用阳光')+' · 74 g',{exact:true}).waitFor();
@@ -827,12 +832,12 @@ function snapshot(page){return page.evaluate(async()=>{
    });
    await button(/Collect all \(40 g\)/).click();await page.getByText('+40 g',{exact:true}).waitFor();await page.locator('.legacy-forest-level-top strong').getByText('LV.11',{exact:true}).waitFor();
    await page.waitForFunction(()=>window.forestProgress.some(text=>/^360(0[1-9]|[12][0-9])g$/.test(text)));
-   await button('Shop').click();await button(/Buy medal/).click();await page.getByText('Available sunlight · 38 g').waitFor();await button(/Buy makeup card/).click();await page.getByText('Available sunlight · 8 g').waitFor();assert(await button(/Buy makeup card/).isDisabled());await close();
+   await forestUI(page).drawer('Shop');await button(/Buy medal/).click();await page.getByText('Available sunlight · 38 g').waitFor();await button(/Buy makeup card/).click();await page.getByText('Available sunlight · 8 g').waitFor();assert(await button(/Buy makeup card/).isDisabled());await close();
    await page.getByRole('button',{name:/Makeup available/}).click();
    const makeup=page.getByRole('dialog',{name:'Confirm makeup'});
    await makeup.getByRole('button',{name:'Use makeup card',exact:true}).click();
    await makeup.waitFor({state:'detached'});
-   await button('Sunlight log').click();await page.getByText('-36000 g',{exact:true}).waitFor();await page.getByText('Available 8 g · Lifetime earned 36038 g').waitFor();await close();
+   await forestUI(page).drawer('Sunlight log');await page.getByText('-36000 g',{exact:true}).waitFor();await page.getByText('Available 8 g · Lifetime earned 36038 g').waitFor();await close();
    await page.reload();await ready(page);await page.locator('[data-view="forest"]').click();await page.locator('.forest-check-in-grid [data-status=real] time').first().waitFor();
    await page.locator('.forest-check-in-grid [data-status=makeup] time').first().waitFor();assert.equal(await page.locator('.legacy-forest-level-top strong').textContent(),'LV.0');
    assert(await button(/Collect all \(0 g\)/).isDisabled());
@@ -907,7 +912,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await capacity.getByText('Ready '+ready+' g · Maturing '+maturing+' g',{exact:true}).waitFor();
    };
    await openForest();await summary(0,0,0);
-   await button('Sunlight log').click();await button('Expenses').click();await page.getByText('No expenses yet').waitFor();
+   await forestUI(page).drawer('Sunlight log');await button('Expenses').click();await page.getByText('No expenses yet').waitFor();
    // Leave the running app before seeding an old ledger and its backing records.
    const fixture=origin+'/forest-capacity-fixture.html';
    await page.route(fixture,r=>r.fulfill({contentType:'text/html',body:'<title>Forest fixture</title>'}));
@@ -933,9 +938,9 @@ function snapshot(page){return page.evaluate(async()=>{
    assertForestControlsStable(fullLayout,await forestControlBounds(forest));
    assert.equal(await capacity.locator('time').getAttribute('datetime'),new Date(time+3600000).toISOString());
    await page.reload();await ready(page);await openForest();await summary(960,0,960);
-   await button('Shop').click();await page.getByRole('button',{name:/Buy makeup card/}).click();
+   await forestUI(page).drawer('Shop');await page.getByRole('button',{name:/Buy makeup card/}).click();
    await page.locator('.legacy-forest-drawer-close').evaluate(el=>el.click());await page.locator('.legacy-forest-drawer').waitFor({state:'detached'});
-   await button('Sunlight log').click();
+   await forestUI(page).drawer('Sunlight log');
    await button('Expenses').click();const log=page.locator('[data-drawer=log].expanded');
    await log.getByText('-30 g',{exact:true}).waitFor();assert.equal(await log.getByText('+480 g',{exact:true}).count(),0);
    await button('Income').click();await log.getByText('+5 g',{exact:true}).waitFor();await log.getByText('+480 g',{exact:true}).waitFor();assert.equal(await log.getByText('-30 g',{exact:true}).count(),0);

@@ -1,11 +1,12 @@
+const {forestUI}=require('./forest-ui.cjs');
 const {readV3Archive,  assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { gzipSync } = require('node:zlib');
 
 const v3Export = 'Download full V3 backup';
 const v3Inspect = 'Inspect V3 backup';
 const forest = page => page.getByTestId('forest-page');
-const scene = page => forest(page).getByRole('combobox', { name: 'Forest background' });
-const stage = page => forest(page).getByRole('combobox', { name: 'Background stage' });
+const scene=page=>forestUI(page).scene;
+const stage=page=>forestUI(page).stagePreference;
 const taskOrder = page => page.getByRole('checkbox', { name: 'Add new tasks above other tasks' });
 const openForest = page => page.locator('[data-view=forest]').click();
 const waitReady = page => page.getByTestId('app-shell').waitFor();

@@ -51,7 +51,7 @@
 .forest-tools,.forest-shop{display:flex;gap:8px;padding:8px;flex-wrap:wrap}.forest-shop{flex-direction:column}.forest-tools button,.forest-shop button{background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-line);border-radius:8px;padding:8px;cursor:pointer}.forest-gain{color:#fff;animation:forest-gain 1.45s both}@keyframes forest-gain{80%{opacity:1}100%{opacity:0}}
 .forest-capacity{padding:8px 12px;background:var(--workspace-panel);border-radius:8px;font-size:13px}.forest-capacity p{margin:4px 0}.forest-tools button[aria-pressed=true]{font-weight:600;border-color:currentColor}
 
-.forest-scene-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;padding:8px 0 0;font-size:12px}
+.forest-settings .forest-scene-choice{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:8px;min-height:0;border:0;padding:4px 0;font-size:13px}
 .forest-scene-choice .legacy-settings-select{width:100%;min-width:0}
 .forest-scene-choice .legacy-settings-select>select{padding:0 30px 0 8px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel) url('../../public/img/dropdown-indicator.png') no-repeat right 6px center/20px;color:var(--workspace-text);font:inherit;appearance:none}
 .forest-scene-choice .legacy-settings-select>select:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
@@ -74,29 +74,33 @@
  .legacy-forest-drawer[data-visible=true]{transform:none;opacity:1}
 }
 
-.forest-current-tree{border:0;padding:0;background:transparent;color:inherit;font:inherit;cursor:pointer;border-radius:3px}
-.forest-current-tree:hover{text-decoration:underline}
-.forest-current-tree:focus-visible,.forest-tree-guide button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:1px}
-.forest-tree-guide[open]{width:648px;display:flex;flex-direction:column;overflow:hidden}
-.forest-tree-guide>header,.forest-tree-guide>footer{flex:none}
-.forest-tree-guide>footer{padding-top:10px;gap:8px;flex-wrap:wrap}
-.forest-tree-guide-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;font:13px/1.5 var(--workspace-font)}
-.forest-tree-guide-scroll>p{margin:0 0 10px}
-.forest-tree-guide-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(125px,46%),1fr));gap:8px;list-style:none;margin:0;padding:3px}
-.forest-tree-guide-grid button{width:100%;height:100%;padding:0 5px 6px;display:flex;flex-direction:column;align-items:center;gap:2px;border:1px solid var(--workspace-line);background:var(--workspace-panel);border-radius:8px;color:var(--workspace-text);cursor:pointer}
-.forest-tree-guide-grid button:hover{background:var(--workspace-selected)}
+.legacy-forest-user{width:174px;height:auto;min-height:54px}
+.legacy-forest-user>div{min-width:0;margin:0 7px 0 0}
+.legacy-forest-user strong{margin:0}
+.legacy-forest-badges{color:#334d67}
+.forest-next-level{display:block;color:#334d67;font-size:10px;line-height:15px;white-space:nowrap}
+.forest-settings[open]{width:648px;display:flex;flex-direction:column;overflow:hidden}
+.forest-settings>header,.forest-settings>footer{flex:none}
+.forest-settings>footer,.forest-more>footer{padding-top:10px}
+.forest-settings-scroll{position:relative;display:flex;flex-direction:column;min-height:0}
+.forest-settings-body{overflow-x:hidden;overflow-y:auto;min-height:0;overscroll-behavior:contain;padding-inline-end:12px;font:13px/1.5 var(--workspace-font)}
+.forest-settings-body h3{margin:16px 0 8px;font-size:14px}
+.forest-settings-body:focus-visible,.forest-scene-cards button:focus-visible,.forest-more-items button:focus-visible,.legacy-forest-drawer .legacy-forest-drawer-close:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
+.forest-scene-cards,.forest-tree-guide-grid,.forest-more-items{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(112px,46%),1fr));gap:8px;list-style:none;margin:0;padding:0}
+.forest-scene-cards button,.forest-tree-guide-grid li,.forest-more-items button{min-width:0;border:1px solid var(--workspace-line);border-radius:8px;background:var(--workspace-panel);color:var(--workspace-text)}
+.forest-scene-cards button{position:relative;padding:0;overflow:hidden;aspect-ratio:1;cursor:pointer}
+.forest-scene-cards button[aria-pressed=true]{border-color:var(--workspace-accent);outline:2px solid var(--workspace-accent);outline-offset:-2px}
+.forest-scene-cards img{display:block;width:100%;height:100%;object-fit:cover}
+.forest-scene-cards button span{position:absolute;inset:auto 0 0;padding:4px;background:#292820e8;color:white;overflow-wrap:anywhere}
+.forest-tree-guide-grid li{display:flex;flex-direction:column;align-items:center;gap:2px;padding:4px 4px 6px}
 .forest-tree-guide-grid [aria-current=true]{border-color:var(--workspace-accent)}
-.forest-tree-guide-grid small{color:var(--workspace-text)}
-.forest-tree-guide-tile,.forest-tree-guide-stage{display:block;position:relative;aspect-ratio:380/447;width:100%;overflow:hidden;background:var(--workspace-bg);border-radius:8px}
-.forest-tree-guide-tile{aspect-ratio:1}
-.forest-tree-guide-stage{width:min(100%,380px);margin:8px auto 0}
-:root[data-theme=dark] .forest-tree-guide :is(.forest-tree-guide-stage,.forest-tree-guide-tile){background:#56645d}
-.forest-tree-guide-stage[data-enlarged] .forest-tree-art{transform:translateX(-50%) scale(var(--tree-preview-zoom));transform-origin:50% 100%}
-.forest-tree-guide-detail-head,.forest-tree-guide-controls{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-.forest-tree-guide-detail-head h3{margin:0 0 4px;font-size:16px}
-.forest-tree-guide-detail-head span{color:var(--workspace-text)}
-.forest-tree-guide-controls button{padding:5px 8px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);cursor:pointer}
-.forest-tree-guide-controls [aria-disabled=true]{opacity:.55;cursor:default}
+.forest-tree-guide-tile{display:block;position:relative;aspect-ratio:1;width:100%;overflow:hidden;background:var(--workspace-bg);border-radius:8px}
+:root[data-theme=dark] .forest-tree-guide-tile{background:#56645d}
+.forest-more{width:440px}
+.forest-more-items{grid-template-columns:repeat(2,minmax(0,1fr))}
+.forest-more-items button{display:flex;align-items:center;gap:8px;padding:12px 8px;cursor:pointer}
+.forest-more-items :is(img,svg){width:20px;height:20px;flex:none}
+.forest-more-items button:hover{background:var(--workspace-selected)}
 
 .forest-home-scroll{display:flex;flex-direction:column;gap:8px}
 .forest-home-scroll>section{flex:none}

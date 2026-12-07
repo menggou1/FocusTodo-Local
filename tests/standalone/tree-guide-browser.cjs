@@ -1,3 +1,4 @@
+const {forestUI}=require('./forest-ui.cjs');
 /* Real forest dialogs on isolated production origins. No user dataset is used. */
 const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
@@ -57,13 +58,9 @@ const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != 
             const forest=page.getByTestId('forest-page');
             const live=forest.locator('.domain-forest-scene>.domain-tree');
             const guideName=t('Tree guide','树木图鉴');
-            const guide=page.getByRole('dialog',{name:guideName,exact:true});
-            const openGuide=forest.getByRole('button',{name:guideName,exact:true});
-            const openCurrent=forest.getByRole('button',{name:t('View current tree','查看当前树木'),exact:true});
-            const tile=level=>guide.locator('button[data-guide-level="'+level+'"]');
-            const larger=guide.locator('.forest-tree-guide-stage img');
-            const back=guide.getByRole('button',{name:t('Back to guide','返回图鉴'),exact:true});
-            const closeGuide=async()=>{await page.keyboard.press('Escape');await guide.waitFor({state:'detached'})};
+            const ui=forestUI(page,locale==='zh-CN');
+            const guide=ui.settings.getByRole('region',{name:guideName});
+            const tile=level=>guide.locator('[data-guide-level="'+level+'"]');
             const open=async(balance,options)=>{
                 await page.evaluate(({state,dark})=>{
                     localStorage.setItem('FocusTodo.forestState',JSON.stringify(state));
@@ -73,92 +70,88 @@ const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != 
                 await page.locator('[data-view=forest]').click();
                 await forest.locator('.forest-capacity strong').waitFor();
             };
+            const width=locale==='zh-CN'?375:1280;
+            await page.setViewportSize({width,height:width===375?720:900});
             for(let level=first;level<first+6;level++){
-                await page.setViewportSize(level===first?{width:375,height:720}:{width:1280,height:900});
-                await open(thresholds[level]);
-                await page.waitForFunction(n=>document.querySelector('.domain-forest-scene>.domain-tree')?.dataset.treeLevel===String(n),level);
+                const log=level===10?[{kind:'badge',time:now-60000,amount:-36000}]:[];
+                await open(thresholds[level],{log});
+                const levelLabel=forest.locator('.legacy-forest-level-top strong');
+                assert.equal(await levelLabel.textContent(),'LV.'+level);
+                assert.equal(await levelLabel.locator('button,a,[tabindex]').count(),0);
+                const growth=forest.getByRole('progressbar',{name:t('Current level progress','当前等级进度')});
+                assert.equal(await growth.getAttribute('aria-valuenow'),level===11?'1':'0');
+                await forest.getByText(level===11?t('Maximum level','最高等级'):
+                    t('To next level','距下一级')+' '+(thresholds[level+1]-thresholds[level])+' g',{exact:true}).waitFor();
                 const real=await measure(live);
                 const before=await persisted(page);
-                await forest.locator('.domain-forest-scene').screenshot({path:path.join(evidence,'levels','forest-'+level+'.png')});
+                if(level===first)await page.screenshot({path:path.join(evidence,'forest-home-'+mode+'.png')});
                 near(real.ratio,widths[level]/100);near(real.bottom,.16);
-                await openGuide.click();
-                const all=guide.getByRole('list',{name:t('All tree levels','全部树木等级')});
-                assert.equal(await all.getByRole('button').count(),12);
-                assert.equal(await all.locator('[aria-current=true]').count(),1);
+                await ui.settingsButton.press('Enter');await ui.settings.waitFor();
+                assert.equal(await ui.settings.locator('.legacy-dialog-tile').count(),1);
+                assert.equal(await guide.locator('[data-guide-level]').count(),12);
+                assert.equal(await guide.getByRole('button').count(),0);
+                assert.equal(await guide.locator('[aria-current=true]').count(),1);
                 assert.equal(await tile(level).getAttribute('aria-current'),'true');
-                if(level===first){
-                    for(const [n,floor] of thresholds.entries()){
-                        assert((await tile(n).innerText()).includes('LV.'+n));
-                        assert((await tile(n).innerText()).includes(new Intl.NumberFormat(locale).format(floor)+' g'));
-                    }
-                    assert.equal(await all.getByText(t('Previously reached','曾达到'),{exact:true}).count(),0);
-                    await tile(11).scrollIntoViewIfNeeded();
-                    await tile(11).click();
-                    await guide.getByRole('heading',{name:'LV.11',exact:true}).waitFor();
-                    await guide.getByText(t('History unknown','历史未知'),{exact:true}).waitFor();
-                    await back.click();
-                    assert(await tile(11).evaluate(el=>el===document.activeElement));
-                    assert(await guide.evaluate(el=>{
-                        const box=el.getBoundingClientRect(),body=el.querySelector('.forest-tree-guide-scroll'),footer=el.querySelector('footer');
-                        return box.left>=0&&box.right<=innerWidth+1&&box.bottom<=innerHeight+1&&body.scrollWidth<=body.clientWidth+1&&footer.getBoundingClientRect().bottom<=box.bottom;
-                    }));
-                    await tile(0).scrollIntoViewIfNeeded();
-                    await page.screenshot({path:path.join(evidence,'guide-grid-'+mode+'-375.png')});
-                }
-                await tile(level).scrollIntoViewIfNeeded();
-                const small=await measure(tile(level).locator('img'));
-                assert.equal(small.src,real.src);assert.equal(small.w,real.w);assert.equal(small.h,real.h);
-                await tile(level).focus();await page.keyboard.press('Enter');
-                assert.equal(await guide.getByRole('heading',{name:'LV.'+level,exact:true}).count(),1);
-                const large=await measure(larger);
-                assert.equal(large.src,real.src);assert.equal(large.w,real.w);assert.equal(large.h,real.h);
-                near(large.ratio,real.ratio);near(large.bottom,real.bottom);
-                await larger.scrollIntoViewIfNeeded();
-                await guide.locator('.forest-tree-guide-stage').screenshot({path:path.join(evidence,'levels','guide-'+level+'.png')});
-                if(level===first||level===first+5)await page.screenshot({path:path.join(evidence,'guide-level-'+level+'-'+mode+'.png')});
-                const zoom=guide.getByRole('button',{name:t('Enlarge preview','放大预览'),exact:true});
-                await zoom.click();
-                const expanded=await measure(larger);
-                assert(expanded.ratio>large.ratio);
-                assert(expanded.ratio<=.95);
-                assert(await larger.evaluate(img=>{const a=img.getBoundingClientRect(),b=img.parentElement.getBoundingClientRect();return a.top>=b.top-1&&a.left>=b.left-1&&a.right<=b.right+1}));
-                near(expanded.bottom,large.bottom);
-                await guide.getByRole('button',{name:t('Reset preview size','还原预览'),exact:true}).click();
-                await back.click();assert(await tile(level).evaluate(el=>el===document.activeElement));
-                await closeGuide();assert(await openGuide.evaluate(el=>el===document.activeElement));
-                await openCurrent.click();
-                assert.equal(await guide.getByRole('heading',{name:'LV.'+level,exact:true}).count(),1);
-                const direction=level===11?-1:1;
-                await guide.getByRole('button',{name:direction===1?t('Next level','下一级'):t('Previous level','上一级'),exact:true}).press('Enter');
-                await guide.getByRole('heading',{name:'LV.'+(level+direction),exact:true}).waitFor();
-                assert.equal((await measure(live)).src,real.src);
-                await closeGuide();assert(await openCurrent.evaluate(el=>el===document.activeElement));
+                assert.match(await tile(level).textContent(),new RegExp(Intl.NumberFormat(locale).format(thresholds[level])+' g'));
+                const preview=tile(level).locator('img');
+                await preview.scrollIntoViewIfNeeded();
+                const visual=await measure(preview);
+                assert.equal(visual.src,real.src);
+                assert.equal(visual.w,real.w);assert.equal(visual.h,real.h);
+                near(visual.ratio,real.ratio);near(visual.bottom,real.bottom);
+                if(level===10)assert.match(await tile(11).textContent(),/曾达到/);
+                else if(level!==11)assert.match(await tile(11).textContent(),locale==='zh-CN'?/历史未知/:/History unknown/);
+                const body=ui.settings.locator('[data-local-scroll]');
+                const footer=ui.settings.locator('footer');
+                const beforeScroll=await footer.boundingBox();
+                await body.press('End');
+                await page.waitForFunction(()=>{const el=document.querySelector('.forest-settings-body');return el.scrollHeight-el.clientHeight-el.scrollTop<=1});
+                assert.deepEqual(await footer.boundingBox(),beforeScroll);
+                assert(await ui.settings.evaluate(el=>el.scrollTop===0&&el.scrollWidth<=el.clientWidth+1));
+                if(level===first)await page.screenshot({path:path.join(evidence,'forest-catalog-end-'+mode+'.png')});
+                await page.keyboard.press('Escape');await ui.settings.waitFor({state:'detached'});
+                assert(await ui.settingsButton.evaluate(el=>el===document.activeElement));
                 await unchanged(page,before);
             }
-            if(mode==='light'){
-                await open(499,{pending:[{itemType:0,id:'guide-demo',date:now-2*86400000,powerValue:1}]});
-                await forest.getByRole('button',{name:/Collect all.*1 g/}).click();
-                await page.waitForFunction(()=>document.querySelector('.domain-forest-scene>.domain-tree')?.dataset.treeLevel==='1');
-                await openCurrent.click();
-                await guide.getByRole('heading',{name:'LV.1',exact:true}).waitFor();await closeGuide();
-
-                await open(39400,{badges:0});
-                await forest.getByRole('button',{name:'Shop',exact:true}).click();
-                await forest.getByRole('button',{name:/Buy medal/}).click();
-                await page.waitForFunction(()=>document.querySelector('.domain-forest-scene>.domain-tree')?.dataset.treeLevel==='5');
-                await forest.locator('[data-drawer=shop]').getByRole('button',{name:'Close',exact:true}).click();
-                await forest.locator('.legacy-forest-drawer').waitFor({state:'detached'});
-                await openGuide.click();
-                await tile(11).getByText('Previously reached',{exact:true}).waitFor();
-                await tile(10).getByText('History unknown',{exact:true}).waitFor();
-                await tile(11).click();
-                await guide.getByText(/A medal purchase records/).waitFor();
-                await page.screenshot({path:path.join(evidence,'guide-verified-receipt.png')});
-                await closeGuide();
-            }
+            await open(3400);
+            await ui.moreButton.press('Enter');
+            await ui.more.waitFor();
+            assert.equal(await ui.more.locator('.legacy-dialog-tile').count(),1);
+            await page.screenshot({path:path.join(evidence,'forest-more-'+mode+'.png')});
+            await ui.more.getByRole('button',{name:t('Sunlight log','阳光日志'),exact:true}).press('Enter');
+            const drawer=forest.locator('aside[data-drawer=log]');
+            const drawerClose=drawer.getByRole('button',{name:t('Close','关闭'),exact:true});
+            await drawerClose.waitFor();
+            await page.waitForFunction(()=>document.activeElement?.matches('.legacy-forest-drawer-close'));
+            assert.equal(await drawer.getByRole('progressbar').count(),0);
+            assert.equal(await drawer.locator('.forest-tools button').count(),3);
+            await drawerClose.press('Escape');await drawer.waitFor({state:'detached'});
+            assert(await ui.moreButton.evaluate(el=>el===document.activeElement));
+            await page.evaluate(()=>{localStorage.setItem('ForestScene','invalid-scene');localStorage.setItem('ForestStage','invalid-stage')});
+            await page.reload();await page.getByTestId('app-shell').waitFor();
+            await page.locator('[data-view=forest]').click();
+            await ui.open();
+            assert.equal(await ui.stage.inputValue(),'auto');
+            assert.equal(await ui.sceneCard('meadow').getAttribute('aria-pressed'),'true');
+            const cards=ui.settings.locator('[data-forest-scene-option]');
+            assert.equal(await cards.count(),6);
+            assert(await cards.evaluateAll(items=>items.every(el=>Math.abs(el.offsetWidth-el.offsetHeight)<=1)&&
+                new Set(items.map(el=>el.offsetTop)).size>1));
+            assert(await ui.settings.locator('[data-local-scroll]').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollLeft===0));
+            await page.screenshot({path:path.join(evidence,'forest-settings-'+mode+'.png')});
+            const peer=await context.newPage();
+            try{
+                await peer.goto(origin+'/index.html');await peer.getByTestId('app-shell').waitFor();
+                await peer.locator('[data-view=forest]').click();
+                await ui.sceneCard('creek-dusk').press('Enter');
+                await page.waitForFunction(()=>localStorage.getItem('ForestScene')==='creek-dusk');
+                await ui.stage.selectOption('4');
+                await peer.waitForFunction(()=>{const el=document.querySelector('.domain-forest-scene');
+                    return el?.dataset.scene==='creek-dusk'&&el.dataset.stage==='4'&&getComputedStyle(el).backgroundImage.includes('creek-dusk-4-')});
+            }finally{await peer.close()}
             assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
             await context.close();
-            console.log('PASS actual forest tree guide '+locale+' '+mode+': shared assets/geometry, keyboard, enlargement, unknown history and no writes');
+            console.log('PASS production consolidated forest '+locale+' '+mode+': static levels and source art, tiled settings, keyboard and drawer focus, invalid preferences, cross-tab');
         }
     } finally {await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});

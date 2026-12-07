@@ -1,3 +1,4 @@
+const {forestUI}=require('./forest-ui.cjs');
 /* Use the exact released 2.2.1 archive, extracted and checksum-verified separately. */
 const {readV3Download,  assert, fs, path, evidence, launch, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
@@ -196,8 +197,8 @@ function assertMapped(data, image) {
         const data=await snapshot(restored.page);assertMapped(data,image);
         assert(data.rows.Task.some(row=>row.id==='compat-task'&&row.name==='Edited in published 2.2.1'));
         await restored.page.locator('[data-view=forest]').click();
-        assert.equal(await restored.page.getByRole('combobox',{name:'Forest background'}).inputValue(),'meadow');
-        assert.equal(await restored.page.getByRole('combobox',{name:'Background stage'}).inputValue(),'auto');
+        assert.equal(await forestUI(restored.page).scene.inputValue(),'meadow');
+        assert.equal(await forestUI(restored.page).stagePreference.inputValue(),'auto');
 
         const empty=await open(browser,current.origin,{locale:'zh-CN',colorScheme:'dark',viewport:{width:375,height:720}});
         await profile(empty.page);await empty.page.getByTestId('backup-v2-compat').click();

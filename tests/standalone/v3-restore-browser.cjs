@@ -1,3 +1,4 @@
+const {forestUI}=require('./forest-ui.cjs');
 const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
@@ -95,16 +96,16 @@ async function read(page) {
         await sender.locator('[data-view=forest]').click();
         const senderForest=sender.getByTestId('forest-page');
         await senderForest.locator('.forest-capacity strong').waitFor();
-        await senderForest.getByRole('button',{name:'Shop',exact:true}).click();
+        await forestUI(sender).drawer('Shop');
         const shop=senderForest.locator('aside[data-drawer=shop]');
         await shop.getByRole('button',{name:'Buy makeup card · 30 g',exact:true}).click();
         await shop.getByText('Available sunlight · 70 g',{exact:true}).waitFor();
         await shop.getByRole('button',{name:'Close',exact:true}).click();
         await shop.waitFor({state:'detached'});
         await senderForest.getByRole('region',{name:'Backpack'}).getByText('Makeup cards 1',{exact:true}).waitFor();
-        await sender.getByRole('combobox',{name:'Forest background'}).selectOption('misty-cliffs');
+        await forestUI(sender).scene.selectOption('misty-cliffs');
         await sender.waitForFunction(() => localStorage.getItem('ForestScene') === 'misty-cliffs');
-        await sender.getByRole('combobox',{name:'Background stage'}).selectOption('3');
+        await forestUI(sender).stagePreference.selectOption('3');
         await sender.waitForFunction(() => localStorage.getItem('ForestStage') === '3');
         await sender.getByTestId('close-page').click();
         await sender.getByTestId('forest-page').waitFor({state:'detached'});
@@ -205,8 +206,8 @@ async function read(page) {
         await recipient.locator('[data-view=forest]').click();
         const restoredBag=recipient.getByRole('region',{name:'Backpack'});
         await restoredBag.getByText('Makeup cards 1',{exact:true}).waitFor();
-        assert.equal(await recipient.getByRole('combobox',{name:'Forest background'}).inputValue(),'misty-cliffs');
-        assert.equal(await recipient.getByRole('combobox',{name:'Background stage'}).inputValue(),'3');
+        assert.equal(await forestUI(recipient).scene.inputValue(),'misty-cliffs');
+        assert.equal(await forestUI(recipient).stagePreference.inputValue(),'3');
         assert(!restored.rows.LocalMeta.some(row=>['maintenance','settings-journal'].includes(row.id)));
         await recipient.getByTestId('close-page').click();
         await profile(recipient);
