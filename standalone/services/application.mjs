@@ -32,7 +32,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
-    decodeStoredImage, inspectV3InWorker, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
+    decodeStoredImage, inspectV3InWorker, exportV3InWorker, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
     const storage = createScopedStorage(physicalStorage, storagePrefix), releases = releaseMetadata(metadataSource);
     invariant(!appVersion || appVersion === releases.version, 'Application/release metadata mismatch');
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
@@ -232,7 +232,18 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
-            export: async () => v3.encode(await data.snapshotForInspection()), inspect: v3.inspect,
+            async export(signal, phase) {
+                signal?.throwIfAborted();
+                phase?.('snapshot');
+                const snapshot = await data.snapshotForInspection(signal);
+                signal?.throwIfAborted();
+                if (exportV3InWorker) return exportV3InWorker(snapshot, signal, phase);
+                return v3.encode(snapshot, signal, phase && (async value => {
+                    phase(value);
+                    await yieldTurn();
+                }));
+            },
+            inspect: v3.inspect,
             async prepareRestore(file, signal, phase) {
                 const prepared = inspectV3InWorker ? await inspectV3InWorker(file, signal, phase) : null;
                 const opened = prepared ?? await v3.open(file, signal, phase);

@@ -1,3 +1,4 @@
+const {v3ExportAcceptance}=require('./v3-export-browser.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
@@ -272,6 +273,7 @@ async function read(page) {
         assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
         console.log('PASS production V3 download, isolated preview, cancellation, confirmed rollback and restore, byte-preserving reload');
         await forestBackupPreferences(browser, origin, url, { clock, profile });
+        await v3ExportAcceptance(browser, origin, url, { clock, profile, read });
     } catch (error) {
         await target.page.screenshot({path:path.join(evidence,'v3-restore-failure.png')}).catch(()=>{});
         throw error;

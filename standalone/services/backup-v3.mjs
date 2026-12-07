@@ -176,18 +176,27 @@ export function createV3Backup({ crypto, validate }) {
     }
 
     return Object.freeze({ supported, maxBytes,
-        async encode(snapshot) {
+        async encode(snapshot, signal, phase) {
+            signal?.throwIfAborted();
             if (!supported) fail('v3-unavailable');
+            if (phase) await phase('encoding');
+            signal?.throwIfAborted();
             const { indexedDB, meta } = snapshot;
             const localStorage = Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name)));
             const payload = { schema: meta.dbVersion, created: meta.exportDate, indexedDB, localStorage };
             const json = encoder.encode(JSON.stringify(payload));
             if (json.length + header.length + checksumSize > maxBytes) fail('v3-size');
+            if (phase) await phase('validating');
+            signal?.throwIfAborted();
             inspectContent(payload, validate);
             const bytes = new Uint8Array(header.length + json.length);
             bytes.set(header);
             bytes.set(json, header.length);
-            return new Blob([bytes, await checksum(bytes)], { type: 'application/octet-stream' });
+            if (phase) await phase('checksumming');
+            signal?.throwIfAborted();
+            const digest = await checksum(bytes);
+            signal?.throwIfAborted();
+            return new Blob([bytes, digest], { type: 'application/octet-stream' });
         },
         open,
         async inspect(file) { return (await open(file)).summary; },

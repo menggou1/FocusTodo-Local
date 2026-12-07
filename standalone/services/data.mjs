@@ -115,9 +115,14 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         });
         return dbPromise;
     }
-    function exclusive(fn) {
+    function exclusive(fn, signal) {
         if (disposed || invalidated) return Promise.reject(new Error('Service closed or invalidated'));
-        const run = () => { if (disposed || invalidated) throw new Error('Service closed or invalidated'); return locks ? locks.request(databaseName + ':write', fn) : fn(); };
+        const run = () => {
+            signal?.throwIfAborted();
+            if (disposed || invalidated) throw new Error('Service closed or invalidated');
+            if (!locks) return fn();
+            return signal ? locks.request(databaseName + ':write', {signal}, fn) : locks.request(databaseName + ':write', fn);
+        };
         const result = tail.then(run, run);
         tail = result.catch(() => {});
         return result;
@@ -263,7 +268,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             throw error;
         }
     }
-    async function snapshotUnlocked(operation, readOnly = false) {
+    async function snapshotUnlocked(operation, readOnly = false, signal) {
+        signal?.throwIfAborted();
         if (readOnly) {
             if (localStorage.getItem('FocusTodo.themeJournal') !== null) throw new Error(translate('主题设置有待恢复，请刷新后重试。'));
             if (localStorage.getItem(presetJournalKey)!==null)
@@ -273,7 +279,16 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             recoverTheme?.();
         }
         const db = await open();
+        signal?.throwIfAborted();
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
+            signal?.throwIfAborted();
+            if (signal) {
+                const abort = () => { try { fail(signal.reason); } catch { /* Already completed. */ } };
+                const cleanup = () => signal.removeEventListener('abort', abort);
+                signal.addEventListener('abort', abort, {once:true});
+                tx.addEventListener('complete', cleanup, {once:true});
+                tx.addEventListener('abort', cleanup, {once:true});
+            }
             const result = {}; let remaining = DATA.length;
             ['maintenance', 'settings-journal'].forEach(id => {
                 const check = tx.objectStore('LocalMeta').get(id);
@@ -284,6 +299,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 request.onsuccess = () => { result[name] = request.result; if (!--remaining) done(result); };
             });
         });
+        signal?.throwIfAborted();
         return {
             meta: { app: 'FocusTodo', exportVersion: 2, exportDate: new Date(clockNow()).toISOString(), dbName: DB_NAME, dbVersion: DB_VERSION, patch: appVersion },
             indexedDB: indexedDBData, localStorage: storageSnapshot()
@@ -710,7 +726,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         createCalendarTask: initialized(createCalendarTask), putSchedule: initialized(putSchedule),
         themeStorageOperation: initialized(themeStorageOperation),
         snapshot: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked()))),
-        snapshotForInspection: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked(undefined, true)))),
+        snapshotForInspection: initialized(signal => exclusive(
+            () => maintenanceLock(() => snapshotUnlocked(undefined, true, signal)), signal)),
         get maintenance() { return maintenance || invalidated || disposed; },
         dispose() {
             disposed = true; maintenance = true;

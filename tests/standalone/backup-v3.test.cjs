@@ -4,6 +4,24 @@ const { createHash, webcrypto } = require('node:crypto');
 const { createApplication, createHarness } = require('./core-helpers.cjs');
 
 
+test('ordinary V3 export reports fallback stages, can abort before checksum, and preserves the snapshot', async t => {
+    const h = await createApplication();
+    t.after(h.dispose);
+    const before = await h.data.snapshotForInspection();
+    const controller = new AbortController();
+    const phases = [];
+    await assert.rejects(h.app.backupV3.export(controller.signal, phase => {
+        phases.push(phase);
+        if (phase === 'validating') controller.abort();
+    }), { name: 'AbortError' });
+    assert.deepEqual(phases, ['snapshot', 'encoding', 'validating']);
+    phases.length = 0;
+    const archive = await h.app.backupV3.export(undefined, phase => phases.push(phase));
+    assert.deepEqual(phases, ['snapshot', 'encoding', 'validating', 'checksumming']);
+    assert.deepEqual(await h.data.snapshotForInspection(), before);
+    assert.equal((await h.app.backupV3.inspect(archive)).counts.Task, 0);
+});
+
 test('V3 rejects unrecognized envelopes before checksumming and oversize files before reading', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);

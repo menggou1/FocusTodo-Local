@@ -13,6 +13,16 @@ self.onmessage = async ({data}) => {
         self.postMessage({type:'candidate',data:candidate});
         candidate=undefined;
         self.close();
+    } else if (data.type==='export' && !started) {
+        started=true;
+        try {
+            const file=await backup.encode(data.snapshot,undefined,phase=>self.postMessage({type:'phase',phase}));
+            self.postMessage({type:'exported',file});
+        } catch(error) {
+            self.postMessage({type:'error',code:error?.code||'failed'});
+        } finally {
+            self.close();
+        }
     } else if (data.type==='inspect' && !started) {
         started=true;
         try {

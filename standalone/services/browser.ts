@@ -4,6 +4,7 @@ import type { PersistenceScope } from './isolation';
 import type { PreferenceState } from './core.mjs';
 import { createCoreServices } from './core.mjs';
 import { inspectV3InWorker } from './v3-inspection';
+import { exportV3InWorker } from './v3-export';
 import { createImageConverter } from './images.mjs';
 import notificationIcon from '../../public/focus-app.ico?url';
 import completeSound from '../../public/audio/Complete.m4a?inline';
@@ -90,6 +91,7 @@ export function createBrowserServices(scope: PersistenceScope) {
         languages: navigator.languages, origin: location.origin, fetch: (...args) => fetch(...args),
         decodeStoredImage,
         inspectV3InWorker: typeof Worker === 'function' ? inspectV3InWorker : undefined,
+        exportV3InWorker: typeof Worker === 'function' ? exportV3InWorker : undefined,
         createAudio: file => new Audio(soundURL(file)),
         notification: typeof Notification === 'function' ? Notification : undefined,
         notificationIcon,

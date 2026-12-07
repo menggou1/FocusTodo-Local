@@ -51,6 +51,7 @@ export interface V3BackupSummary {
     resources: Readonly<{avatars: number; backgrounds: number; originals: number; thumbnails: number}>;
     forest: Readonly<{entries: number; pending: number}>;
 }
+export type V3ExportPhase = 'snapshot'|'encoding'|'validating'|'checksumming';
 export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
 export interface V3Inspection { readonly summary: V3BackupSummary; take(): Promise<BackupSnapshot>; discard(): void }
 export interface V3BackupPreview { readonly summary: V3BackupSummary; restore(): Promise<void>; discard(): void }
@@ -249,7 +250,7 @@ export interface CoreServices {
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
     readonly backupV3: {
         readonly supported: boolean; readonly maxBytes: number;
-        export(): Promise<Blob>;
+        export(signal?: AbortSignal, phase?: (value: V3ExportPhase) => void): Promise<Blob>;
         inspect(file: Blob): Promise<V3BackupSummary>;
         prepareRestore(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3BackupPreview>;
     };
@@ -270,6 +271,7 @@ export interface CoreServices {
     dispose(): void;
 }
 export interface CoreCapabilities {
+    exportV3InWorker?(snapshot: BackupSnapshot, signal?: AbortSignal, phase?: (value: V3ExportPhase) => void): Promise<Blob>;
     inspectV3InWorker?(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3Inspection>;
     decodeStoredImage?(bytes: Uint8Array<ArrayBuffer>, mime: string, signal: AbortSignal): Promise<'readable'|'damaged'|'unclassified'>;
     storage: Storage; indexedDB: IDBFactory; now(): number; randomUUID(): string; random(): number;

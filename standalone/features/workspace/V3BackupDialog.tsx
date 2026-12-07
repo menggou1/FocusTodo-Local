@@ -2,7 +2,7 @@ import {downloadV3} from '../../services/v3-download';
 import {useEffect,useRef,useState} from 'react';
 import {Dialog,useWindowClose} from './Dialog';
 import {useWorkspace} from './Context';
-import type {V3BackupPreview,V3InspectionPhase} from '../../services/core.mjs';
+import type {V3BackupPreview,V3ExportPhase,V3InspectionPhase} from '../../services/core.mjs';
 
 export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';close():void;onRestored():void}) {
   const {services,text,run,blocked}=useWorkspace();
@@ -12,18 +12,21 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   const [file,setFile]=useState<File>(),[busy,setBusy]=useState(false);
   const [preview,setPreview]=useState<V3BackupPreview>();
   const [restoring,setRestoring]=useState(false);
-  const [phase,setPhase]=useState<V3InspectionPhase>();
+  const [phase,setPhase]=useState<V3InspectionPhase|V3ExportPhase>();
   const [cancelled,setCancelled]=useState(false);
   const result=preview?.summary;
-  const [error,setError]=useState(''),[downloaded,setDownloaded]=useState(false);
+  const [error,setError]=useState(''),[downloadStarted,setDownloadStarted]=useState(false);
   const input=useRef<HTMLInputElement>(null),submitButton=useRef<HTMLButtonElement>(null);
   const live=useRef(true),working=useRef(false),inspection=useRef<AbortController|null>(null);
+  const exportJob=useRef<AbortController|null>(null);
   const retained=useRef<V3BackupPreview|undefined>(undefined);
   useEffect(()=>{
     live.current=true;
     return()=>{
       live.current=false;
       inspection.current?.abort();
+      exportJob.current?.abort();
+      exportJob.current=null;
       retained.current?.discard();
     };
   },[]);
@@ -43,18 +46,28 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     setPhase(undefined);
     setCancelled(notice);
   }
+  function cancelExport(notice=false) {
+    const controller=exportJob.current;
+    if(!controller)return;
+    exportJob.current=null;
+    controller.abort();
+    setBusy(false);
+    setPhase(undefined);
+    setCancelled(notice);
+  }
   function dismiss(callback:()=>void) {
     live.current=false;
     cancelCheck();
+    cancelExport();
     clearPreview();
     callback();
   }
 
   async function submit() {
-    if(working.current||inspection.current||!backup.supported||!live.current||(!exporting&&(!file||preview)))return;
+    if(working.current||inspection.current||exportJob.current||!backup.supported||!live.current||(!exporting&&(!file||preview)))return;
     setError('');
     setCancelled(false);
-    setDownloaded(false);
+    setDownloadStarted(false);
     setBusy(true);
     if(!exporting&&file){
       const controller=new AbortController();
@@ -77,17 +90,24 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
       }
       return;
     }
-    working.current=true;
+    const controller=new AbortController();
+    exportJob.current=controller;
+    const current=()=>live.current&&exportJob.current===controller;
     try {
-      const data=await backup.export();
-      if(!live.current)return;
+      const data=await backup.export(controller.signal,value=>{
+        if(current())setPhase(value);
+      });
+      if(!current())return;
       downloadV3(data);
-      setDownloaded(true);
+      setDownloadStarted(true);
     } catch(failure) {
-      if(live.current)setError((failure as {code?:string})?.code||'failed');
+      if(current())setError((failure as {code?:string})?.code||'failed');
     } finally {
-      working.current=false;
-      if(live.current)setBusy(false);
+      if(current()){
+        exportJob.current=null;
+        setBusy(false);
+        setPhase(undefined);
+      }
     }
   }
 
@@ -147,13 +167,19 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
             }}/>
             {file&&<p className="legacy-meta">{file.name}</p>}
           </>}
-          {busy&&(exporting||restoring)&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
+          {busy&&restoring&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
+          {busy&&exporting&&<p role="status" data-v3-phase={phase}>{phase==='encoding'?t('正在编码备份…','Encoding backup…'):
+            phase==='validating'?t('正在验证备份数据和引用…','Validating backup data and references…'):
+            phase==='checksumming'?t('正在计算备份校验和…','Computing the backup checksum…'):
+            t('正在读取本地数据快照…','Reading a snapshot of local data…')}</p>}
           {busy&&!exporting&&!restoring&&<p role="status" data-v3-phase={phase}>{phase==='reading'?t('正在读取文件…','Reading file…'):
             phase==='checksumming'?t('正在验证文件校验和…','Verifying the file checksum…'):
             phase==='validating'?t('正在验证备份结构和引用…','Validating backup structure and references…'):
             t('正在准备检查…','Preparing to inspect…')}</p>}
-          {cancelled&&<p role="status">{t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
-          {downloaded&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
+          {cancelled&&<p role="status">{exporting?
+            t('已取消生成备份，未发起下载。可以重试。','Backup generation cancelled. No download started. You can try again.'):
+            t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
+          {downloadStarted&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
           {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
           {result&&<section aria-label={t('备份摘要','Backup summary')}>
             <p>V3 · <time dateTime={result.created}>{result.created}</time></p>
@@ -176,7 +202,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
           </section>}
         </div>
       </div>
-      <footer><button type="button" disabled={restoring} onClick={callback}>{exporting&&busy?text.cancel:text.close}</button>
+      <footer><button type="button" disabled={restoring} onClick={exporting&&busy?()=>cancelExport(true):callback}>{exporting&&busy?text.cancel:text.close}</button>
         {busy&&!exporting&&!restoring&&<button type="button" onClick={()=>cancelCheck(true)}>{t('取消检查','Cancel inspection')}</button>}
         {preview?<button type="button" className="primary" disabled={busy||blocked} onClick={()=>void restore(callback)}>{t('替换数据并恢复 V3','Replace data and restore V3')}</button>:
           <button ref={submitButton} className="primary" disabled={!backup.supported||busy||(!exporting&&!file)}>

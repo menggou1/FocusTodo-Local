@@ -1,3 +1,4 @@
+const {installV3ExportProbe}=require('./v3-export-probe.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
 const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
@@ -1623,25 +1624,17 @@ function snapshot(page){return page.evaluate(async()=>{
    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
    assert.deepEqual(await snapshot(page),before);
 
-   // Close the dialog while real checksum generation is in flight. Completion must
-   // not start a download during the closing animation or after unmount.
-   await page.evaluate(()=>{
-    const original=SubtleCrypto.prototype.digest;
-    SubtleCrypto.prototype.digest=async function(...args){
-     const sealed=await original.apply(this,args);
-     await new Promise(resolve=>{window.releaseBackupChecksum=resolve});
-     SubtleCrypto.prototype.digest=original;
-     return sealed;
-    };
-   });
+   // Hold a real finished file at the worker response boundary during close.
+   await installV3ExportProbe(page);
+   await page.evaluate(()=>{window.v3ExportProbe.hold=true});
    await page.getByRole('button',{name:exportTitle,exact:true}).click();
    let closedDownloads=0;
    page.on('download',()=>closedDownloads++);
 
    await exporter.getByRole('button',{name:'Download backup'}).click();
-   await page.waitForFunction(()=>typeof window.releaseBackupChecksum==='function');
+   await page.waitForFunction(()=>window.v3ExportProbe.held.length===1);
    await page.keyboard.press('Escape');
-   await page.evaluate(()=>window.releaseBackupChecksum());
+   await page.evaluate(()=>window.v3ExportProbe.held.shift()());
    await exporter.waitFor({state:'detached'});
    assert.equal(closedDownloads,0);
    assert.deepEqual(await snapshot(page),before);
