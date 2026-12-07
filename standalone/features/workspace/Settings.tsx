@@ -81,14 +81,14 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
   const minuteOptions=useMemo(()=>Array.from({length:480},(_,i)=><option key={i+1} value={i+1} data-search-value={(i+1)*60}>{legacy('pomo_min',i+1)}</option>),[legacy,services.language.locale]);
   const duration=(key:'workInterval'|'shortBreakInterval'|'longBreakInterval',label:string,accessible:string)=><div className="domain-setting" key={key}><span>{label}</span><SettingsSelect aria-label={accessible} value={prefs[key]/60} disabled={busy||blocked} onChange={e=>{void change(key,Math.round(Number(e.target.value)*60))}}>{minuteOptions}{!Number.isInteger(prefs[key]/60)&&<option value={prefs[key]/60}>{legacy('pomo_min',prefs[key]/60)}</option>}</SettingsSelect></div>;
-  const openBackup=(kind:'compat'|'restore'|'reset')=>{setBackupStatus('');setBackupError('');if(kind==='restore'){importInput.current?.click();return}setPrepared(null);setModal(kind);setFile(null)};
+  const openBackup=(kind:'compat'|'restore'|'reset')=>{setBackupStatus('');setBackupError('');if(kind==='restore'){importInput.current?.click();return}setPrepared(null);if(kind==='reset')setCountdown(5);setModal(kind);setFile(null)};
   useEffect(()=>setName(profile.name),[profile.name]);
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
-  const accountButtons=<><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')}>{t('导入数据','Import data')}</button></>;
+  const accountButtons=<><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')} aria-describedby="legacy-import-formats">{t('导入数据','Import data')}</button></>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
     aria-label={t('搜索设置','Search settings')} placeholder={t('搜索设置','Search settings')}
     onCompositionStart={()=>{composing.current=true}}
@@ -121,7 +121,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     <button type="button" disabled={busy||blocked} onClick={()=>avatarInput.current?.click()}>{legacy('usr_upload')}</button>
     <input ref={avatarInput} type="file" hidden accept="image/png,image/jpeg,image/gif" aria-label={legacy('usr_portrait')} disabled={busy||blocked} onChange={event=>{
       const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)setAvatarFile(file);
-    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-actions">{accountButtons}</div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载 V3 加密备份','Download encrypted V3 backup')}</button><button type="button" data-testid="backup-v2-compat" onClick={()=>openBackup('compat')}>{t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 加密备份','Inspect encrypted V3 backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t(...storageHealthLabel)}</button><button type="button" onClick={()=>setClearingStage(true)}>{t(...clearImageStageLabel)}</button></div></div></>}
+    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-backup-actions"><div className="legacy-account-actions">{accountButtons}</div><small id="legacy-import-formats">{t('导入 V1 JSON 或 V2 Gzip。V3 .ftbackup 请用「检查 V3 备份」。','Import V1 JSON or V2 Gzip. For V3 .ftbackup, use Inspect V3 backup.')}</small></div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载完整 V3 备份','Download full V3 backup')}</button><button type="button" data-testid="backup-v2-compat" onClick={()=>openBackup('compat')}>{t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 备份','Inspect V3 backup')}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t(...storageHealthLabel)}</button><button type="button" onClick={()=>setClearingStage(true)}>{t(...clearImageStageLabel)}</button></div></div></>}
     {tab==='about'&&<section className="legacy-about" aria-label={labels.about}>
       <div className="legacy-account-row">
         <span>{t('版本','Version')}</span>
@@ -197,17 +197,30 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       download(prepared.file,filename);
       setBackupStatus(t('已发起下载。请在浏览器下载列表确认文件已保存。','Download started. Check your browser downloads to confirm the file was saved.'));
     }
-    else if(modal==='restore'&&file&&inspection)await services.backup.restoreImport(file);
-    else if(modal==='reset')await services.backup.reset();
+    else if(modal==='restore'&&file&&inspection){
+      try { await services.backup.restoreImport(file) }
+      catch(error) {
+        if((error as {code?:string}).code==='backup-setting-conflict')
+          setBackupError(t('旧备份中的未知设置与本地冲突，当前数据已保留。','An unrecognized legacy setting conflicts with local data. Current data was kept.'));
+        throw error;
+      }
+    }
+    else if(modal==='reset'){
+      try { await services.backup.reset() }
+      catch(error) {
+        if((error as {code?:string}).code!=='cancelled')setBackupError(t('删除操作未完成。请检查备份和下载后重试。','Deletion did not complete. Check the backup and browser downloads before retrying.'));
+        throw error;
+      }
+    }
   })&&modal!=='compat') {dismiss();setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}}>
     {modal==='compat'?<>
       <p><strong>{t('已验证的目标版本：2.2.1','Verified target: 2.2.1')}</strong></p>
-      <p>{t('这是未加密、有损的 V2 JSON。建议另存完整的 V3 加密备份。请在独立的 2.2.1 环境导入。','This unencrypted V2 JSON loses data. Keep a full encrypted V3 backup and import this file in a separate 2.2.1 environment.')}</p>
+      <p>{t('这是未加密、有损的 V2 JSON。建议另存完整的 V3 备份。请在独立的 2.2.1 环境导入。','This unencrypted V2 JSON loses data. Keep a full V3 backup and import this file in a separate 2.2.1 environment.')}</p>
       <p>{t('保留可用的清单、文件夹、标签、任务、子任务、日程、专注历史、常用设置、头像与自定义背景成图和缩略图。','Keeps compatible lists, folders, tags, tasks, subtasks, schedules, focus history, common settings, avatars, and custom wallpaper renderings and thumbnails.')}</p>
       <p>{t('不带走阳光账本、奖章、签到、商店、森林背景与阶段、设置预设、任务回收组、进行中的计时、群组、已读状态、联网同意、每日壁纸缓存或壁纸原图。旧版按自己的规则初始化森林。','Omits sunlight accounts, medals, check-ins, shop data, forest scene and stage, setting presets, task recovery groups, active timers, groups, read states, network consent, daily wallpaper cache, and wallpaper originals. The older app initializes its own forest.')}</p>
       {prepared&&<CompatibilitySummary summary={prepared.summary}/>}
       <p className="legacy-meta" role="status">{backupStatus||(!prepared&&!backupError?t('正在读取一致快照…','Reading a consistent snapshot…'):'')}</p>
-    </>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+(inspection.recovery?'':lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）'))+'。':'')}</p>{inspection&&<>{inspection.recovery&&<LegacyRecoverySummary recovery={inspection.recovery}/>}<BackupAnalysis data={inspection.data} totalBytes={inspection.recovery ? new TextEncoder().encode(JSON.stringify(inspection.data)).length : inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p><p>{t('此重置保留独立的图片暂存副本。可在此单独清除暂存图片。','This reset leaves the separate image staging copy in this browser. You can clear it separately here.')}</p><p><button className="reset-clear-stage" type="button" disabled={busy} onClick={()=>{setModal(null);setClearingStage(true)}}>{t(...clearImageStageLabel)}</button></p></>}
+    </>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+(inspection.recovery?'':lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）'))+'。':'')}</p>{inspection&&<>{inspection.recovery&&<LegacyRecoverySummary recovery={inspection.recovery}/>}<BackupAnalysis data={inspection.data} totalBytes={inspection.recovery ? new TextEncoder().encode(JSON.stringify(inspection.data)).length : inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{t('删除前会发起完整、未加密的 V3 .ftbackup 下载。请确认文件已保存且可读取，再继续操作。','Deletion starts a complete, unencrypted V3 .ftbackup download. Confirm the file is saved and readable before continuing.')}</p><p>{t('此重置保留独立的图片暂存副本。可在此单独清除暂存图片。','This reset leaves the separate image staging copy in this browser. You can clear it separately here.')}</p><p><button className="reset-clear-stage" type="button" disabled={busy} onClick={()=>{setModal(null);setClearingStage(true)}}>{t(...clearImageStageLabel)}</button></p></>}
     <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='compat'&&backupStatus?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='compat'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='compat'?t('下载有损 V2','Download lossy V2'):inspection?.recovery?.kind==='defaults'?t('确认恢复默认','Confirm restore defaults'):inspection?.recovery?.kind==='recovered'&&inspection.recovery.conflicts?t('继续尽力恢复','Continue best-effort recovery'):lt('确认覆盖并导入')}</button></footer>
   </form>;
   return scrollable?<div className="legacy-backup-scroll">{form}</div>:form;

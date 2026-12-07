@@ -60,8 +60,8 @@ module.exports.createApplication = async options => {
     // Replay the 1.9.3 baseline without release entries added after that version.
     const app = await createCoreServices({ indexedDB: harness.indexedDB, storage: harness.physicalStorage,
         now: () => harness.clock.value, randomUUID, random: () => 0.5, encodeBase64: value => Buffer.from(value).toString('base64'),
-        decodeBase64: value => Buffer.from(value, 'base64').toString('utf8'), compression: globalThis,
-        appVersion: '7.1.1-local.1.9.3', releaseConfig: {...require('../../release.json'), localVersion:'1.9.3', date:'2026-11-07', updates:require('../../release.json').updates.slice(require('../../release.json').updates.findIndex(row => row.version === '7.1.1-local.1.9.3'))}, saveBackup: async value => harness.backups.push(clone(value)),
+        decodeBase64: value => Buffer.from(value, 'base64').toString('utf8'), compression: globalThis, backupCrypto: globalThis.crypto,
+        appVersion: '7.1.1-local.1.9.3', releaseConfig: {...require('../../release.json'), localVersion:'1.9.3', date:'2026-11-07', updates:require('../../release.json').updates.slice(require('../../release.json').updates.findIndex(row => row.version === '7.1.1-local.1.9.3'))}, saveBackup: async file => harness.backups.push(JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(10, -32))),
         ...options?.application });
     return { ...harness, app, dispose() { app.dispose(); harness.dispose(); } };
 };

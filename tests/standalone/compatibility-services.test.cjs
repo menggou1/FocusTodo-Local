@@ -90,7 +90,12 @@ test('v1/v2 imports preserve historical compatibility records and unsupported fo
         await h.app.backup.restore(JSON.stringify(input));const after=(await h.app.backup.export({format:'json'})).data;
         for(const table of ['Group','GroupUser','Message'])assert.deepEqual(after.indexedDB[table],input.indexedDB[table]);assert.equal(after.localStorage.Unknown,'preserve');
     }
+    const full=await h.app.backupV3.export();
+    assert(!Object.hasOwn(JSON.parse(Buffer.from(await full.arrayBuffer()).subarray(10,-32)).localStorage,'Unknown'));
     const before=await h.app.backup.export({format:'json'}),bad=clone(before.data);bad.meta.dbVersion=4;
+    const conflict=clone(before.data);conflict.localStorage.Unknown='would replace';
+    await assert.rejects(h.app.backup.restore(JSON.stringify(conflict)),{code:'backup-setting-conflict'});
+    assert.equal((await h.app.backup.export({format:'json'})).data.localStorage.Unknown,'preserve');
     await assert.rejects(h.app.backup.restore(JSON.stringify(bad)));assert.deepEqual((await h.app.backup.export({format:'json'})).data.indexedDB,before.data.indexedDB);
 });
 test('legacy backup keeps the historical default and an explicit Someday round-trips as zero', async t => {

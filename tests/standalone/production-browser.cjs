@@ -35,12 +35,12 @@ const release=require('../../release.json');
   await p.getByRole('button',{name:'Profile',exact:true}).click();
   const legacyKeysBeforeV3=await p.evaluate(()=>({...localStorage}));
   assert(Object.hasOwn(legacyKeysBeforeV3,'AvatarTimestamp'));
-  await p.getByRole('button',{name:'Download encrypted V3 backup',exact:true}).click();
-  const v3=p.getByRole('dialog',{name:'Download encrypted V3 backup',exact:true});
-  const phrase='synthetic production passphrase';
-  await v3.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
-  await v3.getByLabel('Confirm passphrase',{exact:true}).fill(phrase);
-  const [v3Download]=await Promise.all([p.waitForEvent('download'),v3.getByRole('button',{name:'Encrypt and download'}).click()]);
+  await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+  const v3=p.getByRole('dialog',{name:'Download full V3 backup',exact:true});
+
+
+
+  const [v3Download]=await Promise.all([p.waitForEvent('download'),v3.getByRole('button',{name:'Download backup'}).click()]);
   assert.equal(fs.readFileSync(await v3Download.path()).subarray(0,8).toString(),'FTBACKUP');
   await v3.getByRole('button',{name:'Close',exact:true}).click();
   await v3.waitFor({state:'detached'});
@@ -57,12 +57,12 @@ const release=require('../../release.json');
   assert.equal((await readLedger()).lifetime,ledger.lifetime+36);
   await p.getByTestId('close-page').click();await p.locator('.workspace-add-task input').fill('Post-export only');await p.locator('.workspace-add-task input').press('Enter');await p.getByText('Post-export only',{exact:true}).waitFor();
   await p.locator('[data-view=settings]').click();await p.getByRole('button',{name:'Profile',exact:true}).click();
-  await p.getByRole('button',{name:'Inspect encrypted V3 backup',exact:true}).click();
-  const restoring=p.getByRole('dialog',{name:'Inspect encrypted V3 backup'});
+  await p.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+  const restoring=p.getByRole('dialog',{name:'Inspect V3 backup'});
   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),restoring.getByRole('button',{name:'Choose V3 file'}).click()]);
   await chooser.setFiles({name:'synthetic-upgrade.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
-  await restoring.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
-  await restoring.getByRole('button',{name:'Unlock and inspect',exact:true}).click();
+
+  await restoring.getByRole('button',{name:'Inspect file',exact:true}).click();
   const safety=p.waitForEvent('download');
   await restoring.getByRole('button',{name:'Replace data and restore V3',exact:true}).click();await safety;
   await p.locator('.legacy-task-delete button.primary').click();await restoring.waitFor({state:'hidden'});
@@ -73,7 +73,7 @@ const release=require('../../release.json');
   await p.screenshot({path:path.join(evidence,'production-upgrade-backup.png')});
   for(const forbidden of ['js/main.js','patch.js','scripts/start.cjs','standalone/app/main.tsx','__prototype/session.json'])assert.equal((await p.request.get(origin+'/FocusTodo-Local/'+forbidden)).status(),forbidden.startsWith('scripts/')?403:404,forbidden);
   assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
-  fs.writeFileSync(path.join(evidence,'production-upgrade.json'),JSON.stringify({passed:true,version:release.localVersion,date:release.date,checks:['same-origin 1.9.4 IDs and settings','complete migrated forest ledger after export, collection, restore and refresh','no namespace copy/reset','new React writes','about metadata','encrypted V3 download from a synthetic 1.9.4 upgrade','real V3 restore with a pre-operation safety backup','relative project base','runtime allowlist','no legacy scripts/globals']},null,2));
+  fs.writeFileSync(path.join(evidence,'production-upgrade.json'),JSON.stringify({passed:true,version:release.localVersion,date:release.date,checks:['same-origin 1.9.4 IDs and settings','complete migrated forest ledger after export, collection, restore and refresh','no namespace copy/reset','new React writes','about metadata','full V3 download from a synthetic 1.9.4 upgrade','real V3 restore with a pre-operation safety backup','relative project base','runtime allowlist','no legacy scripts/globals']},null,2));
   console.log('PASS production React upgrade, project-base resources, metadata, downloaded backup and confirmed restore');
  }catch(error){for(const context of browser.contexts())for(const page of context.pages()){await page.screenshot({path:path.join(evidence,'production-failure.png')}).catch(()=>{});console.error((await page.locator('body').innerText()).slice(-3000))}throw error}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});

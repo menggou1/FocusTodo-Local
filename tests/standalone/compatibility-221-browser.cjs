@@ -1,5 +1,5 @@
 /* Use the exact released 2.2.1 archive, extracted and checksum-verified separately. */
-const { assert, fs, path, evidence, launch, contextFor, downloadCompatibility } = require('./helpers.cjs');
+const {readV3Download,  assert, fs, path, evidence, launch, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 const archiveRoot = process.env.FOCUS_COMPAT_221_ROOT;
 const tables = ['Project','Task','Subtask','Schedule','Pomodoro','TimerSession','LocalMeta'];
@@ -36,7 +36,7 @@ async function verifyNarrowPreview(dialog) {
     });
     assert(columns.lines<=2.55&&columns.countWidth<64,JSON.stringify(columns));
 }
-async function importLegacy(page, bytes) {
+async function importLegacy(page, bytes, safetyVersion) {
     const [chooser] = await Promise.all([
         page.waitForEvent('filechooser'), page.getByRole('button',{name:'Import data',exact:true}).click(),
     ]);
@@ -46,7 +46,11 @@ async function importLegacy(page, bytes) {
     const [safety]=await Promise.all([
         page.waitForEvent('download'), modal.getByRole('button',{name:'Replace data and import',exact:true}).click(),
     ]);
-    assert.equal(JSON.parse(fs.readFileSync(await safety.path(),'utf8')).meta.exportVersion,2);
+    if(safetyVersion===3)await readV3Download(safety);
+    else {
+        assert.match(safety.suggestedFilename(), /\.json$/);
+        assert.equal(JSON.parse(fs.readFileSync(await safety.path(),'utf8')).meta.exportVersion,2);
+    }
     await page.locator('.legacy-task-delete button.primary').click();
     await modal.waitFor({state:'detached'});
 }
@@ -168,7 +172,7 @@ function assertMapped(data, image) {
         for(const key of ['TimerSession','Group','GroupUser','Message']) assert.deepEqual(exported.indexedDB[key],[]);
 
         const legacy=await open(browser,old.origin,{locale:'en'});
-        await profile(legacy.page);await importLegacy(legacy.page,bytes);
+        await profile(legacy.page);await importLegacy(legacy.page,bytes,2);
         await legacy.page.reload();await legacy.page.getByTestId('app-shell').waitFor();
         assertMapped(await snapshot(legacy.page),image);
         assert.equal((await snapshot(legacy.page)).settings.ForestScene,undefined);
@@ -187,7 +191,7 @@ function assertMapped(data, image) {
         const fromOld=fs.readFileSync(await resaved.path());
 
         const restored=await open(browser,current.origin,{locale:'en'});
-        await profile(restored.page);await importLegacy(restored.page,fromOld);
+        await profile(restored.page);await importLegacy(restored.page,fromOld,3);
         await restored.page.reload();await restored.page.getByTestId('app-shell').waitFor();
         const data=await snapshot(restored.page);assertMapped(data,image);
         assert(data.rows.Task.some(row=>row.id==='compat-task'&&row.name==='Edited in published 2.2.1'));

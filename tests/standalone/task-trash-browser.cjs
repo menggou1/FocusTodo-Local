@@ -1,7 +1,6 @@
-const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
-const phrase='Synthetic round-trip trash phrase';
 const ready=page=>page.getByTestId('app-shell').waitFor();
 const nav=(page,label)=>page.locator('.workspace-sidebar').getByRole('button',{name:label,exact:true});
 const task=(page,name)=>page.getByTestId('task-row').filter({has:page.getByRole('button',{name,exact:true})});
@@ -72,23 +71,23 @@ async function sidebarVisible(page,on){
 async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()}
 async function archive(page){
     await profile(page);
-    await page.getByRole('button',{name:'Download encrypted V3 backup',exact:true}).click();
-    const dialog=page.getByRole('dialog',{name:'Download encrypted V3 backup',exact:true});
-    await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
-    await dialog.getByLabel('Confirm passphrase',{exact:true}).fill(phrase);
-    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Encrypt and download',exact:true}).click()]);
+    await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
+
+
+    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup',exact:true}).click()]);
     return fs.readFileSync(await file.path());
 }
 async function restoreArchive(page,buffer){
     await profile(page);
-    await page.getByRole('button',{name:'Inspect encrypted V3 backup',exact:true}).click();
-    const dialog=page.getByRole('dialog',{name:'Inspect encrypted V3 backup',exact:true});
+    await page.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
     const [choose]=await Promise.all([page.waitForEvent('filechooser'),dialog.getByRole('button',{name:'Choose V3 file',exact:true}).click()]);
     await choose.setFiles({name:'trash.ftbackup',mimeType:'application/octet-stream',buffer});
-    await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
-    await dialog.getByRole('button',{name:'Unlock and inspect',exact:true}).click();
+
+    await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
     const [safe]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).click()]);
-    assert.equal(JSON.parse(fs.readFileSync(await safe.path(),'utf8')).meta.exportVersion,2);
+    await readV3Download(safe);
     await page.locator('.legacy-task-delete button.primary').click();
     await dialog.waitFor({state:'detached'});
     await page.reload();await ready(page);

@@ -3,7 +3,7 @@ import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
-import { createV3Backup } from './backup-v3.mjs';
+import { createV3Backup, unrecognizedBackupSetting } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { prepareLegacyRecovery } from './legacy-recovery.mjs';
 import { createThemeJournal } from './theme-journal.mjs';
@@ -58,7 +58,9 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         settings.refresh(); presets.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
     };
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
-        now, randomUUID, appVersion: appVersion || releases.version, encodeBase64, locks, channel, saveBackup, translate, fault,
+        now, randomUUID, appVersion: appVersion || releases.version, encodeBase64, locks, channel,
+        preserveUnrecognized: unrecognizedBackupSetting,
+        saveBackup: saveBackup && (async (snapshot, prefix) => saveBackup(await v3.encode(snapshot), prefix)), translate, fault,
         recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
         emit(type, detail) {
             if (['image-stage-changed','maintenance','versionchange','blocked','invalidated'].includes(type)) {
@@ -230,10 +232,10 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
-            export: async passphrase => v3.encode(await data.snapshotForInspection(), passphrase), inspect: v3.inspect,
-            async prepareRestore(file, passphrase, signal, phase) {
-                const prepared = inspectV3InWorker ? await inspectV3InWorker(file, passphrase, signal, phase) : null;
-                const opened = prepared ?? await v3.open(file, passphrase, signal, phase);
+            export: async () => v3.encode(await data.snapshotForInspection()), inspect: v3.inspect,
+            async prepareRestore(file, signal, phase) {
+                const prepared = inspectV3InWorker ? await inspectV3InWorker(file, signal, phase) : null;
+                const opened = prepared ?? await v3.open(file, signal, phase);
                 let candidate = opened.data, restoring = false, discarded = false;
                 function discard() {
                     discarded = true;

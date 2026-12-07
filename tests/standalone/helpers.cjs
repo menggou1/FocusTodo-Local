@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -123,4 +124,17 @@ async function downloadCompatibility(page) {
     return fs.readFileSync(await file.path());
 }
 
-module.exports = { downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+function readV3Archive(bytes) {
+    assert.deepEqual(bytes.subarray(0,10), Buffer.from('FTBACKUP\x03\x02'));
+    const content = bytes.subarray(0,-32);
+    assert.deepEqual(bytes.subarray(-32), createHash('sha256').update(content).digest());
+    const payload = JSON.parse(content.subarray(10));
+    assert.equal(payload.schema,3);
+    return payload;
+}
+async function readV3Download(file) {
+    assert.match(file.suggestedFilename(), /\.ftbackup$/);
+    return readV3Archive(fs.readFileSync(await file.path()));
+}
+
+module.exports = { readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

@@ -95,7 +95,7 @@ test('v1 restore preserves sparse names, historical goals and unknown fields', a
 test('portable backups cannot grant network access and cached Bing wallpaper survives restore', async t => {
     const url = 'https://www.bing.com/HPImageArchive.aspx';
     const key = 'FocusTodo.externalNetwork';
-    const bing = '__bing_daily__', cached = 'data:image/jpeg;base64,AA==';
+    const bing = '__bing_daily__', cached = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL1sAAAAASUVORK5CYII=';
     let requests = 0;
     const h = await createApplication({ application: { fetch: async () => { requests++; return new Response('{}'); } } });
     t.after(h.dispose);

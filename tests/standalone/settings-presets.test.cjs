@@ -6,7 +6,7 @@ const {createApplication}=require('./core-helpers.cjs');
 const create=options=>createApplication({...options,application:{backupCrypto:webcrypto,...options?.application}});
 const presetKey='FocusTodo.settingPresets';
 const journalKey='FocusTodo.presetApplyJournal';
-const phrase='Synthetic preset backup passphrase';
+
 
 test('preset CRUD is bounded and uses stable distinct IDs, with no credentials or image resources',async t=>{
     const {app,storage,dispose}=await create();t.after(dispose);
@@ -104,12 +104,12 @@ test('a failed apply rolls back, and a second failure leaves a log that startup 
 
 test('V3 restores the preset library; V2 compatibility omits it and reset safety retains it',async t=>{
     const {app,storage,dispose,backups}=await create();t.after(dispose);
-    const older=await app.backupV3.export(phrase);
-    assert.equal((await app.backupV3.inspect(older,phrase)).presets,0);
+    const older=await app.backupV3.export();
+    assert.equal((await app.backupV3.inspect(older)).presets,0);
     await app.presets.create('Backup preset',['timer','appearance']);
     const raw=storage.getItem(presetKey);
-    const archive=await app.backupV3.export(phrase);
-    assert.equal((await app.backupV3.inspect(archive,phrase)).presets,1);
+    const archive=await app.backupV3.export();
+    assert.equal((await app.backupV3.inspect(archive)).presets,1);
     const compat=await app.backup.prepareCompatibilityExport();
     assert(!Object.hasOwn(JSON.parse(await compat.file.text()).localStorage,presetKey));
     const legacy=await app.backup.export({format:'json'});
@@ -118,8 +118,8 @@ test('V3 restores the preset library; V2 compatibility omits it and reset safety
     assert.equal(backups.at(-1).localStorage[presetKey],raw);
     const v2=await app.backup.inspectImport(new Blob([legacy.bytes]));
     assert.equal(v2.data.localStorage[presetKey],raw);
-    await (await app.backupV3.prepareRestore(archive,phrase)).restore();
+    await (await app.backupV3.prepareRestore(archive)).restore();
     assert.equal(storage.getItem(presetKey),raw);
-    await (await app.backupV3.prepareRestore(older,phrase)).restore();
+    await (await app.backupV3.prepareRestore(older)).restore();
     assert.equal(storage.getItem(presetKey),null);
 });

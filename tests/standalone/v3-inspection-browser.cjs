@@ -1,7 +1,7 @@
 /* Production V3 checks with bounded synthetic fixtures and browser timings. */
 const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
-const phrase='Synthetic V3 inspection passphrase';
+
 const sizes=[1,10,50];
 const mib=1024*1024;
 const samples=3;
@@ -22,13 +22,12 @@ async function fixtures() {
             snapshot.indexedDB.Task=Array.from({length:count},(_,i)=>({
                 id:'synthetic-'+i,projectId:'id-task-tasks',state:0,name:'Benchmark task '+i,remark:'',
             }));
-            const overhead=Buffer.byteLength(JSON.stringify({schema:3,created:snapshot.meta.exportDate,
-                indexedDB:snapshot.indexedDB,localStorage:snapshot.localStorage}))+54;
+            const overhead=(await codec.encode(snapshot)).size;
             const perRow=Math.floor((bytes-overhead)/count);
             const padding='x'.repeat(perRow);
             for(const row of snapshot.indexedDB.Task)row.remark=padding;
             snapshot.indexedDB.Task[0].remark+='x'.repeat(bytes-overhead-perRow*count);
-            const file=await codec.encode(snapshot,phrase);
+            const file=await codec.encode(snapshot);
             assert.equal(file.size,bytes);
             fs.writeFileSync(path.join(evidence,size+'-MiB.ftbackup'),Buffer.from(await file.arrayBuffer()));
         }
@@ -40,7 +39,7 @@ async function fixtures() {
 async function openSettings(page,zh=false) {
     await page.locator('[data-view=settings]').click();
     await page.locator('[data-settings-tab=account]').click();
-    const title=zh?'检查 V3 加密备份':'Inspect encrypted V3 backup';
+    const title=zh?'检查 V3 备份':'Inspect V3 backup';
     const launcher=page.getByRole('button',{name:title,exact:true});
     return {launcher,dialog:page.getByRole('dialog',{name:title})};
 }
@@ -58,15 +57,13 @@ async function installProbe(page) {
         File.prototype.arrayBuffer=async function(...args){
             stamp('read-start');try{return await original.apply(this,args)}finally{stamp('read-end')}
         };
-        for(const [key,name] of [['deriveKey','derive'],['decrypt','decrypt']]){
-            const original=SubtleCrypto.prototype[key];
-            SubtleCrypto.prototype[key]=async function(...args){
-                stamp(name+'-start');try{return await original.apply(this,args)}finally{stamp(name+'-end')}
-            };
-        }
+        const digest=SubtleCrypto.prototype.digest;
+        SubtleCrypto.prototype.digest=async function(...args){
+            stamp('checksum-start');try{return await digest.apply(this,args)}finally{stamp('checksum-end')}
+        };
         const decode=TextDecoder.prototype.decode;
         TextDecoder.prototype.decode=function(bytes,...args){
-            if(bytes?.byteLength>=500000)stamp('plaintext-decode-start');
+            if(bytes?.byteLength>=500000)stamp('utf8-decode-start');
             return decode.call(this,bytes,...args);
         };
         new MutationObserver(()=>{
@@ -93,10 +90,10 @@ async function benchmark(browser,origin,label) {
             if(size===50){
                 await dialog.getByRole('alert').getByText('The file exceeds the 32 MiB limit.').waitFor();
             }else{
-                await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
+
                 await page.evaluate(()=>{window.v3Timings.start=performance.now()});
-                await dialog.getByRole('button',{name:'Unlock and inspect',exact:true}).click();
-                await dialog.getByRole('region',{name:'Unlocked backup summary'}).waitFor();
+                await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
+                await dialog.getByRole('region',{name:'Backup summary'}).waitFor();
             }
             const timing=await page.evaluate(async()=>{
                 const end=performance.now();
@@ -148,7 +145,7 @@ async function interaction(browser,origin,zh) {
         await page.clock.setFixedTime(new Date('2026-12-06T12:00:00Z'));
         await page.goto(origin+'/FocusTodo-Local/');await ready(page);
         await page.waitForFunction(()=>!!localStorage.getItem('FocusTodo.forestState'));
-        // Capture a real authenticated result at the last message boundary.
+        // Capture a real validated result at the last message boundary.
         // Releasing it deliberately after termination also exercises the UI fence.
         await page.evaluate(()=>{
             const native=Object.getOwnPropertyDescriptor(Worker.prototype,'onmessage');
@@ -172,18 +169,17 @@ async function interaction(browser,origin,zh) {
             });
         });
         const {launcher,dialog}=await openSettings(page,zh);
-        const summary=dialog.getByRole('region',{name:t('Unlocked backup summary','已解锁的备份摘要')});
+        const summary=dialog.getByRole('region',{name:t('Backup summary','备份摘要')});
         const cancel=dialog.getByRole('button',{name:t('Cancel inspection','取消检查'),exact:true});
-        const password=dialog.getByLabel(t('Backup passphrase','备份口令'),{exact:true});
-        const rejected=dialog.getByRole('alert').getByText(t(/^Could not unlock the file/,/^无法解锁/));
+        const checkButton=dialog.getByRole('button',{name:t('Inspect file','检查文件'),exact:true});
+        const rejected=dialog.getByRole('alert').getByText(t(/^Checksum mismatch/,/^校验和不匹配/));
         const taskCount=summary.getByRole('rowheader',{name:t('Tasks','任务'),exact:true}).locator('..').getByRole('cell');
         const choose=async file=>{
             const [chooser]=await Promise.all([page.waitForEvent('filechooser'),dialog.getByRole('button',{name:t('Choose V3 file','选择 V3 文件'),exact:true}).click()]);
             await chooser.setFiles(path.join(evidence,file));
         };
-        const start=async(pass=phrase)=>{
-            await password.fill(pass);
-            await dialog.getByRole('button',{name:t('Unlock and inspect','解锁并检查'),exact:true}).click();
+        const start=async()=>{
+            await dialog.getByRole('button',{name:t('Inspect file','检查文件'),exact:true}).click();
         };
         const hold=async()=>{
             await page.evaluate(()=>{window.v3Race.held=null;window.v3Race.hold=true});
@@ -232,7 +228,7 @@ async function interaction(browser,origin,zh) {
         assert.equal(await stopped(),beforeCancel+1);
         await release();
         assert.equal(await summary.count(),0);
-        assert(await password.evaluate(el=>el===document.activeElement));
+        assert(await checkButton.evaluate(el=>el===document.activeElement));
 
         await hold();
         const beforeClosing=await stopped();
@@ -246,8 +242,6 @@ async function interaction(browser,origin,zh) {
         const beforeReplace=await stopped();
         await choose('1-MiB.ftbackup');
         assert.equal(await stopped(),beforeReplace+1);
-        await start('synthetic incorrect passphrase');
-        await rejected.waitFor();assert.equal(await summary.count(),0);
         await start();await summary.waitFor();
         assert.equal(await taskCount.textContent(),'1000');
         await release();
@@ -264,7 +258,7 @@ async function interaction(browser,origin,zh) {
         assert.deepEqual(await persistence(page),initial);
         assert.equal(downloads,0);
         assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
-        console.log('PASS production V3 inspection '+mode+' '+width+': size, cancel, Escape, replacement, stale delivery, authentication, retry and no writes');
+        console.log('PASS production V3 inspection '+mode+' '+width+': size, cancel, Escape, replacement, stale delivery, checksum rejection, retry and no writes');
     } finally{await h.context.close()}
 }
 

@@ -20,7 +20,7 @@ window.startServices = async ({ noLocks = false, noChannel = false, failAt = nul
         storage: localStorage, indexedDB, now: () => window.syntheticClock,
         randomUUID: () => crypto.randomUUID(), random: () => Math.random(),
         appVersion: '7.1.1-local.1.9.3', releaseConfig: {...publishedHistory, localVersion:'1.9.3', date:'2026-11-07', updates:publishedHistory.updates.slice(publishedHistory.updates.findIndex(row => row.version === '7.1.1-local.1.9.3'))}, encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
-        compression: window, locks: noLocks ? null : navigator.locks,
+        compression: window, backupCrypto: globalThis.crypto, locks: noLocks ? null : navigator.locks,
         origin: location.origin, fetch: (...args) => fetch(...args), languages: navigator.languages,
         visible: () => window.serviceVisible,
         createAudio(file) { const audio = {file,paused:true,volume:1,loop:false,play(){this.paused=false;audioTrace.push({kind:'play',file,audio:this});return Promise.resolve()},pause(){this.paused=true},removeAttribute(){},load(){}};return audio; },

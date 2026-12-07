@@ -4,7 +4,7 @@ const { webcrypto } = require('node:crypto');
 const { createApplication, rows, seed } = require('./core-helpers.cjs');
 
 const listId='id-task-tasks', trashId='id-task-trash';
-const passport='Synthetic trash archive passphrase';
+
 const open=options=>createApplication({...options,application:{backupCrypto:webcrypto,...options?.application}});
 const add=(app,values={})=>app.business.command({type:'addTask',values:{name:'Fixture',projectId:listId,...values}});
 const remove=(app,row)=>app.business.command({type:'trashTask',id:row.id,expected:row});
@@ -100,8 +100,8 @@ test('strict V3 round trips include task and child, while 2.2.1 receives tombsto
     const task=await add(app);
     const child=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Child to preserve'}});
     const tomb=await remove(app,task);
-    const bytes=await app.backupV3.export(passport);
-    await (await two.app.backupV3.prepareRestore(bytes,passport)).restore();
+    const bytes=await app.backupV3.export();
+    await (await two.app.backupV3.prepareRestore(bytes)).restore();
     assert.deepEqual(trash(two.app)[0],tomb);
     await restore(two.app,tomb);
     assert.equal(children(two.app).find(row=>row.id===child.id).state,0);
@@ -109,8 +109,8 @@ test('strict V3 round trips include task and child, while 2.2.1 receives tombsto
     snapshot.indexedDB.Task.find(row=>row.id===task.id).trash.children.push('unknown-child');
     assert.throws(()=>app.repository.validate(snapshot),{code:'validation'});
     const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
-    const authenticated=await createV3Backup({crypto:webcrypto,validate:()=>{}}).encode(snapshot,passport);
-    await assert.rejects(app.backupV3.inspect(authenticated,passport),{code:'v3-content'});
+    const checked=await createV3Backup({crypto:webcrypto,validate:()=>{}}).encode(snapshot);
+    await assert.rejects(app.backupV3.inspect(checked),{code:'v3-content'});
     const legacy=await app.backup.export({format:'json'});
     const legacyCandidate=await app.backup.inspectImport(new Blob([legacy.bytes]));
     assert.deepEqual(legacyCandidate.data.indexedDB.Task.find(row=>row.id===task.id).trash,tomb.trash);
@@ -192,8 +192,8 @@ test('live tags round trip, and removal of a tag updates only that edge of a rec
     assert.equal(review.trashing,true);
     await review.confirm();
     const tomb=trash(app)[0];
-    const bytes=await app.backupV3.export(passport);
-    await (await receiver.app.backupV3.prepareRestore(bytes,passport)).restore();
+    const bytes=await app.backupV3.export();
+    await (await receiver.app.backupV3.prepareRestore(bytes)).restore();
     const restored=await restore(receiver.app,trash(receiver.app)[0]);
     assert.equal(restored.tags,task.tags);
     await app.business.command({type:'removeProject',id:second.id});

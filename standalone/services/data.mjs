@@ -9,7 +9,7 @@ import { backupDbVersion as DB_VERSION, backupBaseTables as BASE, backupRowKeys 
  */
 export function createDataService({ indexedDB, storage: localStorage, timerCore, backupCodec,
     databaseName, allowLegacyData = false, now: clockNow, randomUUID, appVersion, encodeBase64, translate = value => value, locks = null, channel = null,
-    emit: onEvent = () => {}, saveBackup, recoverTheme, recoverPresets, fault = () => {} }) {
+    emit: onEvent = () => {}, saveBackup, preserveUnrecognized, recoverTheme, recoverPresets, fault = () => {} }) {
     if (!(databaseName?.startsWith('FocusTodoStandalone.') || allowLegacyData === true && databaseName === 'PomodoroDB6') || !indexedDB || !localStorage ||
         !timerCore || !backupCodec || ![clockNow, randomUUID, encodeBase64].every(value => typeof value === 'function')) {
         throw new Error('Explicit isolated data-service capabilities are required.');
@@ -431,7 +431,16 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 fault('maintenance-marker');
                 const backup = await snapshotUnlocked(operation);
                 fault('pre-import-snapshot');
-                if (options.backup !== false) await download(backup, 'FocusTodo-pre-import-backup');
+                // A V3 safety file omits unknown settings. Keep their local values;
+                // replacing an unequal legacy value would not be reversible.
+                if (preserveUnrecognized) for (const [key, value] of Object.entries(backup.localStorage)) {
+                    if (!preserveUnrecognized(key) || (options.reset && Object.hasOwn(target.localStorage, key))) continue;
+                    if (Object.hasOwn(target.localStorage, key) && target.localStorage[key] !== value) {
+                        throw new ServiceError('backup-setting-conflict', 'A legacy setting conflicts with local data.');
+                    }
+                    Object.defineProperty(target.localStorage, key, { value, enumerable: true, writable: true, configurable: true });
+                }
+                if (options.backup !== false) await download(backup, options.reset ? 'FocusTodo-pre-reset-backup' : 'FocusTodo-pre-import-backup');
                 if (options.preserveForest) {
                     for (const key of ['FocusTodo.forestState', 'Sunlight', 'LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward']) {
                         if (Object.hasOwn(backup.localStorage, key)) target.localStorage[key] = backup.localStorage[key];
@@ -474,7 +483,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         return empty;
     }
     async function reset() {
-        return replace(defaultBackup(), { backup: true });
+        return replace(defaultBackup(), { backup: true, reset: true });
     }
     async function timerAction(action, now) {
         return exclusive(async () => {

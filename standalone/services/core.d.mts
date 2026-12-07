@@ -51,7 +51,7 @@ export interface V3BackupSummary {
     resources: Readonly<{avatars: number; backgrounds: number; originals: number; thumbnails: number}>;
     forest: Readonly<{entries: number; pending: number}>;
 }
-export type V3InspectionPhase = 'reading'|'authenticating'|'validating';
+export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
 export interface V3Inspection { readonly summary: V3BackupSummary; take(): Promise<BackupSnapshot>; discard(): void }
 export interface V3BackupPreview { readonly summary: V3BackupSummary; restore(): Promise<void>; discard(): void }
 export interface EncodedBackup {
@@ -247,9 +247,9 @@ export interface CoreServices {
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
     readonly backupV3: {
         readonly supported: boolean; readonly maxBytes: number;
-        export(passphrase: string): Promise<Blob>;
-        inspect(file: Blob, passphrase: string): Promise<V3BackupSummary>;
-        prepareRestore(file: Blob, passphrase: string, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3BackupPreview>;
+        export(): Promise<Blob>;
+        inspect(file: Blob): Promise<V3BackupSummary>;
+        prepareRestore(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3BackupPreview>;
     };
     readonly backup: {
         readonly maxBytes: number;
@@ -268,7 +268,7 @@ export interface CoreServices {
     dispose(): void;
 }
 export interface CoreCapabilities {
-    inspectV3InWorker?(file: Blob, passphrase: string, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3Inspection>;
+    inspectV3InWorker?(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3Inspection>;
     decodeStoredImage?(bytes: Uint8Array<ArrayBuffer>, mime: string, signal: AbortSignal): Promise<'readable'|'damaged'|'unclassified'>;
     storage: Storage; indexedDB: IDBFactory; now(): number; randomUUID(): string; random(): number;
     databaseName?: string; storagePrefix?: string;
@@ -283,7 +283,7 @@ export interface CoreCapabilities {
     backupCrypto?: Crypto;
     compression?: { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
     locks?: LockManager | null; channel?: BroadcastChannel | null;
-    saveBackup?(snapshot: BackupSnapshot, prefix: string): Promise<void>;
+    saveBackup?(file: Blob, prefix: string): Promise<void>;
     translate?(value: string): string;
     onEvent?(type: string, detail?: unknown): void; onError?(error: unknown): void;
     /** Test-only failure injection; never mutate the supplied transaction. */

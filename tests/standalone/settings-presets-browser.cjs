@@ -1,4 +1,4 @@
-const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
 const presetKey = 'FocusTodo.settingPresets';
@@ -174,7 +174,7 @@ async function exercise(browser,origin,url,{ locale,colorScheme,viewport,complet
             await page.getByRole('button',{name:'Delete data',exact:true}).click();
             const reset=page.getByRole('dialog',{name:'Reset app data',exact:true});
             const [safe]=await Promise.all([page.waitForEvent('download'),reset.locator('button.primary').click()]);
-            assert.equal(JSON.parse(fs.readFileSync(await safe.path(),'utf8')).localStorage[presetKey],after[presetKey]);
+            assert.equal((await readV3Download(safe)).localStorage[presetKey],after[presetKey]);
             await page.locator('.legacy-task-delete button.primary').click();
             await page.waitForFunction(key=>localStorage.getItem(key)===null,presetKey);
             await page.reload(); await ready(page); await open();

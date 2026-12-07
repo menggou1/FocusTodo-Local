@@ -1,8 +1,8 @@
-const { assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
+const {readV3Archive,  assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { gzipSync } = require('node:zlib');
 
-const v3Export = 'Download encrypted V3 backup';
-const v3Inspect = 'Inspect encrypted V3 backup';
+const v3Export = 'Download full V3 backup';
+const v3Inspect = 'Inspect V3 backup';
 const forest = page => page.getByTestId('forest-page');
 const scene = page => forest(page).getByRole('combobox', { name: 'Forest background' });
 const stage = page => forest(page).getByRole('combobox', { name: 'Background stage' });
@@ -29,14 +29,14 @@ async function download(page, button) {
     return fs.readFileSync(await file.path());
 }
 
-async function exportBackup(page, format, { profile, phrase }) {
+async function exportBackup(page, format, { profile }) {
     await profile(page);
     if (format === 'v3') {
         await page.getByRole('button', { name: v3Export, exact: true }).click();
         const dialog = page.getByRole('dialog', { name: v3Export, exact: true });
-        await dialog.getByLabel('Backup passphrase', { exact: true }).fill(phrase);
-        await dialog.getByLabel('Confirm passphrase', { exact: true }).fill(phrase);
-        const bytes = await download(page, dialog.getByRole('button', { name: 'Encrypt and download', exact: true }));
+
+
+        const bytes = await download(page, dialog.getByRole('button', { name: 'Download backup', exact: true }));
         assert.equal(bytes.subarray(0, 8).toString(), 'FTBACKUP');
         return bytes;
     }
@@ -50,7 +50,7 @@ async function exportBackup(page, format, { profile, phrase }) {
     return Buffer.from(JSON.stringify(legacy));
 }
 
-async function importBackup(page, format, bytes, { profile, phrase }) {
+async function importBackup(page, format, bytes, { profile }) {
     await profile(page);
     let dialog, replace, choose, name;
     if (format === 'v3') {
@@ -68,12 +68,12 @@ async function importBackup(page, format, bytes, { profile, phrase }) {
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), choose.click()]);
     await chooser.setFiles({ name, mimeType: 'application/octet-stream', buffer: bytes });
     if (format === 'v3') {
-        await dialog.getByLabel('Backup passphrase', { exact: true }).fill(phrase);
-        await dialog.getByRole('button', { name: 'Unlock and inspect', exact: true }).click();
-        await dialog.getByRole('region', { name: 'Unlocked backup summary' }).waitFor();
+
+        await dialog.getByRole('button', { name: 'Inspect file', exact: true }).click();
+        await dialog.getByRole('region', { name: 'Backup summary' }).waitFor();
     }
     const safetyBackup = await download(page, replace);
-    const previous = JSON.parse(safetyBackup.toString('utf8'));
+    const previous = readV3Archive(safetyBackup);
     assert.equal(previous.localStorage.ForestScene, 'rainforest-valley');
     assert.equal(previous.localStorage.ForestStage, '4');
     await page.locator('.legacy-task-delete button.primary').click();

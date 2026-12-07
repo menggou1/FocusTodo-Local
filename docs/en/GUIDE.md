@@ -78,7 +78,9 @@ Open Settings → Setting presets or find the page using settings search. Choose
 
 ### 3.x backups and rollback
 
-For routine backups, use the encrypted V3 backup under Settings → Account → Local data. Keep the file and passphrase. To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
+Download a full V3 .ftbackup under Settings → Account → Local data. The file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. Use “Inspect V3 backup” to preview or confirm restoration. The separate “Import data” button accepts V1 JSON and V2 Gzip. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
+
+To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
 
 The compatibility file is unencrypted. It can carry supported tasks, lists, subtasks, schedules, focus history, settings, the displayed avatar and wallpaper, and wallpapers' thumbnails. It omits the forest balance, ledger, shop, scene and stage, image originals used for cropping, and running sessions. The preview lists adjustments and omissions. 2.2.1 applies its own rules to imported focus history. Other 2.x versions are unverified.
 

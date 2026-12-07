@@ -1,34 +1,32 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { webcrypto } = require('node:crypto');
+const { createHash, webcrypto } = require('node:crypto');
 const { createApplication, createHarness } = require('./core-helpers.cjs');
 
-const phrase = 'synthetic backup passphrase';
 
-test('V3 rejects unrecognized envelopes before derivation and oversize files before reading', async t => {
+test('V3 rejects unrecognized envelopes before checksumming and oversize files before reading', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);
     const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
     const codec = createV3Backup({
-        crypto: { subtle: { importKey() { assert.fail('must reject before key derivation'); } },
-            getRandomValues: webcrypto.getRandomValues.bind(webcrypto) },
+        crypto: { subtle: { digest() { assert.fail('must reject before checksumming'); } } },
         validate: harness.data.validate,
     });
     await assert.rejects(codec.inspect({
         size: codec.maxBytes + 1,
         arrayBuffer() { assert.fail('must reject before reading'); },
-    }, phrase), { code: 'v3-size' });
+    }), { code: 'v3-size' });
 
-    for (const [version, suite] of [[2, 1], [3, 2]]) {
+    for (const [version, suite] of [[2, 2], [3, 1], [3, 255]]) {
         const bytes = Buffer.alloc(54);
         bytes.write('FTBACKUP');
         bytes[8] = version;
         bytes[9] = suite;
-        await assert.rejects(codec.inspect(new Blob([bytes]), phrase), { code: 'v3-format' });
+        await assert.rejects(codec.inspect(new Blob([bytes])), { code: 'v3-format' });
     }
 });
 
-test('V3 checks authenticated payloads and rejects unknown settings and broken references', async t => {
+test('V3 checks structurally valid checksummed payloads and rejects unknown settings and broken references', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);
     const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
@@ -39,28 +37,23 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
         indexedDB: snapshot.indexedDB, localStorage: {},
     };
 
-    const header = Buffer.alloc(38);
-    header.write('FTBACKUP');
-    header[8] = 3;
-    header[9] = 1;
-    webcrypto.getRandomValues(header.subarray(10, 26));
-    const material = await webcrypto.subtle.importKey('raw', Buffer.from(phrase), 'PBKDF2', false, ['deriveKey']);
-    const key = await webcrypto.subtle.deriveKey({
-        name: 'PBKDF2', salt: header.subarray(10, 26), hash: 'SHA-256', iterations: 600000,
-    }, material, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
-    async function seal(value, raw = JSON.stringify(value)) {
-        webcrypto.getRandomValues(header.subarray(26));
-        const ciphertext = await webcrypto.subtle.encrypt({
-            name: 'AES-GCM', iv: header.subarray(26), additionalData: header,
-        }, key, Buffer.from(raw));
-        return new Blob([header, ciphertext]);
+    function seal(value, raw = Buffer.from(JSON.stringify(value))) {
+        const signed = Buffer.concat([Buffer.from('FTBACKUP'), Buffer.from([3, 2]), Buffer.from(raw)]);
+        return new Blob([signed, createHash('sha256').update(signed).digest()]);
     }
 
-    const good = await codec.inspect(await seal(payload), phrase);
+    const good = await codec.inspect(seal(payload));
     assert.equal(good.created, snapshot.meta.exportDate);
     assert.equal(good.counts.Task, 0);
     assert.equal(good.images, 0);
     assert.equal(good.presets, 0);
+    const bytes = Buffer.from(await seal(payload).arrayBuffer());
+    for (const broken of [bytes.subarray(0, -1), Buffer.from(bytes)]) {
+        if (broken.length === bytes.length) broken[10] ^= 1;
+        await assert.rejects(codec.inspect(new Blob([broken])), { code: 'v3-checksum' });
+    }
+    await assert.rejects(codec.inspect(seal(payload, Buffer.from([0xff]))), { code: 'v3-content' });
+
     for (const mutate of [
         value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({version:1,items:[
             {id:'invalid',name:'Wrong',categories:['timer'],values:{workInterval:0}},
@@ -85,7 +78,7 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
     ]) {
         const malformed = structuredClone(payload);
         mutate(malformed);
-        await assert.rejects(codec.inspect(await seal(malformed), phrase), { code: 'v3-content' });
+        await assert.rejects(codec.inspect(seal(malformed)), { code: 'v3-content' });
     }
     const json = JSON.stringify(payload);
     for (const raw of [
@@ -94,21 +87,21 @@ test('V3 checks authenticated payloads and rejects unknown settings and broken r
         json.replace('"localStorage":{}', '"localStorage":{"WorkInterval":"1200","WorkInterval":"1800"}'),
         json.replace('"localStorage":{}', '"localStorage":{"WorkInterval":1e999}'),
     ]) {
-        await assert.rejects(codec.open(await seal(payload, raw), phrase), { code: 'v3-content' });
+        await assert.rejects(codec.open(seal(payload, raw)), { code: 'v3-content' });
     }
 });
 
 
-test('prepared V3 restore binds the authenticated candidate and protects both timer sessions', async t => {
+test('prepared V3 restore binds the validated candidate and protects both timer sessions', async t => {
     const sender = await createApplication({ application: { backupCrypto: webcrypto } });
     const recipient = await createApplication({ application: { backupCrypto: webcrypto } });
     t.after(sender.dispose); t.after(recipient.dispose);
-    await sender.app.business.command({ type: 'addTask', values: { name: 'Authenticated task' } });
+    await sender.app.business.command({ type: 'addTask', values: { name: 'Validated task' } });
     await sender.app.timer.command({ type: 'start', sessionId: 'incoming-session' });
-    const archive = await sender.app.backupV3.export(phrase);
+    const archive = await sender.app.backupV3.export();
     let reads = 0;
     const file = { size: archive.size, arrayBuffer() { assert.equal(++reads, 1); return archive.arrayBuffer(); } };
-    const preview = await recipient.app.backupV3.prepareRestore(file, phrase);
+    const preview = await recipient.app.backupV3.prepareRestore(file);
     assert.deepEqual(Object.keys(preview), ['summary', 'discard', 'restore']);
     assert(Object.isFrozen(preview.summary.counts));
     assert.equal(preview.summary.counts.Task, 1);
@@ -121,7 +114,7 @@ test('prepared V3 restore binds the authenticated candidate and protects both ti
     await preview.restore();
     assert.equal(reads, 1);
     assert.equal(recipient.backups.length, 1);
-    assert.equal(recipient.app.business.getSnapshot().tasks[0].name, 'Authenticated task');
+    assert.equal(recipient.app.business.getSnapshot().tasks[0].name, 'Validated task');
     const timer = await recipient.app.repository.session();
     assert.equal(timer.sessionId, 'incoming-session');
     assert.equal(timer.state, 'recovery');
@@ -139,8 +132,8 @@ test('V3 interruption resumes the existing durable restore journal after reopeni
     await sender.app.business.command({ type: 'addTask', values: { name: 'Recovered V3 task' } });
     await sender.app.settings.set('workInterval', 900);
     await target.app.business.command({ type: 'addTask', values: { name: 'Pre-restore task' } });
-    const archive = await sender.app.backupV3.export(phrase);
-    const preview = await target.app.backupV3.prepareRestore(archive, phrase);
+    const archive = await sender.app.backupV3.export();
+    const preview = await target.app.backupV3.prepareRestore(archive);
     await assert.rejects(preview.restore(), { message: 'Synthetic interruption', recoveryRequired: true });
     assert.equal(target.backups.length, 1);
     assert.equal(target.backups[0].indexedDB.Task[0].name, 'Pre-restore task');
@@ -158,18 +151,18 @@ test('V3 interruption resumes the existing durable restore journal after reopeni
 test('V3 aborts a pending fallback read and discarding a preview prevents restoration', async t => {
     const recipient=await createApplication({application:{backupCrypto:webcrypto}});
     t.after(recipient.dispose);
-    const archive=await recipient.app.backupV3.export(phrase);
+    const archive=await recipient.app.backupV3.export();
     const controller=new AbortController();
     let finish;
     const slow={size:archive.size,arrayBuffer:()=>new Promise(resolve=>{finish=resolve})};
     const phases=[];
-    const pending=recipient.app.backupV3.prepareRestore(slow,phrase,controller.signal,phase=>phases.push(phase));
+    const pending=recipient.app.backupV3.prepareRestore(slow,controller.signal,phase=>phases.push(phase));
     assert.deepEqual(phases,['reading']);
     controller.abort();
     finish(await archive.arrayBuffer());
     await assert.rejects(pending,{name:'AbortError'});
     assert.deepEqual(phases,['reading']);
-    const preview=await recipient.app.backupV3.prepareRestore(archive,phrase);
+    const preview=await recipient.app.backupV3.prepareRestore(archive);
     preview.discard();
     preview.discard();
     await assert.rejects(preview.restore(),{code:'conflict'});

@@ -28,9 +28,8 @@ test('forest scene stays an optional preference through V1, V2 and V3', async t 
         assert.equal(target.app.settings.getSnapshot().forestStage,'3');
     }
 
-    const pass = 'synthetic forest preference';
-    const encrypted = await source.app.backupV3.export(pass);
-    const preview = await target.app.backupV3.prepareRestore(encrypted,pass);
+    const archive = await source.app.backupV3.export();
+    const preview = await target.app.backupV3.prepareRestore(archive);
     await target.app.settings.set('forestScene','rainforest-valley');
     await target.app.settings.set('forestStage','1');
     await preview.restore();

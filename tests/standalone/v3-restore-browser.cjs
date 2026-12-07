@@ -1,10 +1,9 @@
-const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
-const phrase = 'synthetic V3 restore test phrase';
 const clock = new Date('2026-12-04T12:00:00Z');
-const title = 'Inspect encrypted V3 backup';
+const title = 'Inspect V3 backup';
 const ready = page => page.getByTestId('app-shell').waitFor();
 async function profile(page) {
     await page.locator('[data-view=settings]').click();
@@ -36,7 +35,7 @@ async function read(page) {
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
     const origin = 'http://127.0.0.1:' + server.address().port, url = origin + '/FocusTodo-Local/';
     const browser = await launch('chromium');
-    const source = await contextFor(browser, origin, { locale: 'en', colorScheme: 'light', viewport: { width: 375, height: 720 } });
+    const source = await contextFor(browser, origin, { locale: 'en', colorScheme: 'light', viewport: { width: 1280, height: 850 } });
     const target = await contextFor(browser, origin, { locale: 'en', colorScheme: 'dark', viewport: { width: 375, height: 720 } });
     try {
         const sender = source.page, recipient = target.page;
@@ -60,6 +59,7 @@ async function read(page) {
                     values: { workInterval: 2400, autoBreakEnabled: false, ringtoneVolume: 0 } },
             ] }));
             localStorage.setItem('Portrait', image(4, 4, 'red'));
+            localStorage.setItem('WorkInterval','2100');
             localStorage.setItem('cookie.NAME', btoa('Restored V3 profile'));
             localStorage.setItem('Theme', 'custom_synthetic');
             localStorage.setItem('lexible-active-custom-theme', 'custom_synthetic');
@@ -83,6 +83,12 @@ async function read(page) {
             ledger.focus['id:v3-focus'] = 1;
             ledger.pending.push({ itemType: 0, id: 'v3-focus', date: now - 86400000, powerValue: 1 });
             localStorage.setItem('FocusTodo.forestState', JSON.stringify(ledger));
+            return image(9, 6, 'maroon');
+        }).then(async original => {
+            const {retainAvatarSource}=await import('../../standalone/services/avatar-source.mjs');
+            const portrait=await sender.evaluate(()=>localStorage.getItem('Portrait'));
+            const cropped=retainAvatarSource(portrait,Buffer.from(original.split(',')[1],'base64'));
+            await sender.evaluate(value=>localStorage.setItem('Portrait',value),cropped);
         });
         await sender.reload();
         await ready(sender);
@@ -104,18 +110,18 @@ async function read(page) {
         await sender.getByTestId('forest-page').waitFor({state:'detached'});
         await profile(sender);
         const expected = await read(sender);
-        await sender.getByRole('button', { name: 'Download encrypted V3 backup', exact: true }).click();
-        const exporter = sender.getByRole('dialog', { name: 'Download encrypted V3 backup', exact: true });
-        await exporter.getByLabel('Backup passphrase', { exact: true }).fill(phrase);
-        await exporter.getByLabel('Confirm passphrase', { exact: true }).fill(phrase);
-        await sender.screenshot({ path: path.join(evidence, 'v3-source-light-375.png') });
+        await sender.getByRole('button', { name: 'Download full V3 backup', exact: true }).click();
+        const exporter = sender.getByRole('dialog', { name: 'Download full V3 backup', exact: true });
+
+
+        assert.equal(await exporter.locator('input[type=password]').count(),0);
+        await sender.screenshot({ path: path.join(evidence, 'v3-source-light-1280.png') });
         const [archive] = await Promise.all([
-            sender.waitForEvent('download'), exporter.getByRole('button', { name: 'Encrypt and download', exact: true }).click(),
+            sender.waitForEvent('download'), exporter.getByRole('button', { name: 'Download backup', exact: true }).click(),
         ]);
         const bytes = fs.readFileSync(await archive.path());
         assert.equal(bytes.subarray(0, 8).toString(), 'FTBACKUP');
-        assert(!bytes.includes(Buffer.from(phrase)));
-        assert(!bytes.includes(Buffer.from('Synthetic linked task')));
+        assert(bytes.includes(Buffer.from('Synthetic linked task')));
 
         await recipient.locator('.workspace-add-task input').fill('Preserve until confirmation');
         await recipient.locator('.workspace-add-task input').press('Enter');
@@ -123,18 +129,18 @@ async function read(page) {
         await profile(recipient);
         const before = await read(recipient);
         const dialog = recipient.getByRole('dialog', { name: title, exact: true });
-        const summary = dialog.getByRole('region', { name: 'Unlocked backup summary' });
+        const summary = dialog.getByRole('region', { name: 'Backup summary' });
         const confirm = recipient.locator('.legacy-task-delete');
         const restore = dialog.getByRole('button', { name: 'Replace data and restore V3', exact: true });
         recipient.on('filechooser', () => {});
-        async function inspect() {
+        async function inspect(input=bytes) {
             await recipient.getByRole('button', { name: title, exact: true }).click();
             const [chooser] = await Promise.all([
                 recipient.waitForEvent('filechooser'), dialog.getByRole('button', { name: 'Choose V3 file', exact: true }).click()
             ]);
-            await chooser.setFiles({name:'fixture.ftbackup', mimeType:'application/octet-stream', buffer:bytes});
-            await dialog.getByLabel('Backup passphrase',{exact:true}).fill(phrase);
-            await dialog.getByRole('button',{name:'Unlock and inspect',exact:true}).click();
+            await chooser.setFiles({name:'fixture.ftbackup', mimeType:'application/octet-stream', buffer:input});
+
+            await dialog.getByRole('button',{name:'Inspect file',exact:true}).click();
             await summary.getByRole('row',{name:'Background originals 1',exact:true}).waitFor();
             await summary.getByRole('row',{name:'Background thumbnails 1',exact:true}).waitFor();
             await summary.getByRole('row',{name:'Pending forest rewards 1',exact:true}).waitFor();
@@ -158,7 +164,8 @@ async function read(page) {
         await recipient.screenshot({path:path.join(evidence,'v3-restore-dark-375.png')});
         async function confirmBackup(accept) {
             const [download] = await Promise.all([recipient.waitForEvent('download'), restore.click()]);
-            const backup = JSON.parse(fs.readFileSync(await download.path(),'utf8'));
+            assert.match(download.suggestedFilename(), /^FocusTodo-pre-import-backup-.*\.ftbackup$/);
+            const backup = await readV3Download(download);
             assert(backup.indexedDB.Task.some(row=>row.name==='Preserve until confirmation'));
             assert(!backup.indexedDB.Task.some(row=>row.id==='v3-task'));
             assert.deepEqual((await read(recipient)).rows.Task, before.rows.Task);
@@ -191,20 +198,79 @@ async function read(page) {
         const restored = await read(recipient);
         assert.equal(JSON.parse(restored.settings['FocusTodo.forestState']).makeupCards,1);
         for (const table of ['Task','Subtask','Pomodoro']) assert.deepEqual(restored.rows[table], expected.rows[table]);
-        for (const key of ['FocusTodo.settingPresets','ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
+        for (const key of ['WorkInterval','FocusTodo.settingPresets','ForestScene','ForestStage','Portrait','cookie.NAME','Theme','lexible-active-custom-theme','lexible-custom-themes','FocusTodo.forestState']) {
             assert.equal(restored.settings[key], expected.settings[key], key);
         }
-        assert(!Object.values(restored.settings).includes(phrase));
+
         await recipient.locator('[data-view=forest]').click();
         const restoredBag=recipient.getByRole('region',{name:'Backpack'});
         await restoredBag.getByText('Makeup cards 1',{exact:true}).waitFor();
         assert.equal(await recipient.getByRole('combobox',{name:'Forest background'}).inputValue(),'misty-cliffs');
         assert.equal(await recipient.getByRole('combobox',{name:'Background stage'}).inputValue(),'3');
         assert(!restored.rows.LocalMeta.some(row=>['maintenance','settings-journal'].includes(row.id)));
+        await recipient.getByTestId('close-page').click();
+        await profile(recipient);
+        const beforeDelete=await read(recipient);
+        const reset=recipient.getByRole('dialog',{name:'Reset app data',exact:true});
+        const deletion=reset.getByRole('button',{name:'Confirm deletion',exact:true});
+        await recipient.getByRole('button',{name:'Delete data',exact:true}).click();
+        await reset.waitFor();
+        assert.equal(await reset.locator('footer .primary').isDisabled(),true);
+        await recipient.screenshot({path:path.join(evidence,'v3-delete-dark-375.png')});
+
+        let downloadCount=0;
+        recipient.on('download',()=>downloadCount++);
+        for(const kind of ['checksum','click']){
+            await recipient.evaluate(kind=>{
+                const proto=kind==='checksum'?SubtleCrypto.prototype:HTMLAnchorElement.prototype;
+                const method=kind==='checksum'?'digest':'click';
+                const original=proto[method];
+                proto[method]=function(...args){
+                    if(kind==='click'&&!this.download.endsWith('.ftbackup'))return original.apply(this,args);
+                    proto[method]=original;
+                    throw new Error('Synthetic '+kind+' failure');
+                };
+            },kind);
+            await deletion.press('Enter');
+            await reset.getByRole('alert').filter({hasText:'Deletion did not complete'}).waitFor();
+            await recipient.waitForFunction(()=>!document.querySelector('.legacy-backup-reset footer .primary')?.disabled);
+            assert.equal(downloadCount,0);
+            assert.equal(await confirm.count(),0);
+            assert.deepEqual(await read(recipient),beforeDelete);
+        }
+
+        async function deleteWithBackup(accept) {
+            const [download] = await Promise.all([recipient.waitForEvent('download'), deletion.press('Enter')]);
+            assert.match(download.suggestedFilename(), /^FocusTodo-pre-reset-backup-.*\.ftbackup$/);
+            const file=fs.readFileSync(await download.path());
+            assert.deepEqual(await read(recipient).then(value=>value.rows.Task),beforeDelete.rows.Task);
+            await confirm.locator(accept?'button.primary':'button:not(.primary)').click();
+            await confirm.waitFor({state:'detached'});
+            return file;
+        }
+        await deleteWithBackup(false);
+        assert.deepEqual(await read(recipient),beforeDelete);
+        const deletionBackup=await deleteWithBackup(true);
+        await reset.waitFor({state:'detached'});
+        await recipient.reload();await ready(recipient);
+        assert.equal((await read(recipient)).rows.Task.length,0);
+        await profile(recipient);
+        await inspect(deletionBackup);
+        const [preRestore]=await Promise.all([recipient.waitForEvent('download'),restore.click()]);
+        assert.match(preRestore.suggestedFilename(),/^FocusTodo-pre-import-backup-.*\.ftbackup$/);
+        await confirm.locator('button.primary').click();
+        await dialog.waitFor({state:'detached'});
+        await recipient.reload();await ready(recipient);
+        const afterDeleteRestore=await read(recipient);
+        for(const table of ['Task','Subtask','Pomodoro'])assert.deepEqual(afterDeleteRestore.rows[table],beforeDelete.rows[table],table);
+        for(const key of ['Portrait','WorkInterval','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.settingPresets','FocusTodo.forestState'])
+            assert.equal(afterDeleteRestore.settings[key],beforeDelete.settings[key],key);
+        console.log('PASS production delete countdown, encoding and download failures, cancel, complete V3 safety file and restored reload');
+
         assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
         assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
         console.log('PASS production V3 download, isolated preview, cancellation, confirmed rollback and restore, byte-preserving reload');
-        await forestBackupPreferences(browser, origin, url, { clock, phrase, profile });
+        await forestBackupPreferences(browser, origin, url, { clock, profile });
     } catch (error) {
         await target.page.screenshot({path:path.join(evidence,'v3-restore-failure.png')}).catch(()=>{});
         throw error;

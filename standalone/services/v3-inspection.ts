@@ -1,6 +1,6 @@
 import type { BackupSnapshot, V3BackupSummary, V3Inspection, V3InspectionPhase } from './core.mjs';
 
-export function inspectV3InWorker(file:Blob,passphrase:string,signal?:AbortSignal,
+export function inspectV3InWorker(file:Blob,signal?:AbortSignal,
     phase?:(value:V3InspectionPhase)=>void):Promise<V3Inspection> {
     signal?.throwIfAborted();
     const worker=new Worker(new URL('./v3-inspection.worker.mjs',import.meta.url),{type:'module'});
@@ -51,7 +51,7 @@ export function inspectV3InWorker(file:Blob,passphrase:string,signal?:AbortSigna
                 break;
             }
         };
-        try { worker.postMessage({type:'inspect',file,passphrase}); }
+        try { worker.postMessage({type:'inspect',file}); }
         catch(error){fail(error)}
     });
 }

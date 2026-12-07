@@ -1,4 +1,4 @@
-const { assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
 async function snapshot(page) {
@@ -78,7 +78,7 @@ async function snapshot(page) {
                 await defaults.waitFor();
                 await page.screenshot({ path: path.join(evidence, 'defaults-' + scheme + '-375.png') });
                 const [download] = await Promise.all([page.waitForEvent('download'), defaults.click()]);
-                const safety = JSON.parse(fs.readFileSync(await download.path(), 'utf8'));
+                const safety = await readV3Download(download);
                 assert.equal(safety.indexedDB.Task[0].name, 'Keep current task');
                 await confirm.getByRole('button', { name: 'Cancel', exact: true }).click();
                 await confirm.waitFor({ state: 'detached' });

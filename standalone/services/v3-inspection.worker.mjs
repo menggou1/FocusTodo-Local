@@ -16,7 +16,7 @@ self.onmessage = async ({data}) => {
     } else if (data.type==='inspect' && !started) {
         started=true;
         try {
-            const result=await backup.open(data.file,data.passphrase,undefined,phase=>self.postMessage({type:'phase',phase}));
+            const result=await backup.open(data.file,undefined,phase=>self.postMessage({type:'phase',phase}));
             candidate=result.data;
             self.postMessage({type:'preview',summary:result.summary});
         } catch(error) {

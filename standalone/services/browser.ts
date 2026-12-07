@@ -1,3 +1,4 @@
+import { downloadV3 } from './v3-download';
 import { confirmInApp } from './confirmation';
 import type { PersistenceScope } from './isolation';
 import type { PreferenceState } from './core.mjs';
@@ -96,12 +97,13 @@ export function createBrowserServices(scope: PersistenceScope) {
         image: createImageConverter({ createImage: () => new Image(), createCanvas: () => document.createElement('canvas'),
             createObjectURL: blob => URL.createObjectURL(blob), revokeObjectURL: url => URL.revokeObjectURL(url),
             setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: handle => window.clearTimeout(handle as number) }),
-        async saveBackup(snapshot, prefix) {
-            const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: 'application/json' }));
-            try { const link = document.createElement('a'); link.href = url; link.download = prefix + '-' + Date.now() + '.json';
-                document.body.appendChild(link); link.click(); link.remove();
-                if (!await confirmInApp('FocusTodo', document.documentElement.lang.startsWith('zh') ? '请确认完整备份已保存并可读取，然后继续覆盖。取消将保留当前数据。' : 'Confirm the complete backup has been saved and is readable before replacement. Cancel to preserve current data.')) throw Object.assign(new Error('Backup confirmation cancelled'), {code:'cancelled'});
-            } finally { window.setTimeout(() => URL.revokeObjectURL(url), 30000); }
+        async saveBackup(file, prefix) {
+            downloadV3(file, prefix);
+            if (!await confirmInApp('FocusTodo', document.documentElement.lang.startsWith('zh') ?
+                '已发起完整 V3 安全备份下载。请确认文件已保存且可读取，再继续操作。取消将保留当前数据。' :
+                'The complete V3 safety backup download has started. Confirm the file is saved and readable before continuing. Cancel to preserve current data.')) {
+                throw Object.assign(new Error('Backup confirmation cancelled'), {code:'cancelled'});
+            }
         },
         observe(handlers) {
             const entries: [EventTarget, string, EventListener][] = [

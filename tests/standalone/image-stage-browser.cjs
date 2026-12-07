@@ -1,5 +1,5 @@
 /* Production UI and separate synthetic browser profiles. */
-const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {readV3Download, assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const stageDB='PomodoroDB6-image-stage';
 
@@ -295,11 +295,27 @@ async function readStage(page, exists) {
                 await current.getByRole('button',{name:'Delete data',exact:true}).click();
                 await reset.getByText(/This reset leaves the separate image staging copy/).waitFor();
                 await current.screenshot({path:path.join(evidence,'stage-reset-scope.png')});
+                let attemptedDownloads=0;
+                const countDownload=()=>attemptedDownloads++;
+                current.on('download',countDownload);
+                await reset.locator('button.primary').click();
+                await reset.getByRole('alert').filter({hasText:'Deletion did not complete'}).waitFor();
+                assert.equal(attemptedDownloads,0);
+                await checkOriginal(changed);
+                await reset.getByRole('button',{name:'Cancel',exact:true}).click();
+                await reset.waitFor({state:'detached'});
+                current.off('download',countDownload);
+                // Remove the synthetic corruption from this fixture for the successful reset case.
+                await current.evaluate(()=>{
+                    const key='lexible-custom-themes', themes=JSON.parse(localStorage.getItem(key));
+                    delete themes.custom_bad;
+                    localStorage.setItem(key,JSON.stringify(themes));
+                });
+                await current.getByRole('button',{name:'Delete data',exact:true}).click();
                 const [download]=await Promise.all([
                     current.waitForEvent('download'),reset.locator('button.primary').click(),
                 ]);
-                const safe=JSON.parse(fs.readFileSync(await download.path(),'utf8'));
-                assert.equal(safe.meta.exportVersion,2);
+                const safe=await readV3Download(download);
                 assert(safe.localStorage.Portrait===images[2],'Reset backup omitted the original app avatar');
                 assert(!Object.hasOwn(safe.indexedDB,'snapshots'),'Reset backup unexpectedly contains the stage store');
                 await current.locator('.legacy-task-delete button.primary').click();
@@ -307,6 +323,7 @@ async function readStage(page, exists) {
                 const after=await persistentSource(current);
                 assert(after.settings.Portrait==null||after.settings.Portrait==='img/header-portrait.png','App reset did not remove its custom avatar');
                 assert.equal(after.settings['lexible-custom-themes'],undefined);
+                assert.equal(after.settings.UnknownImage,images[2]);
                 assert.deepEqual(await readStage(current,true),updated);
                 await openClear(current);await clearButton(current).click();
                 await clearing(current).getByRole('status').getByText(/Staged images cleared/).waitFor();

@@ -138,7 +138,7 @@ test('defaults require a safety backup and rollback restores earlier settings an
     const safety = [];
     const h = await createApplication({ application: { saveBackup: async data => {
         if (denyBackup) throw new Error('backup disk unavailable');
-        safety.push(data);
+        safety.push(JSON.parse(Buffer.from(await data.arrayBuffer()).subarray(10, -32)));
     } } });
     t.after(h.dispose);
     await h.app.business.command({ type: 'addTask', values: { name: 'Keep task' } });
@@ -162,15 +162,14 @@ test('defaults require a safety backup and rollback restores earlier settings an
     assert.equal(h.app.business.getSnapshot().tasks.length, 0);
 });
 
-test('V3 wrong passwords and modified bytes stay outside tolerant restore', async t => {
+test('V3 containers and modified bytes stay outside tolerant restore', async t => {
     const h = await createApplication({application:{backupCrypto:webcrypto}});
     t.after(h.dispose);
-    const phrase = 'this is the synthetic password';
-    const backup = await h.app.backupV3.export(phrase);
-    await assert.rejects(h.app.backupV3.inspect(backup, 'wrong synthetic password'), { code: 'v3-auth' });
+
+    const backup = await h.app.backupV3.export();
     const changed = new Uint8Array(await backup.arrayBuffer());
     changed[changed.length - 1] ^= 1;
-    await assert.rejects(h.app.backupV3.inspect(new Blob([changed]), phrase), { code: 'v3-auth' });
+    await assert.rejects(h.app.backupV3.inspect(new Blob([changed])), { code: 'v3-checksum' });
     for (const input of [backup, changed]) await assert.rejects(h.app.backup.restoreImport(input), Error);
     assert.equal(h.backups.length, 0);
 });

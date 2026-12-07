@@ -2,11 +2,11 @@ import { parsePresets, presetKey } from './preset-model.mjs';
 import { avatarSourceType } from './avatar-source.mjs';
 import { readLegacyJson } from './legacy-json-keys.mjs';
 
-// Suite 1 is fixed: PBKDF2-HMAC-SHA-256 (600,000 rounds), AES-256-GCM
-// (128-bit tag). Header: 8-byte magic, version, suite, 16-byte salt and
-// 12-byte nonce. The entire header is authenticated as associated data.
+// Envelope: F T B A C K U P, version 3, encoding 2, UTF-8 JSON, SHA-256
+// of the preceding bytes. Encoding 1 was an unreleased prototype.
 const magic = new TextEncoder().encode('FTBACKUP');
-const headerSize = 38;
+const header = new Uint8Array([...magic, 3, 2]);
+const checksumSize = 32;
 const maxBytes = 32 * 1024 * 1024;
 const tables = ['Project', 'Task', 'Subtask', 'Pomodoro', 'Schedule', 'Group', 'GroupUser', 'Message', 'TimerSession'];
 const excluded = new Set([
@@ -26,6 +26,7 @@ const settings = new Set([
     'DefaultDeadline', 'Goals', 'FocusTodo.taskRemindersRead', 'FocusTodo.forestState',
     'Sunlight', 'LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward',
 ]);
+export const unrecognizedBackupSetting = key => !settings.has(key) && !excluded.has(key);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 
@@ -149,67 +150,46 @@ function inspectContent(payload, validate) {
 }
 
 export function createV3Backup({ crypto, validate }) {
-    const supported = !!crypto?.subtle && typeof crypto.getRandomValues === 'function';
+    const supported = typeof crypto?.subtle?.digest === 'function';
     const encoder = new TextEncoder();
-    async function key(passphrase, salt, usage) {
-        if (!supported) fail('v3-unavailable');
-        if (typeof passphrase !== 'string' || passphrase.length > 1024 || [...passphrase].length < 12) fail('v3-passphrase');
-        const encoded = encoder.encode(passphrase);
-        if (encoded.length > 1024) fail('v3-passphrase');
-        try {
-            const material = await crypto.subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveKey']);
-            return await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 600000 },
-                material, { name: 'AES-GCM', length: 256 }, false, [usage]);
-        } finally { encoded.fill(0); }
-    }
+    const checksum = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
 
-    async function open(file, passphrase, signal, phase = () => {}) {
+    async function open(file, signal, phase = () => {}) {
         signal?.throwIfAborted();
         if (!supported) fail('v3-unavailable');
         if (!Number.isSafeInteger(file?.size) || file.size > maxBytes) fail('v3-size');
-        if (file.size < headerSize + 16) fail('v3-format');
+        if (file.size <= header.length + checksumSize) fail('v3-format');
         phase('reading');
-        const buffer = new Uint8Array(await file.arrayBuffer());
+        const bytes = new Uint8Array(await file.arrayBuffer());
         signal?.throwIfAborted();
-        if (buffer.length !== file.size || !magic.every((byte, index) => byte === buffer[index]) ||
-            buffer[8] !== 3 || buffer[9] !== 1) fail('v3-format');
-        const header = buffer.subarray(0, headerSize);
-        phase('authenticating');
-        const secret = await key(passphrase, header.subarray(10, 26), 'decrypt');
+        if (bytes.length !== file.size || !header.every((byte, index) => byte === bytes[index])) fail('v3-format');
+        const end = bytes.length - checksumSize;
+        phase('checksumming');
+        const expected = await checksum(bytes.subarray(0, end));
         signal?.throwIfAborted();
-        let plaintext;
+        if (!expected.every((byte, index) => byte === bytes[end + index])) fail('v3-checksum');
+        phase('validating');
         try {
-            plaintext = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: header.subarray(26), additionalData: header },
-                secret, buffer.subarray(headerSize)));
-        } catch { fail('v3-auth'); }
-        try {
-            signal?.throwIfAborted();
-            phase('validating');
-            try { return inspectContent(parseBackupObject(new TextDecoder('utf-8', { fatal: true }).decode(plaintext)), validate); }
-            catch { fail('v3-content'); }
-        } finally { plaintext.fill(0); }
+            const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(header.length, end));
+            return inspectContent(parseBackupObject(json), validate);
+        } catch { fail('v3-content'); }
     }
 
     return Object.freeze({ supported, maxBytes,
-        async encode(snapshot, passphrase) {
+        async encode(snapshot) {
             if (!supported) fail('v3-unavailable');
             const { indexedDB, meta } = snapshot;
-            const localStorage = Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => !excluded.has(name)));
+            const localStorage = Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name)));
             const payload = { schema: meta.dbVersion, created: meta.exportDate, indexedDB, localStorage };
-            const plaintext = encoder.encode(JSON.stringify(payload));
-            try {
-                if (plaintext.length + headerSize + 16 > maxBytes) fail('v3-size');
-                inspectContent(payload, validate);
-                const header = new Uint8Array(headerSize);
-                header.set(magic); header[8] = 3; header[9] = 1;
-                crypto.getRandomValues(header.subarray(10, 26));
-                crypto.getRandomValues(header.subarray(26));
-                const secret = await key(passphrase, header.subarray(10, 26), 'encrypt');
-                const encrypted = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: header.subarray(26), additionalData: header }, secret, plaintext);
-                return new Blob([header, encrypted], { type: 'application/octet-stream' });
-            } finally { plaintext.fill(0); }
+            const json = encoder.encode(JSON.stringify(payload));
+            if (json.length + header.length + checksumSize > maxBytes) fail('v3-size');
+            inspectContent(payload, validate);
+            const bytes = new Uint8Array(header.length + json.length);
+            bytes.set(header);
+            bytes.set(json, header.length);
+            return new Blob([bytes, await checksum(bytes)], { type: 'application/octet-stream' });
         },
         open,
-        async inspect(file, passphrase) { return (await open(file, passphrase)).summary; },
+        async inspect(file) { return (await open(file)).summary; },
     });
 }

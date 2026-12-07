@@ -342,3 +342,8 @@
 .image-stage-health h3{font-size:inherit;margin:14px 0 4px}
 
 .trash-inspection-name{overflow-wrap:anywhere}
+
+.legacy-account-row:has(>.legacy-account-backup-actions){height:auto;padding-block:6px}
+.legacy-account-row>.legacy-account-backup-actions{flex:1;min-width:0;align-items:flex-start;flex-direction:column;gap:4px}
+.legacy-account-backup-actions>.legacy-account-actions{display:flex;flex-wrap:wrap}
+.legacy-account-backup-actions small{line-height:1.35}
