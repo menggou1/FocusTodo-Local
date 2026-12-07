@@ -136,6 +136,76 @@ async function persistence(page) {
     });
 }
 
+async function assertTitleTile(dialog) {
+    const tile=dialog.locator('header .legacy-dialog-tile');
+    const geometry=await tile.evaluate(async image=>{
+        await image.decode();
+        const {width,height}=image.getBoundingClientRect();
+        const header=image.closest('header'),title=header.querySelector('h2');
+        return {width,height,titleOffset:title.getBoundingClientRect().left-image.getBoundingClientRect().right,
+            loaded:image.complete&&image.naturalWidth>0,alt:image.alt};
+    },undefined,{timeout:3000});
+    assert.deepEqual(geometry,{width:44,height:44,titleOffset:16,loaded:true,alt:''});
+}
+
+async function assertStableScroll(page,dialog,choose,summary,shots) {
+    const body=dialog.locator('[data-local-scroll]');
+    const footer=dialog.locator('footer');
+    const header=dialog.locator(':scope > header');
+    await body.evaluate(el=>el.scrollTop=0);
+    await body.locator('..').locator('.legacy-local-scroll-track:not([hidden])').waitFor({state:'attached'});
+    const shell=await dialog.evaluate(el=>{
+        const body=el.querySelector('[data-local-scroll]');
+        const scrollable=[el,...el.querySelectorAll('*')].filter(node=>
+            ['auto','scroll'].includes(getComputedStyle(node).overflowY)&&node.scrollHeight>node.clientHeight+1);
+        const bounds=el.getBoundingClientRect();
+        return {single:scrollable.length===1&&scrollable[0]===body,width:el.scrollWidth<=el.clientWidth+1,
+            inViewport:bounds.top>=0&&bounds.left>=0&&bounds.bottom<=innerHeight+1&&bounds.right<=innerWidth+1};
+    });
+    assert.deepEqual(shell,{single:true,width:true,inViewport:true});
+    const before={header:await header.boundingBox(),footer:await footer.boundingBox()};
+    const background=await page.locator('.legacy-settings-content').evaluate(el=>el.scrollTop);
+    const reachability=()=>footer.locator('button').evaluateAll(buttons=>buttons.every(button=>{
+        const box=button.getBoundingClientRect();
+        const hit=document.elementFromPoint(box.x+box.width/2,box.y+box.height/2);
+        return box.height>0&&button.contains(hit);
+    }));
+    assert(await reachability());
+    await page.screenshot({path:shots+'-summary.png',animations:'disabled'});
+    await choose.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert(await body.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('End');
+    await page.waitForFunction(()=> {
+        const el=document.querySelector('.v3-backup-dialog [data-local-scroll]');
+        return el.scrollTop>0&&Math.abs(el.scrollHeight-el.clientHeight-el.scrollTop)<=1;
+    });
+    assert.deepEqual(await header.boundingBox(),before.header);
+    assert.deepEqual(await footer.boundingBox(),before.footer);
+    assert(await reachability());
+    const endReached=await summary.locator('p').last().evaluate(el=>{
+        const body=el.closest('[data-local-scroll]').getBoundingClientRect(),end=el.getBoundingClientRect();
+        return end.top>=body.top&&end.bottom<=body.bottom+1;
+    });
+    assert(endReached,'The safety backup guidance is visible at the bottom');
+    const box=await body.boundingBox();
+    await page.mouse.move(box.x+box.width/2,box.y+box.height/2);
+    await page.mouse.wheel(0,500);
+    await page.mouse.click(2,2);
+    assert.equal(await dialog.evaluate(el=>el.open&&el.scrollTop===0),true);
+    assert.equal(await page.locator('.legacy-settings-content').evaluate(el=>el.scrollTop),background);
+    await page.screenshot({path:shots+'-scroll-end.png',animations:'disabled'});
+    const dismiss=footer.locator('button:not(.primary)'),restore=footer.locator('button.primary');
+    await dismiss.focus();
+    await page.keyboard.press('Tab');
+    assert(await restore.evaluate(el=>el===document.activeElement));
+    await page.keyboard.press('Tab');
+    assert(await dialog.evaluate(el=>el.contains(document.activeElement)||document.activeElement===document.body));
+    await restore.focus();
+    await page.keyboard.press('Shift+Tab');
+    assert(await dismiss.evaluate(el=>el===document.activeElement));
+}
+
 async function interaction(browser,origin,zh) {
     const t=(en,cn)=>zh?cn:en;
     const width=zh?375:1280,mode=zh?'dark':'light';
@@ -193,8 +263,24 @@ async function interaction(browser,origin,zh) {
         });
         const stopped=()=>page.evaluate(()=>window.v3Race.terminated);
         const initial=await persistence(page);
+        const exportName=t('Download full V3 backup','下载完整 V3 备份');
+        const exportLauncher=page.getByRole('button',{name:exportName,exact:true});
+        await exportLauncher.click();
+        const exporter=page.getByRole('dialog',{name:exportName,exact:true});
+        await exporter.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+        await assertTitleTile(exporter);
+        await page.screenshot({path:path.join(evidence,'v3-export-'+mode+'-'+width+'.png'),animations:'disabled'});
+        const [download]=await Promise.all([page.waitForEvent('download'),
+            exporter.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
+        assert.match(download.suggestedFilename(),/\.ftbackup$/);
+        await page.keyboard.press('Escape');
+        await exporter.waitFor({state:'detached'});
+        assert(await exportLauncher.evaluate(el=>el===document.activeElement));
+        assert.deepEqual(await persistence(page),initial);
         let downloads=0;page.on('download',()=>downloads++);
         await launcher.click();
+        await dialog.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+        await assertTitleTile(dialog);
         const openedBefore=await page.evaluate(()=>window.v3Race.started);
         await choose('50-MiB.ftbackup');
         await dialog.getByRole('alert').getByText(t('The file exceeds the 32 MiB limit.','文件超过 32 MiB 大小限制。')).waitFor();
@@ -246,7 +332,8 @@ async function interaction(browser,origin,zh) {
         assert.equal(await taskCount.textContent(),'1000');
         await release();
         assert.equal(await taskCount.textContent(),'1000');
-        await page.screenshot({path:path.join(evidence,'v3-inspection-'+mode+'-'+width+'-summary.png')});
+        await assertStableScroll(page,dialog,dialog.getByRole('button',{name:t('Choose V3 file','选择 V3 文件'),exact:true}),summary,
+            path.join(evidence,'v3-inspection-'+mode+'-'+width));
 
         await choose('tampered-1-MiB.ftbackup');await start();await rejected.waitFor();
         assert.equal(await summary.count(),0);
@@ -254,11 +341,12 @@ async function interaction(browser,origin,zh) {
         const beforeClosePreview=await stopped();
         await dialog.locator('footer').getByRole('button',{name:t('Close','关闭'),exact:true}).click();
         await dialog.waitFor({state:'detached'});
+        assert(await launcher.evaluate(el=>el===document.activeElement));
         assert.equal(await stopped(),beforeClosePreview+1);
         assert.deepEqual(await persistence(page),initial);
         assert.equal(downloads,0);
         assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
-        console.log('PASS production V3 inspection '+mode+' '+width+': size, cancel, Escape, replacement, stale delivery, checksum rejection, retry and no writes');
+        console.log('PASS production V3 inspection '+mode+' '+width+': tiled export, single scroll, stable actions, cancel, Escape, replacement, stale delivery, checksum rejection, retry and no writes');
     } finally{await h.context.close()}
 }
 

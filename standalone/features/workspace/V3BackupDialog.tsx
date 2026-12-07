@@ -126,52 +126,56 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     Pomodoro:t('专注记录','Focus records'),Schedule:t('日程','Schedules'),Group:t('群组','Groups'),
     GroupUser:t('群组成员','Group members'),Message:t('消息','Messages'),TimerSession:t('计时会话','Timer sessions')};
 
-  return <Dialog className="legacy-backup-dialog local-data-check v3-backup-dialog" title={exporting?t('下载完整 V3 备份','Download full V3 backup'):t('检查 V3 备份','Inspect V3 backup')} motion={closing.motion} close={()=>dismiss(closing.close)}>{callback=>
+  return <Dialog appTile className="legacy-backup-dialog local-data-check v3-backup-dialog" title={exporting?t('下载完整 V3 备份','Download full V3 backup'):t('检查 V3 备份','Inspect V3 backup')} motion={closing.motion} close={()=>dismiss(closing.close)}>{callback=>
     <form onSubmit={event=>{event.preventDefault();void submit()}}>
-      <p>{exporting?t('下载完整的 .ftbackup 文件，可在「检查 V3 备份」中预览和恢复。','Download a complete .ftbackup file. Use Inspect V3 backup to preview or restore it.'):
-        t('请选择完整的 V3 .ftbackup 文件进行只读检查。历史 V1 JSON 和 V2 Gzip 文件请使用「导入数据」。','Choose a complete V3 .ftbackup file for read-only inspection. Use Import data for historical V1 JSON and V2 Gzip files.')}</p>
-      <p>{t('备份未加密，含本地数据和图片，请妥善保管。校验和可检测损坏，无法验证来源或防止故意改写。','This unencrypted backup contains local data and images. Keep it secure. The checksum detects corruption and provides no proof of origin or protection from deliberate changes.')}</p>
-      {!backup.supported&&<p role="alert">{t('当前环境不可使用 Web Crypto。','Web Crypto is unavailable in this context.')}</p>}
-      {!exporting&&<>
-        <button type="button" disabled={restoring} onClick={()=>{cancelCheck();input.current?.click()}}>{t('选择 V3 文件','Choose V3 file')}</button>
-        <input type="file" hidden ref={input} accept=".ftbackup,application/octet-stream" aria-label={t('V3 文件','V3 file')} onChange={event=>{
-          const selected=event.currentTarget.files?.[0];event.currentTarget.value='';
-          if(!selected||restoring)return;
-          cancelCheck();
-          clearPreview();
-          setCancelled(false);
-          if(selected.size>backup.maxBytes){setFile(undefined);setError('v3-size');return}
-          setError('');setFile(selected);
-        }}/>
-        {file&&<p className="legacy-meta">{file.name}</p>}
-      </>}
-      {busy&&(exporting||restoring)&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
-      {busy&&!exporting&&!restoring&&<p role="status" data-v3-phase={phase}>{phase==='reading'?t('正在读取文件…','Reading file…'):
-        phase==='checksumming'?t('正在验证文件校验和…','Verifying the file checksum…'):
-        phase==='validating'?t('正在验证备份结构和引用…','Validating backup structure and references…'):
-        t('正在准备检查…','Preparing to inspect…')}</p>}
-      {cancelled&&<p role="status">{t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
-      {downloaded&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
-      {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
-      {result&&<section aria-label={t('备份摘要','Backup summary')}>
-        <p>V3 · <time dateTime={result.created}>{result.created}</time></p>
-        <p>{t('文件校验和与内容检查通过。','Checksum and content checks passed.')}</p>
-        <table className="legacy-backup-analysis"><caption>{t('备份中的记录数','Rows in the backup')}</caption><tbody>
-          {Object.entries(result.counts).map(([key,count])=><tr key={key}><th scope="row">{labels[key]}</th><td>{count}</td></tr>)}
-          <tr><th scope="row">{t('设置项','Settings entries')}</th><td>{result.settings}</td></tr>
-          <tr><th scope="row">{t('图片项','Image entries')}</th><td>{result.images}</td></tr>
-          <tr><th scope="row">{t('图片字节数','Image bytes')}</th><td>{result.bytes.toLocaleString()}</td></tr>
-          <tr><th scope="row">{t('设置预设','Setting presets')}</th><td>{result.presets}</td></tr>
-          <tr><th scope="row">{t('头像','Avatars')}</th><td>{result.resources.avatars}</td></tr>
-          <tr><th scope="row">{t('背景显示图','Background display images')}</th><td>{result.resources.backgrounds}</td></tr>
-          <tr><th scope="row">{t('背景原图','Background originals')}</th><td>{result.resources.originals}</td></tr>
-          <tr><th scope="row">{t('背景缩略图','Background thumbnails')}</th><td>{result.resources.thumbnails}</td></tr>
-          <tr><th scope="row">{t('森林账目记录','Forest ledger entries')}</th><td>{result.forest.entries}</td></tr>
-          <tr><th scope="row">{t('森林待领记录','Pending forest rewards')}</th><td>{result.forest.pending}</td></tr>
-        </tbody></table>
-        <p>{t('恢复会替换当前任务、历史与统计来源、森林账目、设置和图片。备份中的计时会话不会自动继续。','Restoring replaces current tasks, history and statistics inputs, forest accounts, settings and images. Timers from the backup will not resume automatically.')}</p>
-        <p>{t('覆盖前会发起下载当前数据的未加密 V3 安全备份。请妥善保存，并确认它可读取后再继续。','Before replacement, the app starts an unencrypted V3 safety backup download. Store it securely and confirm it is readable before continuing.')}</p>
-      </section>}
+      <div className="v3-backup-scroll">
+        <div className="v3-backup-body" data-local-scroll tabIndex={result ? 0 : undefined}>
+          <p>{exporting?t('下载完整的 .ftbackup 文件，可在「检查 V3 备份」中预览和恢复。','Download a complete .ftbackup file. Use Inspect V3 backup to preview or restore it.'):
+            t('请选择完整的 V3 .ftbackup 文件进行只读检查。历史 V1 JSON 和 V2 Gzip 文件请使用「导入数据」。','Choose a complete V3 .ftbackup file for read-only inspection. Use Import data for historical V1 JSON and V2 Gzip files.')}</p>
+          <p>{t('备份未加密，含本地数据和图片，请妥善保管。校验和可检测损坏，无法验证来源或防止故意改写。','This unencrypted backup contains local data and images. Keep it secure. The checksum detects corruption and provides no proof of origin or protection from deliberate changes.')}</p>
+          {!backup.supported&&<p role="alert">{t('当前环境不可使用 Web Crypto。','Web Crypto is unavailable in this context.')}</p>}
+          {!exporting&&<>
+            <button type="button" disabled={restoring} onClick={()=>{cancelCheck();input.current?.click()}}>{t('选择 V3 文件','Choose V3 file')}</button>
+            <input type="file" hidden ref={input} accept=".ftbackup,application/octet-stream" aria-label={t('V3 文件','V3 file')} onChange={event=>{
+              const selected=event.currentTarget.files?.[0];event.currentTarget.value='';
+              if(!selected||restoring)return;
+              cancelCheck();
+              clearPreview();
+              setCancelled(false);
+              if(selected.size>backup.maxBytes){setFile(undefined);setError('v3-size');return}
+              setError('');setFile(selected);
+            }}/>
+            {file&&<p className="legacy-meta">{file.name}</p>}
+          </>}
+          {busy&&(exporting||restoring)&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
+          {busy&&!exporting&&!restoring&&<p role="status" data-v3-phase={phase}>{phase==='reading'?t('正在读取文件…','Reading file…'):
+            phase==='checksumming'?t('正在验证文件校验和…','Verifying the file checksum…'):
+            phase==='validating'?t('正在验证备份结构和引用…','Validating backup structure and references…'):
+            t('正在准备检查…','Preparing to inspect…')}</p>}
+          {cancelled&&<p role="status">{t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
+          {downloaded&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
+          {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
+          {result&&<section aria-label={t('备份摘要','Backup summary')}>
+            <p>V3 · <time dateTime={result.created}>{result.created}</time></p>
+            <p>{t('文件校验和与内容检查通过。','Checksum and content checks passed.')}</p>
+            <table className="legacy-backup-analysis"><caption>{t('备份中的记录数','Rows in the backup')}</caption><tbody>
+              {Object.entries(result.counts).map(([key,count])=><tr key={key}><th scope="row">{labels[key]}</th><td>{count}</td></tr>)}
+              <tr><th scope="row">{t('设置项','Settings entries')}</th><td>{result.settings}</td></tr>
+              <tr><th scope="row">{t('图片项','Image entries')}</th><td>{result.images}</td></tr>
+              <tr><th scope="row">{t('图片字节数','Image bytes')}</th><td>{result.bytes.toLocaleString()}</td></tr>
+              <tr><th scope="row">{t('设置预设','Setting presets')}</th><td>{result.presets}</td></tr>
+              <tr><th scope="row">{t('头像','Avatars')}</th><td>{result.resources.avatars}</td></tr>
+              <tr><th scope="row">{t('背景显示图','Background display images')}</th><td>{result.resources.backgrounds}</td></tr>
+              <tr><th scope="row">{t('背景原图','Background originals')}</th><td>{result.resources.originals}</td></tr>
+              <tr><th scope="row">{t('背景缩略图','Background thumbnails')}</th><td>{result.resources.thumbnails}</td></tr>
+              <tr><th scope="row">{t('森林账目记录','Forest ledger entries')}</th><td>{result.forest.entries}</td></tr>
+              <tr><th scope="row">{t('森林待领记录','Pending forest rewards')}</th><td>{result.forest.pending}</td></tr>
+            </tbody></table>
+            <p>{t('恢复会替换当前任务、历史与统计来源、森林账目、设置和图片。备份中的计时会话不会自动继续。','Restoring replaces current tasks, history and statistics inputs, forest accounts, settings and images. Timers from the backup will not resume automatically.')}</p>
+            <p>{t('覆盖前会发起下载当前数据的未加密 V3 安全备份。请妥善保存，并确认它可读取后再继续。','Before replacement, the app starts an unencrypted V3 safety backup download. Store it securely and confirm it is readable before continuing.')}</p>
+          </section>}
+        </div>
+      </div>
       <footer><button type="button" disabled={restoring} onClick={callback}>{exporting&&busy?text.cancel:text.close}</button>
         {busy&&!exporting&&!restoring&&<button type="button" onClick={()=>cancelCheck(true)}>{t('取消检查','Cancel inspection')}</button>}
         {preview?<button type="button" className="primary" disabled={busy||blocked} onClick={()=>void restore(callback)}>{t('替换数据并恢复 V3','Replace data and restore V3')}</button>:
