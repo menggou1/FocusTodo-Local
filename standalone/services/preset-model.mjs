@@ -38,23 +38,35 @@ export function presetFieldValid(field,value) {
         return true;
     } catch { return false; }
 }
-export function parsePresets(raw) {
-    if (raw===null||raw===undefined) return [];
+function validValues(values, allowed) {
+    return record(values)&&Object.keys(values).length&&
+        Object.entries(values).every(([field,value])=>allowed.has(field)&&presetFieldValid(field,value));
+}
+const allFields=new Set(Object.values(presetFields).flat());
+export function parsePresetLibrary(raw) {
+    if (raw===null||raw===undefined) return {version:2,items:[],defaults:null,activeId:''};
     invariant(typeof raw==='string'&&raw.length<=65536,'Invalid preset library','preset-content');
     const parsed=readLegacyJson(raw,{strict:true}).data;
-    invariant(exact(parsed,['version','items'])&&parsed.version===1&&Array.isArray(parsed.items)&&parsed.items.length<=presetLimit,
-        'Invalid preset library','preset-content');
+    const legacy=parsed?.version===1&&exact(parsed,['version','items']);
+    invariant((legacy||parsed?.version===2&&exact(parsed,['version','items','defaults','activeId']))&&
+        Array.isArray(parsed.items)&&parsed.items.length<=presetLimit,'Invalid preset library','preset-content');
     const ids=new Set();
     for(const item of parsed.items){
         invariant(exact(item,['id','name','categories','values'])&&typeof item.id==='string'&&/^[A-Za-z0-9_-]{1,100}$/.test(item.id)&&
             !ids.has(item.id)&&presetName(item.name)===item.name&&record(item.values)&&Object.keys(item.values).length,
             'Invalid preset item','preset-content');
         const allowed=new Set(presetCategoryFields(item.categories));
-        invariant(Object.entries(item.values).every(([field,value])=>allowed.has(field)&&presetFieldValid(field,value)),
-            'Invalid preset settings','preset-content');
+        invariant(validValues(item.values,allowed),'Invalid preset settings','preset-content');
         ids.add(item.id);
     }
-    return parsed.items;
+    if(legacy)return {version:2,items:parsed.items,defaults:null,activeId:''};
+    invariant((parsed.activeId===''||parsed.activeId===null||ids.has(parsed.activeId))&&
+        (validValues(parsed.defaults,allFields)||parsed.activeId===''&&parsed.defaults===null),
+        'Invalid preset identity or default snapshot','preset-content');
+    return parsed;
+}
+export function parsePresets(raw) {
+    return parsePresetLibrary(raw).items;
 }
 
 export const activeThemeKey='lexible-active-custom-theme';

@@ -307,9 +307,6 @@
 .legacy-recovery-summary code,.legacy-backup-restore .legacy-backup-error{overflow-wrap:anywhere}
 
 .settings-presets h2{font-size:16px;margin:0 0 10px}
-.settings-presets ul{display:grid;gap:8px;list-style:none;padding:0;margin:14px 0}
-.settings-presets li{display:grid;gap:4px;border:1px solid var(--workspace-line);border-radius:8px;padding:9px 12px;overflow-wrap:anywhere}
-.settings-presets small{color:var(--workspace-text)}
 .preset-actions{display:flex;flex-wrap:wrap;gap:6px}
 .settings-presets button{border:1px solid var(--workspace-line);background:var(--workspace-panel);color:var(--workspace-text);border-radius:6px;padding:5px 9px}
 .settings-presets button:disabled,.preset-dialog button:disabled{opacity:.55}
@@ -324,8 +321,6 @@
 .preset-dialog .preset-categories label{justify-content:flex-start;align-items:center;gap:4px;min-height:27px;border:0}
 .preset-dialog .preset-categories input{width:auto;height:auto}
 .preset-item-title{overflow-wrap:anywhere;font-weight:600}
-.preset-dialog .legacy-backup-analysis th,.preset-dialog .legacy-backup-analysis td{width:auto;overflow-wrap:anywhere;white-space:normal}
-:root[data-theme=dark] .legacy-settings>nav>button[data-settings-tab=presets]>img{content:url('../../public/img/setting-projects-dark.png')}
 @media(max-width:620px){
   .legacy-settings[data-tab=presets]{flex-direction:column;min-height:0;height:min(550px,calc(100dvh - 50px))}
   .legacy-settings[data-tab=presets]>nav{width:auto;min-width:0;flex:none;display:flex;flex-wrap:wrap;margin:8px 12px;gap:4px}
@@ -352,3 +347,28 @@
 .legacy-account-row>.legacy-account-backup-actions{flex:1;min-width:0;align-items:flex-start;flex-direction:column;gap:4px}
 .legacy-account-backup-actions>.legacy-account-actions{display:flex;flex-wrap:wrap}
 .legacy-account-backup-actions small{line-height:1.35}
+
+.legacy-settings>nav>button>.preset-settings-icon{width:20px;height:20px;margin:0 6px 0 8px;flex:none}
+.legacy-settings[data-tab=presets]:has(.settings-presets) .legacy-settings-content{overflow:hidden}
+.settings-presets{display:flex;flex-direction:column;height:100%;min-height:0}
+.settings-presets>h2,.preset-page-picker,.preset-page-actions{flex:none}
+.preset-page-picker{padding:2px 2px 8px}
+.preset-page-picker .legacy-settings-select{display:block;width:min(100%,280px)}
+.preset-page-picker select{appearance:none;padding:0 30px 0 10px;border:1px solid var(--workspace-line);border-radius:6px;color:var(--workspace-text);background:var(--workspace-panel) url('../../public/img/dropdown-indicator.png') no-repeat right 6px center/20px;text-overflow:ellipsis}
+.preset-page-picker select:focus-visible,.preset-page-body:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
+.preset-page-scroll{display:flex;flex-direction:column;min-height:0;flex:1;position:relative}
+.preset-page-body{overflow:auto;overscroll-behavior:contain;padding-inline-end:12px;font-size:13px}
+.preset-page-body>p,.preset-review>p{margin:8px 0}
+.preset-review>h3{font-size:15px;margin:14px 0 8px;overflow-wrap:anywhere}
+.preset-review .preset-categories{display:flex;flex-wrap:wrap;gap:8px;padding:6px 8px;border:1px solid var(--workspace-line);border-radius:6px}
+.preset-review .preset-categories label{white-space:nowrap}
+.preset-review table{width:100%;table-layout:fixed;border-collapse:collapse}
+.preset-review caption{text-align:left}
+.preset-review th,.preset-review td{text-align:start;padding:5px 4px;border-bottom:1px solid var(--workspace-line);overflow-wrap:anywhere}
+.preset-review th:first-child{width:44%}
+.preset-review input[role=switch]{transform:none;cursor:default}
+.preset-page-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px;padding-top:8px;border-top:1px solid var(--workspace-line)}
+.preset-page-actions button.primary{background:var(--workspace-accent);color:white;border-color:var(--workspace-accent)}
+@media(max-width:620px){
+ .legacy-settings>nav>button>.preset-settings-icon{width:15px;height:15px;margin:0}
+}

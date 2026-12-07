@@ -1,19 +1,20 @@
-import {presetRawKeys} from './preset-model.mjs';
+import {parsePresetLibrary,presetKey,presetRawKeys} from './preset-model.mjs';
 import {invariant} from './errors.mjs';
 
 export const presetJournalKey='FocusTodo.presetApplyJournal';
-const settings=new Set(presetRawKeys);
+const settings=new Set([...presetRawKeys,presetKey]);
 const owns=(record,key)=>Object.hasOwn(record,key);
 
 function readJournal(raw) {
     if (raw===null) return null;
-    invariant(raw.length<=16384,'Invalid preset recovery log','preset-recovery');
+    invariant(raw.length<=400000,'Invalid preset recovery log','preset-recovery');
     const log=JSON.parse(raw);
     const valid=record=>record&&typeof record==='object'&&!Array.isArray(record)&&Object.entries(record).every(([key,value])=>
-        settings.has(key)&&(value===null||typeof value==='string'&&value.length<=256));
+        settings.has(key)&&(value===null||typeof value==='string'&&value.length<=(key===presetKey?65536:256)));
     invariant(log?.version===1&&valid(log.before)&&valid(log.target)&&
         Object.keys(log.before).length===Object.keys(log.target).length&&Object.keys(log.before).every(key=>owns(log.target,key)),
         'Invalid preset recovery log','preset-recovery');
+    for(const values of [log.before,log.target])if(owns(values,presetKey))parsePresetLibrary(values[presetKey]);
     return log;
 }
 

@@ -134,10 +134,12 @@ export interface CoreServices {
         subscribe(listener: () => void): () => void;
         getSnapshot(): string | null;
         list():readonly SettingPreset[];
+        activeId():string | null;
+        save(id:string,expected:string):Promise<void>;
         create(name:string,categories:PresetCategory[]):Promise<void>;
         rename(id:string,name:string,expected:string):Promise<void>;
         copy(id:string,name:string):Promise<void>;
-        remove(id:string,expected:string):Promise<void>;
+        remove(id:string,expected:string,expectedActive?:string|null):Promise<void>;
         prepareApply(id:string,categories:PresetCategory[]):Promise<{
             readonly changes:readonly {field:string;from:PresetValue;to:PresetValue}[];
             apply():Promise<void>;

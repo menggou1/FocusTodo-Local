@@ -123,3 +123,97 @@ test('V3 restores the preset library; V2 compatibility omits it and reset safety
     await (await app.backupV3.prepareRestore(older)).restore();
     assert.equal(storage.getItem(presetKey),null);
 });
+
+test('Default follows effective settings, identity changes only on confirmation, and active removal keeps settings',async t=>{
+    const h=await create(),{app,storage}=h;t.after(h.dispose);
+    assert.equal(app.presets.activeId(),'');
+    assert.equal(storage.getItem(presetKey),null);
+    await app.settings.set('workInterval',1800);
+    await app.presets.create('Manual',['timer']);
+    const [preset]=app.presets.list();
+    assert.equal(app.presets.activeId(),'');
+    const confirm=await app.presets.prepareApply(preset.id,['timer']);
+    assert.deepEqual(confirm.changes,[]);
+    assert.equal(app.presets.activeId(),'');
+    await confirm.apply();
+    assert.equal(app.presets.activeId(),preset.id);
+    assert.equal(JSON.parse(storage.getItem(presetKey)).defaults.workInterval,1800);
+    await app.settings.set('workInterval',2100);
+    assert.equal(app.presets.list()[0].values.workInterval,1800);
+    await app.presets.save(preset.id,JSON.stringify(preset));
+    assert.equal(app.presets.list()[0].values.workInterval,2100);
+    await assert.rejects(app.presets.remove(preset.id,preset.name,''),{code:'preset-stale'});
+    await app.presets.remove(preset.id,preset.name,preset.id);
+    assert.equal(app.presets.activeId(),null);
+    assert.equal(app.settings.getSnapshot().workInterval,2100);
+    const back=await app.presets.prepareApply('',['timer']);
+    assert.deepEqual(back.changes,[{field:'workInterval',from:2100,to:1800}]);
+    await back.apply();
+    assert.equal(app.presets.activeId(),'');
+    assert.equal(app.settings.getSnapshot().workInterval,1800);
+    await assert.rejects(app.presets.create('Default',['timer']),{code:'preset-name'});
+    await assert.rejects(app.presets.remove('','Default'),{code:'preset-stale'});
+});
+
+test('identity write failures roll back the settings and preserve v1 libraries across V3 upgrade',async t=>{
+    let inject=false;
+    const h=await create({application:{fault(point,{key}={}){
+        if(inject&&point==='preset-setting-written'&&key===presetKey)throw Error('identity write failed');
+    }}});
+    const {app,storage}=h;t.after(h.dispose);
+    const old={version:1,items:[{id:'old-settings',name:'Old preset',categories:['timer'],values:{workInterval:2100}}]};
+    storage.setItem(presetKey,JSON.stringify(old));app.presets.refresh();
+    assert.equal(app.presets.activeId(),'');
+    assert.deepEqual(app.presets.list(),old.items);
+    const prior=await app.backupV3.export();
+    await app.settings.set('workInterval',1500);
+    const preview=await app.presets.prepareApply('old-settings',['timer']);
+    inject=true;
+    await assert.rejects(preview.apply(),/identity write failed/);
+    assert.equal(storage.getItem(presetKey),JSON.stringify(old));
+    assert.equal(app.settings.getSnapshot().workInterval,1500);
+    assert.equal(app.presets.activeId(),'');
+    inject=false;
+    await preview.apply();
+    const current=await app.backupV3.export();
+    const receiver=await create();t.after(receiver.dispose);
+    await (await receiver.app.backupV3.prepareRestore(current)).restore();
+    assert.equal(receiver.app.presets.activeId(),'old-settings');
+    assert.equal(receiver.app.settings.getSnapshot().workInterval,2100);
+    await (await receiver.app.backupV3.prepareRestore(prior)).restore();
+    assert.equal(receiver.app.presets.activeId(),'');
+    assert.deepEqual(receiver.app.presets.list(),old.items);
+});
+
+test('legacy V1 and gzipped V2 without identity adopt effective settings as Default',async t=>{
+    const {gzipSync}=require('node:zlib');
+    const {app,storage,dispose}=await create();t.after(dispose);
+    const original=(await app.backup.export({format:'json'})).data;
+    for(const version of [1,2]){
+        const data=structuredClone(original);
+        data.meta.exportVersion=version;
+        delete data.localStorage[presetKey];
+        data.localStorage.WorkInterval=String(1500+version*300);
+        const json=JSON.stringify(data);
+        await app.backup.restoreImport(new Blob([version===1?json:gzipSync(json)]));
+        assert.equal(app.presets.activeId(),'');
+        assert.equal(app.settings.getSnapshot().workInterval,1500+version*300);
+        assert.equal(storage.getItem(presetKey),null);
+    }
+});
+
+test('applying a different preset keeps an existing paused timer configuration',async t=>{
+    const {app,dispose}=await create();t.after(dispose);
+    await app.settings.set('workInterval',2100);
+    await app.presets.create('Different configuration',['timer']);
+    const [item]=app.presets.list();
+    await app.settings.set('workInterval',1500);
+    await app.timer.command({type:'start',config:app.settings.timerConfig()});
+    const started=await app.repository.session();
+    await app.timer.command({type:'pause',expectedSession:started.sessionId});
+    const paused=await app.repository.session();
+    assert.equal(paused.state,'pause');
+    await (await app.presets.prepareApply(item.id,['timer'])).apply();
+    assert.deepEqual(await app.repository.session(),paused);
+    assert.equal(app.settings.getSnapshot().workInterval,2100);
+});

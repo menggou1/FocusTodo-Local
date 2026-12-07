@@ -61,6 +61,12 @@ test('V3 checks structurally valid checksummed payloads and rejects unknown sett
         value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({version:1,items:[
             {id:'invalid',name:'Wrong',categories:['appearance'],values:{theme:'custom_payload'}},
         ]}); },
+        value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({
+            version:2, items:[], defaults:{workInterval:1500}, activeId:'does-not-exist',
+        }); },
+        value => { value.localStorage['FocusTodo.settingPresets'] = JSON.stringify({
+            version:2, items:[], defaults:{theme:'custom_reference'}, activeId:null,
+        }); },
         value => { value.localStorage.UnreviewedSetting = 'unexpected'; },
         value => { value.localStorage.Theme = 'custom_missing'; },
         value => { value.localStorage.Portrait = 'data:image/png;base64,not-base64!'; },
