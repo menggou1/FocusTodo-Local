@@ -4,7 +4,7 @@ import { rowMotionTiming, type DragHandoff } from './useRowMotion';
 /** Legacy-style floating row and live hover projection, without browser text drag. */
 export function useRowDrag<T>({start,move,end,cancel}:{
   start(value:T):void;
-  move(value:T,x:number,y:number):void;
+  move(value:T,x:number,y:number,preview:HTMLElement):void;
   end(value:T,x:number,y:number,handoff:DragHandoff):void;
   cancel(value:T,handoff:DragHandoff):void;
 }) {
@@ -38,7 +38,7 @@ export function useRowDrag<T>({start,move,end,cancel}:{
         const y = target.top + (target.height - rect.height) / 2 - rect.top;
         const transform = preview.style.transform;
         const animation = preview.animate([
-          { transform, opacity: 1 },
+          { transform, opacity: Number(getComputedStyle(preview).opacity) },
           { transform: `${transform} translate(${x}px,${y}px)`, opacity: 0 },
         ], rowMotionTiming);
         animation.onfinish = animation.oncancel = remove;
@@ -58,13 +58,13 @@ export function useRowDrag<T>({start,move,end,cancel}:{
         document.documentElement.classList.add('workspace-row-dragging');latest.current.start(value);
       }
       ghost!.style.transform=`translate(${e.clientX-x}px,${e.clientY-y}px)`;
-      latest.current.move(value,e.clientX,e.clientY);
+      latest.current.move(value,e.clientX,e.clientY,ghost);
       const scroll=document.elementFromPoint(e.clientX,e.clientY)?.closest<HTMLElement>('.workspace-projects,.workspace-task-scroll,.legacy-widget-editor');
       if(scroll){const r=scroll.getBoundingClientRect();if(e.clientY<r.top+30)scroll.scrollTop-=12;else if(e.clientY>r.bottom-30)scroll.scrollTop+=12}
     };
     const suppress=(e:MouseEvent)=>{e.preventDefault();e.stopPropagation()};
     const finish=(e:globalThis.PointerEvent)=>{if(e.pointerId!==pointerId)return;clear();if(!ghost)return;e.preventDefault();window.addEventListener('click',suppress,{capture:true,once:true});setTimeout(()=>window.removeEventListener('click',suppress,true),0);latest.current.end(value,e.clientX,e.clientY,handoff())};
-    const abort=()=>{clear();if(ghost)latest.current.cancel(value,handoff())};
+    const abort=()=>{clear();if(ghost){delete ghost.dataset.sidebarTarget;latest.current.cancel(value,handoff())}};
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();abort()}};
     cleanup.current=()=>{clear();ghost?.remove()};window.addEventListener('pointermove',moving,{passive:false});window.addEventListener('pointerup',finish);window.addEventListener('pointercancel',abort);window.addEventListener('keydown',key,true);window.addEventListener('blur',abort);
   };

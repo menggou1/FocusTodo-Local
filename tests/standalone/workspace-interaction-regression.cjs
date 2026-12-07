@@ -148,6 +148,7 @@ async function dragAndMotion({ page }, { rows, task }) {
             { id: 'math', name: '数学', parentId: 'exam', type: 1000, orderingRule: 3, state: 0, order: 20 },
             { id: 'english', name: '英语', parentId: 'exam', type: 1000, orderingRule: 3, state: 0, order: 30 },
             { id: 'id-deadline-upcoming', state: 0 },
+            { id: 'id-deadline-last7days', state: 0 },
         ],
         Task: [
             taskFixture('Math first', 'math', 10, end('2026-11-20')),
@@ -161,7 +162,7 @@ async function dragAndMotion({ page }, { rows, task }) {
     const original = await saved();
     await startDrag(page, first);
     await list(page, 'math').and(page.locator('[data-task-drop=available]')).waitFor();
-    for (const id of ['math', 'english', 'id-deadline-today', 'id-task-tasks']) {
+    for (const id of ['math', 'english', 'id-deadline-today', 'id-deadline-tomorrow', 'id-deadline-week', 'id-deadline-last7days', 'id-task-tasks']) {
         assert.equal(await list(page, id).getAttribute('data-task-drop'), 'available');
     }
     for (const id of ['exam', 'id-deadline-upcoming', 'id-task-schedule']) {
@@ -220,6 +221,14 @@ async function dragAndMotion({ page }, { rows, task }) {
     await list(page, 'id-deadline-today').and(page.locator('[data-task-drop=over]')).waitFor();
     assert.equal(await list(page, 'id-deadline-today').getAttribute('data-task-drop'), 'over');
     assert.equal(await nav(page, 'id-deadline-today').evaluate(button => getComputedStyle(button).outlineStyle), 'solid');
+    const opacity = () => page.locator('.workspace-drag-preview').evaluate(ghost => Number(getComputedStyle(ghost).opacity));
+    assert.equal(await opacity(), .42);
+    await hoverDrop(page, list(page, 'exam'));
+    await list(page, 'id-deadline-today').and(page.locator('[data-task-drop=available]')).waitFor();
+    assert.equal(await opacity(), 1);
+    await hoverDrop(page, list(page, 'id-deadline-week'));
+    await list(page, 'id-deadline-week').and(page.locator('[data-task-drop=over]')).waitFor();
+    assert.equal(await opacity(), .42);
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await settled(page);
@@ -265,13 +274,37 @@ async function dragAndMotion({ page }, { rows, task }) {
     await settled(page);
     const [exit] = await page.evaluate(() => window.workspaceAnimations.filter(entry => entry.id === 'exit'));
     assert.deepEqual(exit.timing, { duration: 180, easing: 'ease-out' });
-    assert.deepEqual(exit.keyframes.map(frame => frame.opacity), [1, 0]);
+    assert.deepEqual(exit.keyframes.map(frame => frame.opacity), [.42, 0]);
     assert.match(exit.keyframes[1].transform, /translate\(-[\d.]+px,[-\d.]+px\)$/);
     assert.deepEqual((await saved()).find(row => row.id === 'Math second'), {
         ...beforeFailure.find(row => row.id === 'Math second'), projectId: 'english',
     });
     await nav(page, 'english').click();
     await second.waitFor();
+
+    const originalSecond = (await saved()).find(row => row.id === 'Math second');
+    const dates = [['id-deadline-tomorrow', '2026-11-21'], ['id-deadline-week', '2026-11-22'], ['id-deadline-last7days', '2026-11-27']];
+    for (const [target, date] of dates) {
+        await startDrag(page, second);
+        await hoverDrop(page, list(page, target));
+        await list(page, target).and(page.locator('[data-task-drop=over]')).waitFor();
+        assert.equal(await opacity(), .42);
+        await page.mouse.up();
+        await settled(page);
+        assert.deepEqual((await saved()).find(row => row.id === originalSecond.id), {
+            ...originalSecond, deadline: end(date),
+        });
+    }
+    const beforeOutside = await saved();
+    await startDrag(page, second);
+    await hoverDrop(page, list(page, 'id-deadline-last7days'));
+    await list(page, 'id-deadline-last7days').and(page.locator('[data-task-drop=over]')).waitFor();
+    await hoverDrop(page, page.locator('.workspace-profile'));
+    await list(page, 'id-deadline-last7days').and(page.locator('[data-task-drop=available]')).waitFor();
+    assert.equal(await opacity(), 1);
+    await page.mouse.up();
+    await settled(page);
+    assert.deepEqual(await saved(), beforeOutside, 'Releasing away from any target preserves the task');
 
     await nav(page, 'exam').click();
     const header = page.locator('[data-sort-group=english] h2');

@@ -11,7 +11,7 @@ import { useRowMotion, type DragHandoff } from './workspace/useRowMotion';
 import { taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskDropKind } from '../domain/task-edits.mjs';
 import { ProfileMenu } from './workspace/ProfileMenu';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import type { ApplicationServices } from '../app/contracts';
 import type { Entity } from '../services/core.mjs';
 import { workspaceText } from '../shared/workspace';
@@ -43,6 +43,12 @@ type View = SidebarView;
 type TaskMove = { from: string; to: string; after: boolean; rows: Entity[]; orders: Map<string, number> };
 type TaskDrag = { row: Entity; rows: Entity[]; sortGroup: string | null; viewKey: string };
 const searchGrouping = { id: 'id-task-search', type: 7002, orderingRule: 0 };
+function TaskSummaryItem({ value, label }: { value: ReactNode; label: string }) {
+  return <div className="workspace-summary-item">
+    <div className="workspace-summary-value">{value}</div>
+    <div className="workspace-summary-title">{label}</div>
+  </div>;
+}
 export function App({ services }: { services: ApplicationServices }) {
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const text = workspaceText(services.language.locale);
@@ -322,7 +328,7 @@ function Workspace() {
   function sidebarDropTarget(hit: Element | null, task: Entity) {
     const item = hit?.closest<HTMLElement>('.workspace-sidebar .sidebar-item');
     const project = projects.find(row => row.id === item?.dataset.projectId);
-    return item && project && canDropTask(task,project) ? { item, project } : null;
+    return !blocked && item && project && canDropTask(task,project) ? { item, project } : null;
   }
 
   const moveToTrash=(task:Entity)=>queue(()=>services.business.command({type:'trashTask',id:task.id,expected:task}));
@@ -366,10 +372,13 @@ function Workspace() {
 
   const pointerTaskDrag = useRowDrag<TaskDrag>({
     start(source) { setDragSource(source); setDragId(source.row.id); },
-    move(source, x, y) {
-      if (source.viewKey !== dragViewKey) { clearTaskDrag(); return; }
+    move(source, x, y, preview) {
+      const currentView = source.viewKey === dragViewKey;
       const point = document.elementFromPoint(x, y);
-      setSidebarTarget(sidebarDropTarget(point,source.row)?.project.id || '');
+      const target = currentView ? sidebarDropTarget(point,source.row) : null;
+      preview.toggleAttribute('data-sidebar-target', !!target);
+      if (!currentView) { clearTaskDrag(); return; }
+      setSidebarTarget(target?.project.id || '');
       const group = point?.closest<HTMLElement>('.workspace-task-group');
       const otherList = folderOrder && source.sortGroup !== null && group?.dataset.sortGroup && group.dataset.sortGroup !== source.sortGroup;
       setBlockedGroup(otherList ? group.dataset.sortGroup! : '');
@@ -537,10 +546,16 @@ function Workspace() {
               <div className="legacy-sort-menu" role="menu" aria-label={text.sort}>{sortOptions(project).map(option=><button key={option.value} type="button" role="menuitemradio" aria-checked={number(project.orderingRule)===option.value} onClick={()=>{setSortOpen(false);void run(()=>services.business.command({type:'updateProject',id:project.id,changes:{orderingRule:option.value},expected:expected(project,['orderingRule'])}))}}><span>{option.label}</span>{number(project.orderingRule)===option.value&&<i className="legacy-sort-check" />}</button>)}</div>
             </>}
           </div>}</div>
-          {trashView?<div className="workspace-summary"><div className="workspace-summary-item">
-            <div className="workspace-summary-value"><span className="workspace-summary-number" data-testid="trash-total">{active.length}</span></div>
-            <div className="workspace-summary-title">{text.trashTotal}</div>
-          </div></div>:!searching && <div className="workspace-summary"><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(estimatedSeconds)}</div><div className="workspace-summary-title">{text.estimatedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}</div></div>{!summaryPresetOnly&&<><div className="workspace-summary-item"><div className="workspace-summary-value">{duration(spentSeconds)}</div><div className="workspace-summary-title">{text.elapsedTime}</div></div><div className="workspace-summary-item"><div className="workspace-summary-value"><span className="workspace-summary-number" data-testid="completed-total">{completedCount}</span></div><div className="workspace-summary-title">{services.language.locale.startsWith('zh')?'已完成任务':'Completed Tasks'}</div></div></>}</div>}
+          {!searching && <div className="workspace-summary" data-trash-summary={trashView||undefined}>
+            {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length}</span>} label={text.trashTotal}/> : <>
+              <TaskSummaryItem value={duration(estimatedSeconds)} label={text.estimatedTime}/>
+              <TaskSummaryItem value={<span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span>} label={services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}/>
+              {!summaryPresetOnly&&<>
+                <TaskSummaryItem value={duration(spentSeconds)} label={text.elapsedTime}/>
+                <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="completed-total">{completedCount}</span>} label={services.language.locale.startsWith('zh')?'已完成任务':'Completed Tasks'}/>
+              </>}
+            </>}
+          </div>}
           {!completedView && !trashView && view.kind !== 'search' && <form key={project?.id} className="workspace-add-task" data-empty={!visibleActive.length&&!finished.length} onSubmit={async event => {
             event.preventDefault();
             const title = name.trim();

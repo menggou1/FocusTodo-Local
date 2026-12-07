@@ -123,7 +123,7 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
   .workspace-layout[data-trash=true] .workspace-sidebar{flex-basis:145px;width:145px;min-width:0}
   .workspace-layout[data-trash=true] .workspace-nav-estimate{display:none}
   .workspace-layout[data-trash=true] .workspace-sidebar>footer button:first-child{font-size:0}
-  .workspace-layout[data-trash=true] .workspace-summary-item{flex:0 1 120px;max-width:100%}
+  .workspace-summary[data-trash-summary]>.workspace-summary-item{min-width:max-content}
 }
 
 .trash-selection-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 12px 4px;color:var(--workspace-muted);font-size:13px}

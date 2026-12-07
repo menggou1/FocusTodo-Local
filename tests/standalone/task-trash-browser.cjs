@@ -805,6 +805,77 @@ async function deletionInspection(browser,origin,url,locale,colorScheme,width){
     }finally{await h.context.close()}
 }
 
+async function headerParity(browser,origin,url,locale,colorScheme,width){
+    const h=await contextFor(browser,origin,{locale,colorScheme,viewport:{width,height:800}});
+    const {page}=h,zh=locale.startsWith('zh'),listName=zh?'对照清单':'Reference list',trash=zh?'回收站':'Trash';
+    const bar=page.locator('main .workspace-summary'),item=bar.locator('.workspace-summary-item').first();
+    const metrics=()=>item.evaluate(el=>{
+        const summary=el.parentElement;
+        const heading=summary.previousElementSibling;
+        const value=el.querySelector('.workspace-summary-value');
+        const number=value.querySelector('.workspace-summary-number');
+        const label=el.querySelector('.workspace-summary-title');
+        const box=node=>node.getBoundingClientRect();
+        return {
+            headingGap:box(summary).top-box(heading).bottom,
+            barInset:box(el).left-box(summary).left,
+            barHeight:box(summary).height,
+            barBackground:getComputedStyle(summary).backgroundColor,
+            barMargin:getComputedStyle(summary).marginBottom,
+            valueY:box(value).top-box(summary).top,
+            valueHeight:box(value).height,
+            labelY:box(label).top-box(summary).top,
+            numberFont:getComputedStyle(number).font,
+            labelFont:getComputedStyle(label).font,
+            numberColor:getComputedStyle(number).color,
+            labelColor:getComputedStyle(label).color,
+        };
+    });
+    const shot=name=>page.screenshot({path:path.join(evidence,'trash-header-'+colorScheme+'-'+width+'-'+name+'.png'),animations:'disabled'});
+    async function populate(count){
+        await page.evaluate(({count,listName})=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open('PomodoroDB6',3);
+            open.onerror=()=>reject(open.error);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction(['Project','Task'],'readwrite');
+                tx.objectStore('Project').put({id:'header-reference-list',type:1000,state:0,order:1000,name:listName,parentId:'',color:'4670F6'});
+                const tasks=tx.objectStore('Task');
+                for(let i=0;i<count;i++)tasks.put({id:'header-deleted-'+i,projectId:'header-reference-list',name:'Example '+i,state:-1,isFinished:false});
+                tx.oncomplete=()=>{db.close();resolve()};
+                tx.onabort=()=>{db.close();reject(tx.error)};
+            };
+        }),{count,listName});
+        await page.reload();await ready(page);
+    }
+    try{
+        await page.goto(url);await ready(page);await populate(0);
+        await select(page,listName);
+        await page.evaluate(()=>document.fonts.ready);
+        const ordinary=await metrics();
+        assert.equal(await bar.locator('.workspace-summary-item').count(),4);
+        assert(await page.locator('main .workspace-add-task input').isVisible());
+        // The ordinary workspace keeps its legacy minimum width. Reveal its first metric for the narrow reference shot.
+        if(width===375)await item.evaluate(el=>el.scrollIntoView({block:'nearest',inline:'center'}));
+        await shot('ordinary');
+        for(const count of [0,128]){
+            if(count)await populate(count);
+            await select(page,trash);
+            const total=page.getByTestId('trash-total');
+            await total.getByText(String(count),{exact:true}).waitFor();
+            assert.equal(await bar.locator('.workspace-summary-item').count(),1);
+            assert.equal(await page.locator('main .workspace-add-task').count(),0);
+            assert.deepEqual(await metrics(),ordinary);
+            const label=item.locator('.workspace-summary-title');
+            assert(await label.evaluate(el=>el.scrollWidth<=el.clientWidth));
+            const bounds=await total.boundingBox();
+            assert(bounds.x>=0&&bounds.x+bounds.width<=width);
+            await shot(String(count));
+        }
+        assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
+        console.log('PASS production Trash header '+locale+' '+colorScheme+' '+width+': shared bar metrics, zero and 128 tasks, no composer');
+    }finally{await h.context.close()}
+}
+
 (async()=>{
     fs.mkdirSync(evidence,{recursive:true});
     const server=createAppServer({basePath:'/FocusTodo-Local/'});
@@ -813,8 +884,15 @@ async function deletionInspection(browser,origin,url,locale,colorScheme,width){
     try{
         const browser=await launch('chromium');
         try{
+            if(process.env.FOCUS_TRASH_HEADER_ONLY){
+                await headerParity(browser,origin,url,'en','light',1280);
+                await headerParity(browser,origin,url,'zh-CN','dark',375);
+                return;
+            }
             if(!process.env.FOCUS_TRASH_INSPECT_ONLY&&!process.env.FOCUS_TRASH_BATCH_ONLY){
                 if(!process.env.FOCUS_TRASH_PICKER_ONLY){
+                    await headerParity(browser,origin,url,'en','light',1280);
+                    await headerParity(browser,origin,url,'zh-CN','dark',375);
                     await ordinaryDeletion(browser,origin,url);
                     await desktop(browser,origin,url);
                     await narrow(browser,origin,url,'en','light');

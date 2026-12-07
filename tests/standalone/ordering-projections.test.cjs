@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const { createApplication } = require('./core-helpers.cjs');
 
 test('completed chart keeps independent task and custom-list ordering domains', async () => {
@@ -125,6 +126,32 @@ test('a sidebar drop applies the target meaning, while reorder is atomic within 
     const someday = await drop('id-deadline-someday');
     assert.deepEqual([someday.projectId, someday.deadline, someday.rCycle, someday.rFirstDeadline, someday.rUnit], ['english', 0, 0, 0, '']);
     assert.equal((await drop('id-task-tasks')).projectId, 'id-task-tasks');
+});
+
+test('sidebar deadlines include local Sunday itself, roll over years and months, and follow calendar dates across DST', () => {
+    const moduleUrl = require('node:url').pathToFileURL(require.resolve('../../standalone/domain/task-edits.mjs')).href;
+    execFileSync(process.execPath, ['--input-type=module', '-e', `
+        import assert from 'node:assert/strict';
+        import { sidebarTaskChanges } from ${JSON.stringify(moduleUrl)};
+        const task = { deadline: 1, rCycle: 1, rFirstDeadline: 1, name: 'Preserve me', projectId: 'original' };
+        const cases = [
+            [4007, '2026-11-01T23:00:00-05:00', '2026-11-01T23:59:59.999-05:00'],
+            [4007, '2026-12-31T21:00:00-05:00', '2027-01-03T23:59:59.999-05:00'],
+            [4007, '2026-03-07T23:00:00-05:00', '2026-03-08T23:59:59.999-04:00'],
+            [4004, '2026-12-31T21:00:00-05:00', '2027-01-07T23:59:59.999-05:00'],
+            [4004, '2026-04-27T21:00:00-04:00', '2026-05-04T23:59:59.999-04:00'],
+            [4004, '2026-03-07T23:30:00-05:00', '2026-03-14T23:59:59.999-04:00'],
+            [4004, '2026-10-31T00:30:00-04:00', '2026-11-07T23:59:59.999-05:00'],
+            [4000, '2026-03-08T01:30:00-05:00', '2026-03-08T23:59:59.999-04:00'],
+            [4001, '2026-12-31T21:00:00-05:00', '2027-01-01T23:59:59.999-05:00'],
+        ];
+        for (const [type, now, expected] of cases) {
+            const deadline = Date.parse(expected);
+            assert.deepEqual(sidebarTaskChanges(task, { type, state: 0 }, Date.parse(now)),
+                { deadline, rFirstDeadline: deadline }, now);
+            assert.equal(sidebarTaskChanges(task, { type, state: 1 }, Date.parse(now)), null);
+        }
+    `], { env: { ...process.env, TZ: 'America/New_York' }, stdio: 'pipe' });
 });
 
 test('queued reordering awaits the published snapshot when another refresh supersedes the commit read', async t => {
