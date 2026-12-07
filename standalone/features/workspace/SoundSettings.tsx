@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Dialog } from './Dialog';
 import { useWorkspace } from './Context';
 import { usePreferenceChanges } from './usePreferenceChanges';
+import { settingRangeFraction, settingRangeThumbRadius } from './SettingRange';
 
 
 const settingsSelectWidth=200;
@@ -154,14 +155,12 @@ function VolumeControl({field,value,save,disabled}:{field:'ringtoneVolume'|'whit
     };
   },[disabled,value,audio]);
   const move=(event:ReactPointerEvent<HTMLInputElement>)=>{
-    // The native thumb is 10px wide. Its center travels inside the track ends.
-    const {left,width}=event.currentTarget.getBoundingClientRect();
-    const percent=Math.min(100,Math.max(0,(event.clientX-left-5)/Math.max(1,width-10)*100));
+    const percent=settingRangeFraction(event.currentTarget,event.clientX)*100;
     update(Number(percent.toFixed(6)));
   };
   return <label className="legacy-sound-row"><span>{legacy('alm_volume')}</span><input
     aria-label={(whiteNoise?legacy('bgm'):services.language.text('提示音'))+' '+legacy('alm_volume')}
-    ref={input} type="range" min={0} max={100} step="any" style={{'--volume':draft+'%'} as CSSProperties} value={draft} disabled={disabled}
+    ref={input} className="legacy-setting-range" type="range" min={0} max={100} step="any" style={{'--range-fill':draft+'%'} as CSSProperties} value={draft} disabled={disabled}
     onPointerDown={event=>{
       if(disabled||!event.isPrimary||event.button!==0||pointer.current!==null)return;
       event.preventDefault();
@@ -170,7 +169,8 @@ function VolumeControl({field,value,save,disabled}:{field:'ringtoneVolume'|'whit
       pointer.current=event.pointerId;
       keys.current.clear();
       const {left,width}=event.currentTarget.getBoundingClientRect();
-      if(Math.abs(event.clientX-(left+5+(width-10)*latest.current/100))>5)move(event);
+      const center=left+settingRangeThumbRadius+(width-2*settingRangeThumbRadius)*latest.current/100;
+      if(Math.abs(event.clientX-center)>settingRangeThumbRadius)move(event);
     }}
     onPointerMove={event=>{if(pointer.current===event.pointerId){if(event.buttons===0)finish(false);else move(event)}}}
     onKeyDown={event=>{

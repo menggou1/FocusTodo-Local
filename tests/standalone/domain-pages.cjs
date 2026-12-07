@@ -36,6 +36,53 @@ function assertForestControlsStable(before,after){
    old.name+' moved during capacity update: '+JSON.stringify({before,after}));
  }
 }
+const rangeAppearance=slider=>slider.evaluate(el=>{
+ const css=getComputedStyle(el);
+ return {appearance:css.appearance,height:css.height,padding:css.padding,border:css.borderWidth,
+  background:css.backgroundColor,shadow:css.boxShadow,touchAction:css.touchAction};
+});
+
+async function cropZoomEndpoints(page,engine,slider,preview,settingsAppearance){
+ const box=await slider.boundingBox();
+ assert(box&&box.width>20&&box.height>0);
+ const left=Math.ceil(box.x+1),right=Math.floor(box.x+box.width-1),middle=Math.round((left+right)/2),y=Math.round(box.y+box.height/2);
+ const canvas=()=>preview.evaluate(el=>el.toDataURL());
+ const drag=async to=>{
+  await page.mouse.move(middle,y);await page.mouse.down();
+  try{await page.mouse.move(to,y,{steps:5})}finally{await page.mouse.up()}
+ };
+ const initial=await canvas();
+ await page.mouse.click(right,y);assert.equal(await slider.inputValue(),'4','Right track edge is clickable');
+ await page.mouse.click(left,y);assert.equal(await slider.inputValue(),'1','Left track edge is clickable');
+ await drag(right);assert.equal(await slider.inputValue(),'4','Mouse can reach the right endpoint');
+ const magnified=await canvas();assert.notEqual(magnified,initial,'Maximum zoom redraws the crop preview');
+ await drag(left);assert.equal(await slider.inputValue(),'1','Mouse can reach the left endpoint');
+ assert.equal(await canvas(),initial);
+ await slider.press('End');assert.equal(await slider.inputValue(),'4');assert.equal(await canvas(),magnified);
+ await slider.press('Home');assert.equal(await slider.inputValue(),'1');assert.equal(await canvas(),initial);
+ if(engine==='chromium'){
+  const cdp=await page.context().newCDPSession(page);
+  try{
+   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
+   await slider.evaluate(el=>{
+    el.addEventListener('pointerdown',event=>{el.dataset.testPointer=event.pointerType},{once:true});
+   });
+   async function swipe(to){
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:middle,y}]});
+    try{await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{x:to,y}]})}
+    finally{await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})}
+   }
+   await swipe(right);
+   assert.equal(await slider.getAttribute('data-test-pointer'),'touch');
+   assert.equal(await slider.inputValue(),'4');assert.equal(await canvas(),magnified);
+   await swipe(left);assert.equal(await slider.inputValue(),'1');assert.equal(await canvas(),initial);
+  }finally{
+   await cdp.send('Emulation.setTouchEmulationEnabled',{enabled:false});
+   await cdp.detach();
+  }
+ }
+ assert.deepEqual(await rangeAppearance(slider),settingsAppearance,'Crop and settings slider share appearance and input geometry');
+}
 function assertAvatarPng(rendered,original,side){
  const png=Buffer.from(rendered.split(',')[1],'base64');
  assert.equal(png.readUInt32BE(16),side);assert.equal(png.readUInt32BE(20),side);
@@ -1076,6 +1123,7 @@ function snapshot(page){return page.evaluate(async()=>{
     for(const [index,color] of ['#e00000','#00aa00','#0000e0'].entries()){
      context.fillStyle=color;context.fillRect(zh?0:index*120,zh?index*120:0,120,120);
     }
+    context.fillStyle='#ffcc00';context.fillRect(zh?6:126,zh?126:6,16,16);
     return canvas.toDataURL();
    },zh);
    const original=Buffer.from(source.split(',')[1],'base64');
@@ -1083,6 +1131,8 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.locator('[data-settings-tab=appearance]').click();
    await page.getByTestId('prototype-theme').selectOption(mode);
    await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   await page.locator('[data-settings-tab=pomodoro]').click();
+   const settingsAppearance=await rangeAppearance(page.locator('.legacy-sound-row input[type=range]').first());
    await page.locator('[data-settings-tab=account]').click();
    await page.setViewportSize({width:375,height:720});
    const dialog=page.getByRole('dialog',{name:zh?'裁剪头像':'Crop avatar',exact:true});
@@ -1098,6 +1148,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const before=await snapshot(page);
    await pick();
    await preview.waitFor();
+   await cropZoomEndpoints(page,engine,dialog.getByRole('slider',{name:zh?'缩放':'Zoom'}),preview,settingsAppearance);
    assert.deepEqual(await sample(),[0,170,0,255]);
    assert.equal(await page.locator('.domain-avatar').getAttribute('src'),previous);
    const box=await preview.boundingBox();
@@ -1227,7 +1278,10 @@ function snapshot(page){return page.evaluate(async()=>{
      assert.equal(await stored(),previous);await visible(previous,8);
      await choose(upload,payload);await canvas.waitFor();
     }
-    if(zoom)await crop.getByRole('slider',{name:'Zoom'}).press('End');
+    const slider=crop.getByRole('slider',{name:'Zoom'});
+    const bounds=await slider.boundingBox();
+    await page.mouse.click(zoom?Math.floor(bounds.x+bounds.width-1):Math.ceil(bounds.x+1),bounds.y+bounds.height/2);
+    assert.equal(await slider.inputValue(),zoom?'4':'1');
     if(height===1){
      const bounds=await canvas.boundingBox(),x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
      await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+40);await page.mouse.up();
@@ -1275,6 +1329,10 @@ function snapshot(page){return page.evaluate(async()=>{
      if(width>height)context.fillRect(i*width/3,0,width/3,height);
      else context.fillRect(0,i*height/3,width,height/3);
     }
+    if(Math.min(width,height)>=180){
+     context.fillStyle='#ffcc00';
+     context.fillRect(width>height?200:16,width>height?16:224,16,16);
+    }
     return canvas.toDataURL();
    },{width,height});
    const previous=await fixture(24,16);
@@ -1297,6 +1355,9 @@ function snapshot(page){return page.evaluate(async()=>{
    // The effective theme can already be light while the explicit choice is still saving.
    await page.waitForFunction(({mode,prefix})=>document.documentElement.dataset.theme===mode&&
     localStorage.getItem(prefix+'DarkMode')===String(mode==='dark'),{mode,prefix});
+   await page.locator('[data-settings-tab=pomodoro]').click();
+   const settingsAppearance=await rangeAppearance(page.locator('.legacy-sound-row input[type=range]').first());
+   await page.locator('[data-settings-tab=appearance]').click();
    await page.setViewportSize({width:375,height:720});
    const dialog=page.getByRole('dialog',{name:zh?'裁剪背景':'Crop background',exact:true});
    const preview=dialog.locator('canvas'),confirm=dialog.locator('footer .primary');
@@ -1314,6 +1375,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await select(original);await preview.waitFor();
    const pixel=()=>preview.evaluate(canvas=>[...canvas.getContext('2d').getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data]);
    assert.deepEqual(await pixel(),[0,170,0,255]);
+   await cropZoomEndpoints(page,engine,dialog.getByRole('slider',{name:zh?'缩放':'Zoom'}),preview,settingsAppearance);
    const bounds=await preview.boundingBox();
    const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;
    await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x+(zh?0:130),y+(zh?170:0),{steps:5});await page.mouse.up();
@@ -1391,6 +1453,15 @@ function snapshot(page){return page.evaluate(async()=>{
     const current=await state(),newRow=current.library[current.active];
     assert.deepEqual(await dimensions(newRow.dataUrl),[6,5]);assert.deepEqual(await dimensions(newRow.thumbnail),[6,5]);
     assert.deepEqual(Buffer.from(newRow.originalDataUrl.split(',')[1],'base64'),small);
+    await select(small,'small-max.png');await preview.waitFor();
+    const bounds=await zoom.boundingBox();
+    await page.mouse.click(Math.floor(bounds.x+bounds.width-1),bounds.y+bounds.height/2);
+    assert.equal(await zoom.inputValue(),'4');
+    await confirm.click();await dialog.waitFor({state:'detached'});
+    const max=await state(),maxRow=max.library[max.active];
+    assert.deepEqual(await dimensions(maxRow.dataUrl),[1,1]);
+    assert.deepEqual(await dimensions(maxRow.thumbnail),[1,1]);
+    assert.deepEqual(Buffer.from(maxRow.originalDataUrl.split(',')[1],'base64'),small);
    }
    if(!zh){
     await page.locator('[data-settings-tab=account]').click();

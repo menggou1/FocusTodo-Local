@@ -2,6 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {avatarSourceLimit,avatarSourceType} from '../../services/avatar-source.mjs';
 import {useWorkspace} from './Context';
 import {Dialog} from './Dialog';
+import {CropZoom} from './SettingRange';
 
 type Position={x:number;y:number};
 type Source={image:ImageBitmap;original:Uint8Array};
@@ -96,11 +97,7 @@ export function AvatarCrop({file,close}:{file:File;close():void}) {
         }}
         onLostPointerCapture={()=>{drag.current=null}}
       />
-      <label className="avatar-crop-zoom">
-        {t('缩放','Zoom')}
-        <input type="range" min="1" max="4" step="0.05" value={zoom} disabled={busy||blocked}
-          onChange={event=>setZoom(Number(event.currentTarget.value))}/>
-      </label>
+      <CropZoom label={t('缩放','Zoom')} value={zoom} disabled={busy||blocked} change={setZoom}/>
       <p className="avatar-crop-help">{t('拖动图片，或聚焦预览后按方向键调整位置。','Drag the image, or focus the preview and use the arrow keys.')}</p>
     </>}
     <footer>
