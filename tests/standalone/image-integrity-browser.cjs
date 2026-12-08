@@ -37,6 +37,14 @@ async function snapshot(page) {
             const section=t('Local image integrity','本地图片完整性');
             const dialog=page.getByRole('dialog',{name:title});
             const table=dialog.getByRole('table',{name:section,exact:true});
+            const report=dialog.getByRole('region',{name:t('Duplicate image content','重复图片内容'),exact:true});
+            const estimate=t('Estimated duplicate bytes in verified groups:','已核验的重复字节估计：');
+            const partial=t('Verification is incomplete.','核验不完整。');
+            const estimateBytes=async bytes=>{
+                const row=report.getByText(estimate,{exact:false});
+                await row.waitFor();
+                assert.equal(await row.locator('strong').textContent(),bytes+' B');
+            };
             const open=page.getByRole('button',{name:title,exact:true});
             const go=async()=>{
                 await page.locator('[data-view=settings]').click();
@@ -71,6 +79,9 @@ async function snapshot(page) {
             await table.waitFor();
             await counts(t('Avatar','头像'),[0,0,0]);
             await dialog.getByText(t('Built-in or default theme','内置或默认主题'),{exact:true}).waitFor();
+            await estimateBytes(0);
+            assert.equal(await report.getByText(partial).count(),0);
+            assert.equal(await report.locator('details').count(),0);
             await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
             await seed(original);
             const before=await snapshot(page);
@@ -99,7 +110,7 @@ async function snapshot(page) {
             await seed({Portrait:portrait,Theme:'custom_missing',
                 'lexible-active-custom-theme':'custom_missing',
                 'lexible-custom-themes':JSON.stringify({
-                    custom_old:{dataUrl:image.webp,originalDataUrl:image.other},
+                    custom_old:{dataUrl:image.webp,originalDataUrl:image.other,originalName:t('Creek original.png','溪边原图.png')},
                     custom_shared:{dataUrl:image.other.replace('data:image/','data:IMAGE/'),thumbnail:image.png},
                     custom_damaged:{dataUrl:'data:image/png;base64,bad!',thumbnail:truncated},
                     custom_unclassified:{dataUrl:'https://example.invalid/never-read.png'},
@@ -112,7 +123,14 @@ async function snapshot(page) {
             await counts(t('Wallpaper original','壁纸原图'),[1,0,0]);
             await counts(t('Wallpaper thumbnail','壁纸缩略图'),[1,1,0]);
             await dialog.getByText(t('Active theme image is missing','当前主题缺少本地图片'),{exact:true}).waitFor();
-            await dialog.getByText(t(/Same-byte groups among readable images: 1 · entries: 3/,/内容完全相同的组数：1，涉及图片数：3/)).waitFor();
+            await dialog.getByText(t(/Same-byte groups among readable images: 1 · image references: 3/,/内容完全相同的组数：1，涉及引用数：3/)).waitFor();
+            const oneOriginal=Buffer.from(image.other.split(',')[1],'base64').length;
+            await estimateBytes(oneOriginal);
+            await report.getByText(partial).waitFor();
+            await report.locator('summary').click();
+            await report.getByText(t('Avatar original (embedded reference)','头像原图（内嵌引用）'),{exact:true}).waitFor();
+            await report.getByText(t('Creek original.png','溪边原图.png'),{exact:true}).waitFor();
+            await report.getByText(t('Each: ','单份 ')+oneOriginal+' B'+t(' · Estimated duplicate bytes: ',' · 重复字节估计 ')+oneOriginal+' B',{exact:true}).waitFor();
             await dialog.getByText(t(/Storage estimates are unavailable/,/未提供存储估算/)).waitFor();
             assert(await dialog.evaluate(el=>{
                 const area=el.querySelector('.migration-storage-scroll');
@@ -188,7 +206,7 @@ async function snapshot(page) {
             const identA=samePicture('A'),identB=samePicture('B');
             assert.equal(identA.length,identB.length);
             assert.notEqual(identA,identB);
-            const initial={custom_shared:{dataUrl:image.png,thumbnail:image.png},custom_changed:{dataUrl:identA},
+            const initial={custom_shared:{dataUrl:image.png,thumbnail:image.png,originalName:t('Shared wallpaper.png','共用壁纸.png')},custom_changed:{dataUrl:identA},
                 custom_remove:{dataUrl:image.jpeg},custom_limited:{dataUrl:image.webp}};
             const imagesKey='lexible-custom-themes';
             await seed({Portrait:image.png,Theme:'Sea',[imagesKey]:JSON.stringify(initial)});
@@ -210,7 +228,7 @@ async function snapshot(page) {
             await open.click();
             await scan.getByText(t('No staged copy exists.','尚无暂存副本。'),{exact:true}).waitFor();
             assert(!(await stagedNames()).includes(stageName));
-            await dialog.getByText(t(/Same-byte groups among readable images: 1 · entries: 3/,/内容完全相同的组数：1，涉及图片数：3/)).waitFor();
+            await dialog.getByText(t(/Same-byte groups among readable images: 1 · image references: 3/,/内容完全相同的组数：1，涉及引用数：3/)).waitFor();
             await dialog.getByRole('button',{name:t('Prepare staging copy','准备暂存副本'),exact:true}).click();
             await dialog.getByRole('button',{name:t('Confirm and verify copy','确认暂存并核验'),exact:true}).click();
             const stale=dialog.getByText(t('Images changed during or after this check. Check again for current results.','检查期间或之后图片来源已变化，请重新检查。'),{exact:true});
@@ -228,7 +246,7 @@ async function snapshot(page) {
             const current={custom_shared:initial.custom_shared,custom_changed:{dataUrl:identB},
                 custom_new:{dataUrl:identA},custom_limited:{dataUrl:'data:image/png;base64,'+oversizedPng.toString('base64')}};
             await other.evaluate(({key,value})=>localStorage.setItem(key,value),{key:imagesKey,value:JSON.stringify(current)});
-            await stale.waitFor();assert.equal(await table.count(),0);
+            await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await setEstimate(null);
             const currentData=await snapshot(page);
             await again.click();
@@ -237,9 +255,18 @@ async function snapshot(page) {
             await stageCount(t('Current source is missing','当前来源确实缺失'),1);
             await stageCount(t('Current source could not be verified','当前来源无法核验'),1);
             await stageCount(t('Current source has no staged reference','当前来源未暂存'),1);
-            await dialog.getByText(t(/Same-byte groups among readable images: 1 · entries: 3/,/内容完全相同的组数：1，涉及图片数：3/)).waitFor();
+            await dialog.getByText(t(/Same-byte groups among readable images: 1 · image references: 3/,/内容完全相同的组数：1，涉及引用数：3/)).waitFor();
+            const oneDisplay=Buffer.from(image.png.split(',')[1],'base64').length;
+            await estimateBytes(2*oneDisplay);
+            await report.getByText(partial).waitFor();
             await dialog.getByText(t('View same-byte groups','查看同字节组'),{exact:true}).click();
             await dialog.locator('details[open]').getByText(/custom_shared/).first().waitFor();
+            assert.equal(await report.getByText(/custom_changed|custom_new|custom_limited/).count(),0);
+            assert.equal(await report.getByText(t('Shared wallpaper.png','共用壁纸.png'),{exact:true}).count(),2);
+            await report.getByRole('heading').evaluate(el=>el.scrollIntoView({block:'start'}));
+            await page.screenshot({path:path.join(evidence,'image-duplicates-overview-'+mode+'-'+(zh?375:1280)+'.png')});
+            await report.locator('details').scrollIntoViewIfNeeded();
+            await page.screenshot({path:path.join(evidence,'image-duplicates-'+mode+'-'+(zh?375:1280)+'.png')});
             await scan.scrollIntoViewIfNeeded();
             await page.screenshot({path:path.join(evidence,'image-health-'+mode+'-'+(zh?375:1280)+'.png')});
             assert.deepEqual(await snapshot(page),currentData);
@@ -260,7 +287,7 @@ async function snapshot(page) {
             await again.click();
             await page.waitForFunction(probe=>probe.started,delay);
             await other.evaluate(()=>localStorage.setItem('Theme','Leaf'));
-            await stale.waitFor();assert.equal(await table.count(),0);
+            await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await delay.evaluate(probe=>probe.restore());await delay.dispose();
             await again.click();
             await stageCount(t('Different bytes from current source','与当前来源字节不同'),1);

@@ -11,6 +11,14 @@ const classic = new Set(['Leaf','Ocean','Sea','Trees','StarrySky','Desert','Fore
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
 const variants = { wallpaper: 'dataUrl', wallpaperOriginal: 'originalDataUrl', thumbnail: 'thumbnail' };
 
+function themeLabel(row) {
+    for (const value of [row?.originalName, row?.name]) {
+        if (typeof value !== 'string') continue;
+        const label = value.slice(0, 120).replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').trim();
+        if (label) return label;
+    }
+}
+
 export function captureImageSettings(get, keys, journalKey, unavailable) {
     const read = () => ({
         journal: get(journalKey), portrait: get('Portrait'), library: get(keys.themes),
@@ -138,7 +146,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
     let checked = 0, unscannedEntries = 0;
     const deadline = clock() + 8000;
     const note = (kind, themeId, state) => { references.push({kind, themeId, state}); };
-    async function check(kind, image, themeId = null, eligible = true) {
+    async function check(kind, image, themeId = null, eligible = true, themeName) {
         signal?.throwIfAborted();
         if (++checked > entryLimit || clock() >= deadline) {
             counts[kind].unclassified++;
@@ -154,7 +162,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
         if (eligible && state === 'readable') {
             const key = image.key ?? binaryString(image.bytes);
             const members = shared.get(key) ?? [];
-            members.push({kind, themeId});
+            members.push(themeName ? {kind, themeId, themeName} : {kind, themeId});
             shared.set(key, members);
             if (onReadable) await onReadable({kind, themeId, bytes: image.bytes, mime: image.mime});
         }
@@ -190,6 +198,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
             if (!customImageThemeId(id) && id !== bingId) { excludedEntries++; continue; }
             const row = library[id], eligible = id !== bingId && record(row) && row.type !== 'bing' && id.length <= 256;
             if (id !== bingId) knownThemes.push(id);
+            const name = eligible ? themeLabel(row) : undefined;
             for (const [kind, field] of Object.entries(variants)) {
                 const value = record(row) ? row[field] : undefined;
                 if (value === undefined && field !== 'dataUrl') {
@@ -201,7 +210,7 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
                 if (checked >= entryLimit) {
                     counts[kind].unclassified++;
                     if (eligible) note(kind, id, 'unclassified');
-                } else await check(kind, parseImage(value), id, eligible);
+                } else await check(kind, parseImage(value), id, eligible, name);
             }
         }
     }
@@ -211,9 +220,17 @@ export async function inspectLocalImages(snapshot, { decode, signal, yieldTurn =
         else if (checkedActive?.state !== 'readable') activeState = 'unclassified';
     }
     if (!library || unscannedEntries) bytes.wallpapers = null;
-    const duplicates = [...shared.values()].filter(members => members.length > 1);
+    const duplicates = [];
+    for (const [contents, members] of shared) {
+        if (members.length < 2) continue;
+        const bytesPerImage = contents.length;
+        // The avatar source already lives inside Portrait. Count it as a
+        // matching reference, without charging it as another stored field.
+        const copies = members.filter(ref => ref.kind !== 'avatarOriginal').length;
+        duplicates.push({ members, bytesPerImage, duplicateBytes: Math.max(0, copies - 1) * bytesPerImage });
+    }
     return { bytes, counts, libraryState, activeState, excludedEntries, unscannedEntries,
         cachedBing: !!library && Object.hasOwn(library, bingId),
-        duplicateGroups: duplicates.length, duplicateEntries: duplicates.reduce((total, members) => total + members.length, 0),
+        duplicateGroups: duplicates.length, duplicateEntries: duplicates.reduce((total, group) => total + group.members.length, 0),
         duplicateDetails: duplicates, references, knownThemes };
 }

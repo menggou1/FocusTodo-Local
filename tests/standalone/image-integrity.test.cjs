@@ -29,8 +29,8 @@ test('checks known images and embedded source bytes without treating missing opt
     const portrait = retainAvatarSource(png,original);
     const alternate = 'data:IMAGE/PNG;base64,'+raw.replace('AAAA','AAAA\n');
     const result = await check({portrait,active:'custom_old',library:table({
-        custom_old:{dataUrl:alternate},
-        custom_render:{dataUrl:png,thumbnail:'data:image/png;base64,bad!'},
+        custom_old:{dataUrl:alternate,originalName:'Creek\u202e.png'},
+        custom_render:{dataUrl:png,thumbnail:'data:image/png;base64,bad!',name:'Evening'},
         retained_unknown:{dataUrl:png},
         custom_cached:{dataUrl:png,type:'bing'},
         __bing_daily__:{dataUrl:png},
@@ -42,9 +42,15 @@ test('checks known images and embedded source bytes without treating missing opt
     assert.equal(result.counts.thumbnail.damaged,1);
     assert.equal(result.duplicateGroups,1);
     assert.equal(result.duplicateEntries,3);
-    assert.deepEqual(result.duplicateDetails, [[
-        {kind:'avatarOriginal',themeId:null},{kind:'wallpaper',themeId:'custom_old'},{kind:'wallpaper',themeId:'custom_render'},
-    ]]);
+    assert.deepEqual(result.duplicateDetails, [{
+        bytesPerImage:original.length,duplicateBytes:original.length,members:[
+            {kind:'avatarOriginal',themeId:null},
+            {kind:'wallpaper',themeId:'custom_old',themeName:'Creek.png'},
+            {kind:'wallpaper',themeId:'custom_render',themeName:'Evening'},
+        ],
+    }]);
+    const onlyOneField=await check({portrait,library:table({custom_old:{dataUrl:alternate}})});
+    assert.equal(onlyOneField.duplicateDetails[0].duplicateBytes,0);
     assert.equal(result.excludedEntries,1);
     const bytes=Buffer.from(portrait.split(',')[1],'base64');
     bytes[bytes.indexOf('foCA')+6]^=1;
@@ -79,6 +85,7 @@ test('missing active target, malformed storage, unknown types, and caps have dis
     assert.equal(many.counts.wallpaper.readable,64);
     assert.equal(many.counts.wallpaper.unclassified,64);
     assert.equal(many.unscannedEntries,4);
+    assert.equal(many.duplicateDetails[0].duplicateBytes,63*Buffer.from(raw,'base64').length);
     const controller = new AbortController();
     await assert.rejects(check({portrait:png},{signal:controller.signal,yieldTurn:async()=>controller.abort()}), {name:'AbortError'});
 });
@@ -94,6 +101,9 @@ test('different encodings with equal lengths stay separate and limits retain ref
         custom_equalLength:{dataUrl:url(b),thumbnail:url(a),originalDataUrl:url(oversized)},
     })});
     assert.equal(result.duplicateGroups,1);
-    assert.deepEqual(result.duplicateDetails, [[{kind:'avatar',themeId:null},{kind:'thumbnail',themeId:'custom_equalLength'}]]);
+    assert.deepEqual(result.duplicateDetails, [{
+        bytesPerImage:a.length,duplicateBytes:a.length,
+        members:[{kind:'avatar',themeId:null},{kind:'thumbnail',themeId:'custom_equalLength'}],
+    }]);
     assert(result.references.some(row=>row.kind==='wallpaperOriginal'&&row.themeId==='custom_equalLength'&&row.state==='unclassified'));
 });

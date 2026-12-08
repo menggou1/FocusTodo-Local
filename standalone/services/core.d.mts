@@ -164,7 +164,7 @@ export interface CoreServices {
         unscannedEntries: number;
         duplicateGroups: number;
         duplicateEntries: number;
-        duplicateDetails: LocalImageReference[][];
+        duplicateDetails: { members: (LocalImageReference & {themeName?:string})[]; bytesPerImage:number; duplicateBytes:number }[];
         stage: ImageStageHealth;
     }>;
     inspectLocalRecords(): Promise<{schema:number;counts:Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro',number>}>;

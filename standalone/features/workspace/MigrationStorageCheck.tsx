@@ -102,14 +102,14 @@ export function MigrationStorageCheck({close}:{close():void}) {
         ? t('浏览器估算已无剩余配额。','The browser estimates there is no remaining quota.')
         : t('估算剩余空间小于已测得的图片数据量。','The estimated remaining quota is below the measured image data size.')}</p>}
       <p>{t('迁移前请先保存旧版备份。迁移是否安全仍未知，包括旧标签页是否打开及写入能否隔离。','Save a backup from the old version before migration. Migration readiness remains unknown, including older tabs and whether writes can be isolated.')}</p>
-      <ImageHealth health={health} t={t}/>
+      <ImageHealth health={health} t={t} display={display}/>
       <ImageStage t={t} display={display}/>
     </div>
     <footer><button type="button" aria-disabled={health==='pending'} onClick={()=>{if(health!=='pending'){setHealth('pending');setAttempt(n=>n+1)}}}>{t('重新检查图片','Check images again')}</button><button type="button" onClick={dismiss}>{text.close}</button></footer>
   </>}</Dialog>;
 }
 
-function ImageHealth({health,t}:{health:Health;t:(zh:string,en:string)=>string}) {
+function ImageHealth({health,t,display}:{health:Health;t:(zh:string,en:string)=>string;display:(bytes:number)=>string}) {
   if(health==='pending')return <p role="status">{t('正在检查本地图片…','Checking local images…')}</p>;
   if(health==='stale')return <p role="status">{t('检查期间或之后图片来源已变化，请重新检查。','Images changed during or after this check. Check again for current results.')}</p>;
   if(health==='failed')return <p role="status">{t('无法读取一致的图片设置。请在数据维护结束后重试。','Could not read a consistent image inventory. Retry when data maintenance has finished.')}</p>;
@@ -142,15 +142,27 @@ function ImageHealth({health,t}:{health:Health;t:(zh:string,en:string)=>string})
     {health.libraryState==='damaged'&&<p>{t('本地壁纸库结构损坏，无法确认其中的图片或引用。','The local wallpaper library is malformed. Its images and references could not be verified.')}</p>}
     {health.libraryState==='unclassified'&&<p>{t('壁纸库超过本次检查的大小上限。','The wallpaper library exceeds this check’s size limit.')}</p>}
     <p>{active[health.activeState]}</p>
-    <p>{t('可读图片中内容完全相同的组数：','Same-byte groups among readable images: ')}{health.duplicateGroups}
-      {t('，涉及图片数：',' · entries: ')}{health.duplicateEntries}{t('。共享内容和未使用的库图片仍可能需要保留。','. Shared content and inactive library images may still be needed.')}</p>
-    {health.duplicateDetails.length>0&&<details className="image-health-details">
-      <summary>{t('查看同字节组','View same-byte groups')}</summary>
-      <ol>{health.duplicateDetails.map((members,index)=><li key={index}>
-        {members.map((ref,i)=><div key={i}>{referenceName(ref,labels)}</div>)}
-      </li>)}</ol>
-      <p>{t('只按保存的字节分组。同一画面的不同编码可能分在不同组。','Groups compare stored bytes. Different encodings of the same picture may be in different groups.')}</p>
-    </details>}
+    <section className="image-stage-health" aria-label={t('重复图片内容','Duplicate image content')}>
+      <h3>{t('重复图片内容','Duplicate image content')}</h3>
+      <p>{t('可读图片中内容完全相同的组数：','Same-byte groups among readable images: ')}{health.duplicateGroups}
+        {t('，涉及引用数：',' · image references: ')}{health.duplicateEntries}</p>
+      <p>{t('已核验的重复字节估计：','Estimated duplicate bytes in verified groups: ')}
+        <strong>{display(health.duplicateDetails.reduce((sum,group)=>sum+group.duplicateBytes,0))}</strong></p>
+      {(health.libraryState!=='readable'||health.activeState==='missing'||health.activeState==='unclassified'||health.excludedEntries>0||health.unscannedEntries>0||
+        Object.values(health.counts).some(count=>count.damaged>0||count.unclassified>0))&&
+        <p>{t('核验不完整。估计仅包含已核验的内容，不包括缺失、损坏或未核验的图片。','Verification is incomplete. The estimate covers verified content and excludes missing, damaged or unchecked images.')}</p>}
+      <p>{t('假设同字节的独立图片字段每组仅保留一份，按文件字节估算。内嵌头像原图只列作引用，同一画面的不同编码分开。共享图片可能仍需保留，实际可释放空间未知。','Estimates file bytes assuming one separately stored copy per group. Embedded avatar originals count only as references, and different encodings stay separate. Shared images may still be needed. Actual space savings are unknown.')}</p>
+      {health.duplicateDetails.length>0&&<details className="image-health-details">
+        <summary>{t('查看同字节组','View same-byte groups')}</summary>
+        <ol>{health.duplicateDetails.map(({members,bytesPerImage,duplicateBytes},index)=><li key={index}>
+          <strong>{t('单份 ','Each: ')}{display(bytesPerImage)}{t(' · 重复字节估计 ',' · Estimated duplicate bytes: ')}{display(duplicateBytes)}</strong>
+          <ul>{members.map(ref=><li key={ref.kind+'/'+ref.themeId}>
+            {labels[ref.kind]}{ref.kind==='avatarOriginal'&&t('（内嵌引用）',' (embedded reference)')}
+            {ref.themeId&&<> · <bdi>{ref.themeName||ref.themeId}</bdi>{ref.themeName&&<> <small>({ref.themeId})</small></>}</>}
+          </li>)}</ul>
+        </li>)}</ol>
+      </details>}
+    </section>
     <StageHealth stage={health.stage} labels={labels} t={t}/>
     {(health.excludedEntries>0||health.unscannedEntries>0)&&<p>{t('未检查的库条目：','Unchecked library entries: ')}{health.excludedEntries+health.unscannedEntries}</p>}
     <p>{t('旧图缺少可选原图或缩略图属于正常情况。检查限于本地头像和自定义壁纸的受支持格式，并受大小与解码时限约束。其他格式、远程图片、Bing 缓存内容和未来资源表均未验证。结果不会验证来源，也不会修改任何数据。','Older images may lack optional originals or thumbnails. The check covers supported local avatars and custom wallpapers within size and decoding limits. Other formats, remote images, Bing cache contents and future resource tables are outside this check. It verifies readability, without authenticating provenance or changing data.')}</p>
