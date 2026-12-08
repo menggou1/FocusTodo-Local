@@ -1,11 +1,15 @@
-/* Production entry, synthetic browser profiles, no external image traffic. */
+/* Built entries, synthetic browser profiles, no external image traffic. */
 const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
+const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const standalone=process.env.FOCUS_IMAGE_INTEGRITY_STANDALONE==='1';
+const prefix=standalone?'FocusTodoStandalone.data.':'';
+const databaseName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
 
 async function snapshot(page) {
-    return page.evaluate(async ()=>{
+    return page.evaluate(async ({databaseName,prefix})=>{
         const db=await new Promise((resolve,reject)=>{
-            const request=indexedDB.open('PomodoroDB6',3);
+            const request=indexedDB.open(databaseName,3);
             request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
         });
         const keys=Array.from(db.objectStoreNames);
@@ -15,12 +19,14 @@ async function snapshot(page) {
             req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
         })));
         db.close();
-        return {settings:{...localStorage},rows};
-    });
+        const settings=Object.fromEntries(Object.entries(localStorage)
+            .filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value]));
+        return {settings,rows};
+    },{databaseName,prefix});
 }
 
 (async()=>{
-    const server=createAppServer();
+    const server=standalone?createStandaloneServer():createAppServer();
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
     const browser=await launch('chromium');
@@ -62,12 +68,49 @@ async function snapshot(page) {
             });
             const portrait=retainAvatarSource(image.png,Buffer.from(image.other.split(',')[1],'base64'));
             const truncated='data:image/png;base64,'+Buffer.from(image.png.split(',')[1],'base64').subarray(0,33).toString('base64');
-            const seed=(settings)=>page.evaluate(settings=>{
+            const seed=(settings)=>page.evaluate(({settings,prefix})=>{
                 const keys=['Portrait','Theme','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.themeJournal','UnknownImage'];
-                for(const k of keys)localStorage.removeItem(k);
-                for(const [k,v] of Object.entries(settings))localStorage.setItem(k,v);
-            },settings);
+                for(const k of keys)localStorage.removeItem(prefix+k);
+                for(const [k,v] of Object.entries(settings))localStorage.setItem(prefix+k,v);
+            },{settings,prefix});
             const original={Portrait:image.png,Theme:'Sea','lexible-custom-themes':JSON.stringify({custom_older:{dataUrl:image.jpeg}})};
+            const verifyTiledDialog=async width=>{
+                const tile=dialog.locator('header>.legacy-dialog-tile');
+                await tile.evaluate(img=>img.decode());
+                assert.equal(await tile.getAttribute('alt'),'');
+                const geometry=()=>dialog.evaluate(el=>{
+                    const header=el.querySelector('header'),title=header.querySelector('h2');
+                    const body=el.querySelector('.migration-storage-scroll'),footer=el.querySelector('footer');
+                    const bounds=node=>node.getBoundingClientRect().toJSON();
+                    const text=document.createRange();text.selectNodeContents(title);
+                    return {panel:bounds(el),header:bounds(header),title:bounds(title),body:bounds(body),footer:bounds(footer),
+                        tile:bounds(header.querySelector('img')),lines:Array.from(text.getClientRects(),rect=>rect.toJSON()),
+                        buttons:Array.from(footer.querySelectorAll('button'),bounds),
+                        overflow:body.scrollHeight-body.clientHeight};
+                });
+                const before=await geometry();
+                assert.equal(before.tile.width,44);
+                assert.equal(before.tile.height,44);
+                assert(before.title.left>=before.tile.right&&before.header.bottom<=before.body.top,
+                    JSON.stringify(before));
+                assert(before.lines.every(line=>line.right<=before.header.right+1&&line.bottom<=before.body.top),
+                    JSON.stringify(before.lines));
+                if(width===375)assert(before.lines.length>1,'Long title wraps at 375 px');
+                assert(before.buttons.every(button=>button.width>0&&button.left>=before.panel.left&&
+                    button.right<=before.panel.right&&button.top>=before.body.bottom&&button.bottom<=before.panel.bottom));
+                assert(before.overflow>0);
+                await page.screenshot({path:path.join(evidence,'image-tile-'+mode+'-'+width+'-top.png')});
+                const body=dialog.locator('.migration-storage-scroll');
+                await body.press('End');
+                await page.waitForFunction(()=>{
+                    const body=document.querySelector('.migration-storage-scroll');
+                    return body.scrollTop>0&&body.scrollHeight-body.clientHeight-body.scrollTop<=1;
+                });
+                const after=await geometry();
+                assert.deepEqual(after.header,before.header);
+                assert.deepEqual(after.footer,before.footer);
+                await page.screenshot({path:path.join(evidence,'image-tile-'+mode+'-'+width+'-end.png')});
+            };
             await go();
             const counts=async (label,expected)=>{
                 const heading=table.getByRole('rowheader',{name:label,exact:true});
@@ -90,6 +133,7 @@ async function snapshot(page) {
             await counts(t('Avatar original','头像原图'),[0,0,0]);
             await counts(t('Wallpaper display','壁纸显示图'),[1,0,0]);
             await counts(t('Wallpaper thumbnail','壁纸缩略图'),[0,0,0]);
+            await verifyTiledDialog(375);
             await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
             assert(await open.evaluate(el=>el===document.activeElement));
             assert(JSON.stringify(await snapshot(page))===JSON.stringify(before),'Legacy image check changed persisted data');
@@ -190,12 +234,13 @@ async function snapshot(page) {
             await dialog.getByText(t('Built-in or default theme','内置或默认主题'),{exact:true}).waitFor();
             await table.scrollIntoViewIfNeeded();
             await page.screenshot({path:path.join(evidence,'image-integrity-'+mode+'-1280.png')});
+            await verifyTiledDialog(1280);
             await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});
             await page.setViewportSize({width:zh?375:1280,height:zh?720:850});
             await setEstimate(32*1024*1024);
             const scan=dialog.getByRole('region',{name:t('Staged copy comparison','暂存副本核对')});
             const again=dialog.getByRole('button',{name:t('Check images again','重新检查图片')});
-            const stageName='PomodoroDB6-image-stage';
+            const stageName=databaseName+'-image-stage';
             const samePicture=character=>{
                 const png=Buffer.from(image.png.split(',')[1],'base64'), payload=Buffer.from('tEXtFixture\0'+character);
                 const length=Buffer.alloc(4), crc=Buffer.alloc(4);
@@ -245,7 +290,7 @@ async function snapshot(page) {
             const oversizedPng=Buffer.from(image.png.split(',')[1],'base64');oversizedPng.writeUInt32BE(10000,16);
             const current={custom_shared:initial.custom_shared,custom_changed:{dataUrl:identB},
                 custom_new:{dataUrl:identA},custom_limited:{dataUrl:'data:image/png;base64,'+oversizedPng.toString('base64')}};
-            await other.evaluate(({key,value})=>localStorage.setItem(key,value),{key:imagesKey,value:JSON.stringify(current)});
+            await other.evaluate(({key,value})=>localStorage.setItem(key,value),{key:prefix+imagesKey,value:JSON.stringify(current)});
             await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await setEstimate(null);
             const currentData=await snapshot(page);
@@ -286,7 +331,7 @@ async function snapshot(page) {
             });
             await again.click();
             await page.waitForFunction(probe=>probe.started,delay);
-            await other.evaluate(()=>localStorage.setItem('Theme','Leaf'));
+            await other.evaluate(key=>localStorage.setItem(key,'Leaf'),prefix+'Theme');
             await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await delay.evaluate(probe=>probe.restore());await delay.dispose();
             await again.click();
@@ -324,7 +369,7 @@ async function snapshot(page) {
             await other.close();
             assert.deepEqual(external,[]);assert.deepEqual(errors,[]);assert.equal(downloads,0);
             await context.close();
-            console.log('PASS production image integrity '+locale+' '+mode+': empty, old, mixed, malformed, retry, decode cancellation, refreshed desktop, near-quota, grouped bytes, stage drift, cross-tab invalidation, missing/corrupt copies, no diagnostic writes or downloads');
+            console.log('PASS '+(standalone?'standalone':'production')+' image integrity '+locale+' '+mode+': empty, old, mixed, malformed, retry, decode cancellation, refreshed desktop, near-quota, grouped bytes, stage drift, cross-tab invalidation, missing/corrupt copies, no diagnostic writes or downloads');
         }
     } finally {
         await browser.close();

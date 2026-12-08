@@ -81,7 +81,7 @@ export function MigrationStorageCheck({close}:{close():void}) {
     </table>
   );
 
-  return <Dialog className="legacy-backup-dialog local-data-check migration-storage-check" title={t(...storageHealthLabel)} close={close}>{dismiss=><>
+  return <Dialog appTile className="legacy-backup-dialog local-data-check migration-storage-check" title={t(...storageHealthLabel)} close={close}>{dismiss=><>
     <div className="migration-storage-scroll" tabIndex={0} aria-label={t('空间预检结果','Storage check results')} role="region">
       {table(t('本地图片数据','Local image data'),[
         [t('头像','Avatar'),images?.bytes.avatar??null],
