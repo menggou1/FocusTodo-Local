@@ -7,7 +7,9 @@ const python = process.env.PYTHON || ['python3', 'python']
 const serverArgs = ['scripts/serve-static.py', '--port', '0'];
 
 async function startServer(t, args, connection = {}) {
-    const child = spawn(python, args, { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(python, args, {
+        cwd: root, stdio: ['ignore', 'pipe', 'pipe'], signal: t.signal, killSignal: 'SIGKILL',
+    });
     const closed = new Promise(resolve => child.once('close', resolve));
     let stdout = '', stderr = '';
     let phase = 'startup';
@@ -19,7 +21,7 @@ async function startServer(t, args, connection = {}) {
     t.signal.addEventListener('abort', onTimeout, { once: true });
     t.after(async () => {
         phase = 'shutdown';
-        child.kill();
+        child.kill('SIGKILL');
         await closed;
         t.signal.removeEventListener('abort', onTimeout);
     });
@@ -39,17 +41,36 @@ async function startServer(t, args, connection = {}) {
     });
 }
 
-test('Python fallback binds loopback without reverse DNS', { skip: !python, timeout: 10000 }, async t => {
-    const rejectReverseLookup = [
-        'import runpy, sys',
+test('Python fallback binds loopback without reverse DNS', { skip: !python }, () => {
+    // Run the real CLI through bind/listen. End the probe at the serving loop;
+    // this check does not need to keep a server alive while Node waits for stdout.
+    const probe = [
+        'import sys',
         'def audit(event, args):',
         '    if event == "socket.gethostbyaddr":',
         '        raise AssertionError("Loopback startup attempted reverse DNS")',
         'sys.addaudithook(audit)',
-        'runpy.run_path(sys.argv.pop(1), run_name="__main__")',
+        'print("probe: importing socket server", file=sys.stderr, flush=True)',
+        'import socket, socketserver',
+        'def verify_listener(server):',
+        '    assert server.socket.getsockname() == ("127.0.0.1", server.server_port)',
+        '    assert server.socket.getsockopt(socket.SOL_SOCKET, socket.SO_ACCEPTCONN)',
+        '    print("Verified port: " + str(server.server_port), flush=True)',
+        'socketserver.BaseServer.serve_forever = verify_listener',
+        'script = sys.argv.pop(1)',
+        'print("probe: starting fallback", file=sys.stderr, flush=True)',
+        'with open(script, "rb") as source:',
+        '    code = compile(source.read(), script, "exec")',
+        'exec(code, {"__name__": "__main__", "__file__": script})',
     ].join('\n');
-    const port = await startServer(t, ['-c', rejectReverseLookup, ...serverArgs]);
-    assert(port >= 1 && port <= 65535);
+    const result = spawnSync(python, ['-c', probe, ...serverArgs], {
+        cwd: root, encoding: 'utf8', timeout: 10000, killSignal: 'SIGKILL',
+    });
+    assert.equal(result.status, 0, JSON.stringify({
+        error: result.error?.code, signal: result.signal, stdout: result.stdout, stderr: result.stderr,
+    }));
+    const port = Number(result.stdout.match(/^Verified port: (\d+)\r?$/m)?.[1]);
+    assert(port >= 1 && port <= 65535, result.stdout);
 });
 
 test('Python fallback rejects untrusted Hosts and serves uncached GET/HEAD assets', { skip: !python, timeout: 10000 }, async t => {
