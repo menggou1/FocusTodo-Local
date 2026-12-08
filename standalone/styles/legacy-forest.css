@@ -26,28 +26,30 @@
 
 .legacy-forest .domain-achievement{flex-wrap:nowrap}.legacy-forest .domain-achievement>img{width:16px;height:18px;object-fit:contain;flex:none}.domain-achievement[data-earned=false]>img{filter:grayscale(1);opacity:.3}.legacy-forest-help{padding:0}.legacy-forest-help section{padding:16px 2px 8px}.legacy-forest-help h3{font-size:14px;font-weight:400;color:#4c9d56;margin:0 0 10px;text-align:left;white-space:nowrap}.legacy-forest-help p{font-size:12px;text-align:left;margin:0 0 8px}.legacy-forest-guide-row{display:flex;align-items:center;text-align:left}.legacy-forest-guide-row>img{width:50px;height:50px;margin-right:8px;margin-bottom:8px}
 @media(prefers-reduced-motion:reduce){.legacy-forest-actions button{transition:none}}
-.legacy-forest-activity.expanded{padding:0}.legacy-forest-activity.expanded>header{margin:16px 16px 12px}.legacy-forest-activity.expanded .legacy-forest-activity-list{margin:0;border-radius:0}.legacy-forest-activity.expanded .domain-achievement{padding:8px 0;gap:0;min-height:52px;overflow:hidden;width:100%}.legacy-forest-activity.expanded .domain-achievement>img{width:20px;height:20px;margin-left:12px}.legacy-forest-activity.expanded .domain-achievement>div{margin-left:10px}.legacy-forest-activity.expanded .domain-achievement>span{margin-right:14px}.legacy-forest-help section{padding:16px 16px 8px}
-.legacy-forest-activity[data-drawer=achievements]>header{line-height:1.1}
+.legacy-forest-activity.expanded{padding:0}.legacy-forest-activity.expanded .legacy-forest-activity-list{margin:0;border-radius:0}.legacy-forest-activity.expanded .domain-achievement{padding:8px 0;gap:0;min-height:52px;overflow:hidden;width:100%}.legacy-forest-activity.expanded .domain-achievement>img{width:20px;height:20px}.legacy-forest-activity.expanded .domain-achievement>div{margin-left:10px}.legacy-forest-help section{padding:16px 0 8px}
 
 /* All forest lists use 1.9.3 ScrollView (achievements corrected by request). */
 .legacy-forest-scroll-container{position:relative;display:flex;flex-direction:column;flex:1;min-height:0;overflow:hidden;border-radius:8px}
-.legacy-forest-scroll-container>.legacy-forest-activity-list{overflow-x:hidden;overflow-y:auto;border-radius:0}
+.legacy-forest-scroll-container>.legacy-forest-activity-list{overflow-x:hidden;overflow-y:auto;border-radius:0;overscroll-behavior:contain;padding:0 16px 12px}
 /* These legacy text metrics determine the scroll extent and thumb ratio. */
 .legacy-forest-activity-row strong,.legacy-forest-activity-row small,.legacy-forest-activity-row>span{line-height:1.42857143}
 .legacy-forest-help p{line-height:1.42857143}.legacy-forest-help h3{line-height:1.1}
 .forest-guide-levels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 8px;margin:0 0 8px}
 .forest-guide-levels>div{border-top:1px solid var(--workspace-line);padding:4px 0;line-height:16px}
 .forest-guide-levels dt{font-weight:500}.forest-guide-levels dd{font-variant-numeric:tabular-nums;margin:0}
-.legacy-forest-activity-list[data-forest-scroll=help]:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
+.legacy-forest-scroll-container>.legacy-forest-activity-list:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
 .legacy-forest-drawer{position:absolute;top:0;right:0;width:276px;height:447px;border-radius:12px;background:var(--workspace-panel);transform:translateX(100%);transition:transform .3s ease}
 .legacy-forest-drawer[data-visible=true]{transform:translateX(0%)}
 .legacy-forest-drawer>.legacy-forest-activity{height:100%;border-color:#f4f4f4;overflow:hidden}
 :root[data-theme=dark] .legacy-forest-drawer>.legacy-forest-activity{border-color:rgba(255,255,255,.08)}
 .legacy-forest-drawer>.legacy-forest-activity>.legacy-forest-scroll-container{border-radius:8px}
-.legacy-forest-drawer .legacy-forest-drawer-close{position:absolute;top:14px;right:10px;width:24px;height:24px;z-index:999;border:0;border-radius:0;padding:0;background:transparent;outline:none;cursor:pointer}
+.legacy-forest-drawer .legacy-dialog-tile-heading{display:flex;align-items:center;gap:12px;margin:16px 16px 12px}
+.legacy-forest-drawer .legacy-dialog-tile-heading>h2{flex:1;min-width:0;margin:0;font:500 14px/20px var(--workspace-font);overflow-wrap:anywhere}
+.legacy-forest-drawer .legacy-forest-drawer-close{position:static;flex:none;width:24px;height:24px;border:0;border-radius:0;padding:0;background:transparent;cursor:pointer}
+.legacy-forest-drawer .forest-shop,.legacy-forest-drawer .forest-tools,.legacy-forest-drawer .legacy-forest-activity-row{padding-inline:0}
+.legacy-forest-drawer .forest-shop>p,.legacy-forest-drawer .legacy-forest-activity-list>p:first-child{margin-top:0}
 .legacy-forest-drawer-close>img{display:block;width:24px;height:24px}
 .legacy-forest .legacy-forest-sun:focus-visible,.domain-overlay:has(.legacy-forest)>header>button:focus-visible{outline:0;outline-offset:0}
-.legacy-forest-drawer[data-drawer=achievements] .legacy-forest-scroll-container{border-radius:0}
 .forest-tools,.forest-shop{display:flex;gap:8px;padding:8px;flex-wrap:wrap}.forest-shop{flex-direction:column}.forest-tools button,.forest-shop button{background:var(--workspace-panel);color:inherit;border:1px solid var(--workspace-line);border-radius:8px;padding:8px;cursor:pointer}.forest-gain{color:#fff;animation:forest-gain 1.45s both}@keyframes forest-gain{80%{opacity:1}100%{opacity:0}}
 .forest-capacity{padding:8px 12px;background:var(--workspace-panel);border-radius:8px;font-size:13px}.forest-capacity p{margin:4px 0}.forest-tools button[aria-pressed=true]{font-weight:600;border-color:currentColor}
 
@@ -70,7 +72,7 @@
  .legacy-forest{flex-direction:column;min-width:0;height:auto;margin:10px;gap:10px}
  .legacy-forest .domain-forest-scene{width:100%;height:auto;min-height:320px;aspect-ratio:380/447}
  .legacy-forest>.legacy-forest-activity{flex:none;height:390px}
- .legacy-forest-drawer{width:100%;height:390px;top:auto;bottom:0;z-index:6;transform:none;opacity:0;transition:opacity .2s ease}
+ .legacy-forest-drawer{width:100%;height:min(390px,calc(100dvh - 72px));top:auto;bottom:0;z-index:6;transform:none;opacity:0;transition:opacity .2s ease}
  .legacy-forest-drawer[data-visible=true]{transform:none;opacity:1}
 }
 

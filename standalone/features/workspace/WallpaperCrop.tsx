@@ -49,37 +49,41 @@ export function WallpaperCrop({file,close}:{file:File;close():void}) {
     else setError('save');
   }
 
-  return <Dialog className="legacy-backup-dialog local-data-check wallpaper-crop-dialog"
+  return <Dialog appTile className="legacy-backup-dialog local-data-check image-crop-dialog wallpaper-crop-dialog"
     title={t('裁剪背景','Crop background')} close={close}>{dismiss=><>
-    {!image&&!error&&<p role="status">{t('正在读取图片…','Reading image…')}</p>}
-    {error==='size'&&<p role="alert">{t('请选择不超过 10 MiB 的图片。','Choose an image no larger than 10 MiB.')}</p>}
-    {error==='image'&&<p role="alert">{t('无法打开此背景图片。','Could not open this background image.')}</p>}
-    {error==='save'&&<p>{t('无法保存背景。原图和裁剪结果需同时放入现有主题库，请重试或选择较小的图片。','Could not save the background. The original and crop must both fit in the theme library. Retry or choose a smaller image.')}</p>}
-    {image&&<>
-      <canvas className="avatar-crop-preview wallpaper-crop-preview" ref={canvas} width={360}
-        height={Math.max(1,Math.round(360/ratio))} tabIndex={0}
-        aria-label={t('背景裁剪预览，使用方向键移动图片','Background crop preview. Use arrow keys to move the image.')}
-        onKeyDown={event=>{
-          const delta=arrows[event.key];if(!delta||busy||blocked)return;
-          event.preventDefault();
-          setPosition(current=>({x:clamp(current.x+delta[0]),y:clamp(current.y+delta[1])}));
-        }}
-        onPointerDown={event=>{
-          if(event.button!==0||busy||blocked)return;
-          drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,position};
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event=>{
-          const from=drag.current;if(!from||from.id!==event.pointerId)return;
-          const box=event.currentTarget.getBoundingClientRect();
-          setPosition({x:xRange>0?clamp(from.position.x-2*(event.clientX-from.x)*width/(box.width*xRange)):0,
-            y:yRange>0?clamp(from.position.y-2*(event.clientY-from.y)*height/(box.height*yRange)):0});
-        }}
-        onLostPointerCapture={()=>{drag.current=null}}
-      />
-      <CropZoom label={t('缩放','Zoom')} value={zoom} disabled={busy||blocked} change={setZoom}/>
-      <p className="avatar-crop-help">{t('拖动图片，或聚焦预览后按方向键调整位置。','Drag the image, or focus the preview and use the arrow keys.')}</p>
-    </>}
+    <div className="image-crop-scroll">
+      <div className="image-crop-body" data-local-scroll tabIndex={0}>
+        {!image&&!error&&<p role="status">{t('正在读取图片…','Reading image…')}</p>}
+        {error==='size'&&<p role="alert">{t('请选择不超过 10 MiB 的图片。','Choose an image no larger than 10 MiB.')}</p>}
+        {error==='image'&&<p role="alert">{t('无法打开此背景图片。','Could not open this background image.')}</p>}
+        {error==='save'&&<p>{t('无法保存背景。原图和裁剪结果需同时放入现有主题库，请重试或选择较小的图片。','Could not save the background. The original and crop must both fit in the theme library. Retry or choose a smaller image.')}</p>}
+        {image&&<>
+          <canvas className="avatar-crop-preview wallpaper-crop-preview" ref={canvas} width={360}
+            height={Math.max(1,Math.round(360/ratio))} tabIndex={0}
+            aria-label={t('背景裁剪预览，使用方向键移动图片','Background crop preview. Use arrow keys to move the image.')}
+            onKeyDown={event=>{
+              const delta=arrows[event.key];if(!delta||busy||blocked)return;
+              event.preventDefault();
+              setPosition(current=>({x:clamp(current.x+delta[0]),y:clamp(current.y+delta[1])}));
+            }}
+            onPointerDown={event=>{
+              if(event.button!==0||busy||blocked)return;
+              drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,position};
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={event=>{
+              const from=drag.current;if(!from||from.id!==event.pointerId)return;
+              const box=event.currentTarget.getBoundingClientRect();
+              setPosition({x:xRange>0?clamp(from.position.x-2*(event.clientX-from.x)*width/(box.width*xRange)):0,
+                y:yRange>0?clamp(from.position.y-2*(event.clientY-from.y)*height/(box.height*yRange)):0});
+            }}
+            onLostPointerCapture={()=>{drag.current=null}}
+          />
+          <CropZoom label={t('缩放','Zoom')} value={zoom} disabled={busy||blocked} change={setZoom}/>
+          <p className="avatar-crop-help">{t('拖动图片，或聚焦预览后按方向键调整位置。','Drag the image, or focus the preview and use the arrow keys.')}</p>
+        </>}
+      </div>
+    </div>
     <footer>
       <button type="button" disabled={busy} onClick={dismiss}>{text.cancel}</button>
       <button type="button" className="primary" disabled={!image||busy||blocked}

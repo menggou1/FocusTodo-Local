@@ -65,41 +65,45 @@ export function AvatarCrop({file,close}:{file:File;close():void}) {
     else setError('save');
   }
 
-  return <Dialog className="legacy-backup-dialog local-data-check avatar-crop-dialog"
+  return <Dialog appTile className="legacy-backup-dialog local-data-check image-crop-dialog avatar-crop-dialog"
     title={t('裁剪头像','Crop avatar')} close={close}>{dismiss=><>
-    {!source&&!error&&<p role="status">{t('正在读取图片…','Reading image…')}</p>}
-    {error==='size'&&<p role="alert">{t('请选择不超过 2 MiB 的图片。','Choose an image no larger than 2 MiB.')}</p>}
-    {error==='image'&&<p role="alert">{t('无法打开图片。请选择有效的 PNG、JPEG 或 GIF。','Could not open the image. Choose a valid PNG, JPEG or GIF.')}</p>}
-    {error==='save'&&<p>{t('无法保存头像。可重试，或取消以保留当前头像。','Could not save the avatar. Retry, or cancel to keep the current avatar.')}</p>}
-    {source&&error!=='image'&&<>
-      <canvas ref={canvas} width={192} height={192} className="avatar-crop-preview" tabIndex={0}
-        aria-label={t('头像裁剪预览，使用方向键移动图片','Avatar crop preview. Use arrow keys to move the image.')}
-        onKeyDown={event=>{
-          const delta:Record<string,Position>={ArrowLeft:{x:0.1,y:0},ArrowRight:{x:-0.1,y:0},ArrowUp:{x:0,y:0.1},ArrowDown:{x:0,y:-0.1}};
-          const move=delta[event.key];
-          if(!move||busy||blocked)return;
-          event.preventDefault();
-          setPosition(current=>({x:clamp(current.x+move.x),y:clamp(current.y+move.y)}));
-        }}
-        onPointerDown={event=>{
-          if(event.button!==0||busy||blocked)return;
-          drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,position};
-          event.currentTarget.setPointerCapture(event.pointerId);
-        }}
-        onPointerMove={event=>{
-          const from=drag.current;
-          if(!from||from.id!==event.pointerId)return;
-          const side=cropSide(source.image,zoom);
-          const scale=2*side/event.currentTarget.getBoundingClientRect().width;
-          const shift=(offset:number,delta:number,extent:number)=>extent>side?clamp(offset-delta*scale/(extent-side)):0;
-          setPosition({x:shift(from.position.x,event.clientX-from.x,source.image.width),
-            y:shift(from.position.y,event.clientY-from.y,source.image.height)});
-        }}
-        onLostPointerCapture={()=>{drag.current=null}}
-      />
-      <CropZoom label={t('缩放','Zoom')} value={zoom} disabled={busy||blocked} change={setZoom}/>
-      <p className="avatar-crop-help">{t('拖动图片，或聚焦预览后按方向键调整位置。','Drag the image, or focus the preview and use the arrow keys.')}</p>
-    </>}
+    <div className="image-crop-scroll">
+      <div className="image-crop-body" data-local-scroll tabIndex={0}>
+        {!source&&!error&&<p role="status">{t('正在读取图片…','Reading image…')}</p>}
+        {error==='size'&&<p role="alert">{t('请选择不超过 2 MiB 的图片。','Choose an image no larger than 2 MiB.')}</p>}
+        {error==='image'&&<p role="alert">{t('无法打开图片。请选择有效的 PNG、JPEG 或 GIF。','Could not open the image. Choose a valid PNG, JPEG or GIF.')}</p>}
+        {error==='save'&&<p>{t('无法保存头像。可重试，或取消以保留当前头像。','Could not save the avatar. Retry, or cancel to keep the current avatar.')}</p>}
+        {source&&error!=='image'&&<>
+          <canvas ref={canvas} width={192} height={192} className="avatar-crop-preview" tabIndex={0}
+            aria-label={t('头像裁剪预览，使用方向键移动图片','Avatar crop preview. Use arrow keys to move the image.')}
+            onKeyDown={event=>{
+              const delta:Record<string,Position>={ArrowLeft:{x:0.1,y:0},ArrowRight:{x:-0.1,y:0},ArrowUp:{x:0,y:0.1},ArrowDown:{x:0,y:-0.1}};
+              const move=delta[event.key];
+              if(!move||busy||blocked)return;
+              event.preventDefault();
+              setPosition(current=>({x:clamp(current.x+move.x),y:clamp(current.y+move.y)}));
+            }}
+            onPointerDown={event=>{
+              if(event.button!==0||busy||blocked)return;
+              drag.current={id:event.pointerId,x:event.clientX,y:event.clientY,position};
+              event.currentTarget.setPointerCapture(event.pointerId);
+            }}
+            onPointerMove={event=>{
+              const from=drag.current;
+              if(!from||from.id!==event.pointerId)return;
+              const side=cropSide(source.image,zoom);
+              const scale=2*side/event.currentTarget.getBoundingClientRect().width;
+              const shift=(offset:number,delta:number,extent:number)=>extent>side?clamp(offset-delta*scale/(extent-side)):0;
+              setPosition({x:shift(from.position.x,event.clientX-from.x,source.image.width),
+                y:shift(from.position.y,event.clientY-from.y,source.image.height)});
+            }}
+            onLostPointerCapture={()=>{drag.current=null}}
+          />
+          <CropZoom label={t('缩放','Zoom')} value={zoom} disabled={busy||blocked} change={setZoom}/>
+          <p className="avatar-crop-help">{t('拖动图片，或聚焦预览后按方向键调整位置。','Drag the image, or focus the preview and use the arrow keys.')}</p>
+        </>}
+      </div>
+    </div>
     <footer>
       <button type="button" disabled={busy} onClick={dismiss}>{text.cancel}</button>
       <button type="button" className="primary" disabled={!source||error==='image'||busy||blocked}

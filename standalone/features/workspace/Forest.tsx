@@ -2,9 +2,9 @@ import { ForestTree } from './ForestTree';
 import { ForestTreeGuide } from './ForestTreeGuide';
 import { Avatar } from './Avatar';
 import { SettingsSelect } from './SoundSettings';
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useWorkspace } from './Context';
-import { Dialog } from './Dialog';
+import { Dialog, DialogTile } from './Dialog';
 import { achievementCatalog } from '../../domain/achievements.mjs';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
 
@@ -53,19 +53,29 @@ function usePaintedBackground(url:string) {
  * 300ms transform transition, then unmount after the close transition. */
 function ForestDrawer({kind,title,closeLabel,close,children}:{kind:ForestPanel;title:string;closeLabel:string;close():void;children:ReactNode}){
  const [visible,setVisible]=useState(false),closing=useRef(false),exit=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
- const closeButton=useRef<HTMLButtonElement>(null);
+ const closeButton=useRef<HTMLButtonElement>(null),panel=useRef<HTMLElement>(null),heading=useId();
  useEffect(()=>{const enter=setTimeout(()=>setVisible(true),10);return()=>{clearTimeout(enter);clearTimeout(exit.current)}},[]);
  useEffect(()=>{
   if(!visible)return;
   const button=closeButton.current;
-  if(matchMedia('(max-width:730px)').matches)button?.scrollIntoView({block:'nearest'});
+  if(matchMedia('(max-width:730px)').matches)panel.current?.scrollIntoView({block:'nearest'});
   button?.focus({preventScroll:true});
  },[visible]);
  function dismiss(){if(closing.current)return;closing.current=true;setVisible(false);exit.current=setTimeout(close,300)}
- return <aside className="legacy-forest-drawer" data-visible={visible} data-drawer={kind}
+ return <aside ref={panel} className="legacy-forest-drawer" data-visible={visible} data-drawer={kind} aria-labelledby={heading}
   onKeyDown={event=>{if(event.key==='Escape'){event.preventDefault();dismiss()}}}>
-  <button ref={closeButton} className="legacy-forest-drawer-close" aria-label={closeLabel} onClick={dismiss}><img src={image('close-drawer')} alt=""/></button>
-  <div className="legacy-forest-activity expanded" data-drawer={kind}><header>{title}</header>{children}</div>
+  <div className="legacy-forest-activity expanded" data-drawer={kind}>
+   <header className="legacy-dialog-tile-heading">
+    <DialogTile/>
+    <h2 id={heading}>{title}</h2>
+    <button type="button" ref={closeButton} className="legacy-forest-drawer-close" aria-label={closeLabel} onClick={dismiss}><img src={image('close-drawer')} alt=""/></button>
+   </header>
+   <div className="legacy-forest-scroll-container">
+    <div className="legacy-forest-activity-list" data-forest-scroll={kind} role="region" aria-labelledby={heading} tabIndex={0}>
+     {children}
+    </div>
+   </div>
+  </div>
  </aside>;
 }
 function ForestGuidance() {
@@ -76,9 +86,7 @@ function ForestGuidance() {
  const realStreakRewards=achievementCatalog.filter(item=>item.metric==='login')
   .map(({target,reward})=>t(`${target} 天得 ${reward} g`,`${reward} g at ${target} days`))
   .join(t('、',', '));
- return <div className="legacy-forest-scroll-container">
-  <div className="legacy-forest-activity-list" data-forest-scroll="help" role="region" aria-label={language.legacyText('frt_guide_title')} tabIndex={0}>
-   <div className="legacy-forest-help">
+ return <div className="legacy-forest-help">
     <section>
      <h3>{language.legacyText('frt_guide_rule')}</h3>
      <p>{t('树木等级按可用阳光余额计算。累计获得记录历次入账的总量，花费阳光不会减少累计。','Your available sunlight balance determines your tree level. Lifetime earned counts all sunlight credited and stays the same when you spend.')}</p>
@@ -105,8 +113,6 @@ function ForestGuidance() {
       <p>{t('成熟后可点单个阳光或「一键收取」手动领取。图中的时间仅作示意，成熟阳光不会过期。','Once mature, collect sunlight manually by clicking a sun or choosing Collect all. The time printed in the illustration is for reference. Mature sunlight does not expire.')}</p>
      </div>
     </section>
-   </div>
-  </div>
  </div>;
 }
 
@@ -306,9 +312,9 @@ export function Forest() {
     <MakeupCardIcon/><span>{t('购买补签卡','Buy makeup card')}</span><small>{forestRules.makeupPrice} g</small>
    </button>
   </div>
- </div>:show==='log'?<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="log" tabIndex={0}><p>{t('可用','Available')} {balance} g · {t('累计获得','Lifetime earned')} {Number(state.lifetime)} g</p><nav className="forest-tools" aria-label={t('账目筛选','Filter transactions')}>{(['all','income','expense'] as const).map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{[t('全部','All'),t('收入','Income'),t('支出','Expenses')][i]}</button>)}</nav>
+ </div>:show==='log'?<><p>{t('可用','Available')} {balance} g · {t('累计获得','Lifetime earned')} {Number(state.lifetime)} g</p><nav className="forest-tools" aria-label={t('账目筛选','Filter transactions')}>{(['all','income','expense'] as const).map((value,i)=><button key={value} aria-pressed={filter===value} onClick={()=>setFilter(value)}>{[t('全部','All'),t('收入','Income'),t('支出','Expenses')][i]}</button>)}</nav>
  {entries.length===0&&<p>{filter==='income'?t('暂无收入记录','No income yet'):filter==='expense'?t('暂无支出记录','No expenses yet'):t('暂无账目记录','No transactions yet')}</p>}
- {entries.slice().reverse().map((entry,i)=><div className="legacy-forest-activity-row" key={i}><div><strong>{events[entry.kind]||t('成就','Achievement')+' '+entry.kind}</strong><time>{new Date(entry.time).toLocaleString()}</time></div><span>{entry.amount>0?'+':''}{entry.amount} g</span></div>)}</div></div>:show==='achievements'?<div className="legacy-forest-scroll-container"><div className="legacy-forest-activity-list" data-forest-scroll="achievements">{earned&&achievements.map(([id,zh,en,metric,target,reward],index)=><div key={id} className="domain-achievement" data-achievement={id} data-earned={!!earned.earned[id]}><img src={image('rank-'+['bronze','silver','gold'][index%3])} alt={earned.earned[id]?t('已完成','Completed'):t('未完成','Incomplete')}/><div><strong>{t(zh,en)}</strong><small>{metric==='login'?t('真实连续签到','Consecutive real check-ins'):services.language.text(descriptions[index]) as string} · {Math.min(target/(metric==='seconds'?3600:1),Math.floor(earned.metrics[metric]/(metric==='seconds'?3600:1)))}/{metric==='seconds'?target/3600:target}</small></div><span>+{reward}g</span></div>)}</div></div>:<ForestGuidance/>}
+ {entries.slice().reverse().map((entry,i)=><div className="legacy-forest-activity-row" key={i}><div><strong>{events[entry.kind]||t('成就','Achievement')+' '+entry.kind}</strong><time>{new Date(entry.time).toLocaleString()}</time></div><span>{entry.amount>0?'+':''}{entry.amount} g</span></div>)}</>:show==='achievements'?<>{earned&&achievements.map(([id,zh,en,metric,target,reward],index)=><div key={id} className="domain-achievement" data-achievement={id} data-earned={!!earned.earned[id]}><img src={image('rank-'+['bronze','silver','gold'][index%3])} alt={earned.earned[id]?t('已完成','Completed'):t('未完成','Incomplete')}/><div><strong>{t(zh,en)}</strong><small>{metric==='login'?t('真实连续签到','Consecutive real check-ins'):services.language.text(descriptions[index]) as string} · {Math.min(target/(metric==='seconds'?3600:1),Math.floor(earned.metrics[metric]/(metric==='seconds'?3600:1)))}/{metric==='seconds'?target/3600:target}</small></div><span>+{reward}g</span></div>)}</>:<ForestGuidance/>}
  </ForestDrawer>}
  {makeupDate&&<Dialog className="legacy-backup-dialog forest-makeup-dialog" appTile title={t('确认补签','Confirm makeup')} close={()=>setMakeupDate('')}>{dismiss=>
   <form onSubmit={event=>{event.preventDefault();if(!busy&&!blocked&&cards>0&&!makeupUnavailable)void confirmMakeup()}}>

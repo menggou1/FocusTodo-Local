@@ -285,6 +285,13 @@
 .image-stage-actions .primary{background:var(--workspace-accent);border-color:var(--workspace-accent);color:#fff}
 .migration-storage-check .image-integrity-counts :is(th,td):not(:first-child){width:1%;text-align:right;white-space:nowrap}
 .migration-storage-scroll .legacy-backup-analysis:first-child{margin-top:0}
+.image-crop-dialog[open]{display:flex;flex-direction:column;overflow:hidden}
+.image-crop-dialog>header,.image-crop-dialog>footer{flex:none}
+.image-crop-dialog>header>h2{padding-inline-end:28px;line-height:1.3}
+.image-crop-dialog>header>button{display:block;top:50%;right:0;transform:translateY(-50%);line-height:24px}
+.image-crop-scroll{position:relative;display:flex;flex-direction:column;min-height:0}
+.image-crop-body{min-height:0;overflow:auto;overscroll-behavior:contain;padding-inline-end:12px}
+.image-crop-body:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
 .avatar-crop-dialog{width:400px}
 .avatar-crop-preview{display:block;width:min(192px,100%);height:auto;margin:12px auto;border-radius:50%;background:var(--workspace-selected);outline-offset:4px;touch-action:none;cursor:grab}
 .avatar-crop-preview:active{cursor:grabbing}

@@ -84,6 +84,66 @@ async function cropZoomEndpoints(page,engine,slider,preview,settingsAppearance){
  }
  assert.deepEqual(await rangeAppearance(slider),settingsAppearance,'Crop and settings slider share appearance and input geometry');
 }
+async function assertTiledScroll(panel,body,requireOverflow=false,onEnd) {
+ await panel.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+ const chrome=()=>panel.evaluate(el=>{
+  const rect=node=>{
+   const {x,y,width,height}=node.getBoundingClientRect();
+   return {x,y,width,height};
+  };
+  return {header:rect(el.querySelector('header')),footer:el.querySelector('footer')&&rect(el.querySelector('footer'))};
+ });
+ const tile=panel.locator('header > .legacy-dialog-tile');
+ assert.deepEqual(await tile.evaluate(async el=>{
+  await el.decode();
+  const {width,height}=el.getBoundingClientRect();
+  return {width,height};
+ }),{width:44,height:44});
+ const track=body.locator('..').locator(':scope > .legacy-local-scroll-track');
+ await track.waitFor({state:'attached'});
+ assert.equal(await panel.locator('.legacy-local-scroll-track').count(),1);
+ const metrics=await body.evaluate(el=>({
+  overflow:el.scrollHeight-el.clientHeight,horizontal:el.scrollWidth-el.clientWidth,
+  scrollbar:getComputedStyle(el).scrollbarWidth,
+ }));
+ assert(metrics.horizontal<=1);
+ assert.equal(metrics.scrollbar,'none');
+ if(requireOverflow)assert(metrics.overflow>1);
+ if(metrics.overflow>1){
+  await track.evaluate(el=>{if(el.hidden)throw Error('Shared thumb is hidden despite overflowing body')});
+  const before=await chrome();
+  await body.press('End');
+  await body.evaluate(el=>new Promise((resolve,reject)=>{
+   const start=performance.now();
+   function poll(){
+    if(el.scrollTop+el.clientHeight>=el.scrollHeight-1)resolve();
+    else if(performance.now()-start>2500)reject(Error('Keyboard End did not reach the scroll body end'));
+    else requestAnimationFrame(poll);
+   }
+   poll();
+  }));
+  assert(await body.evaluate(el=>el.lastElementChild.getBoundingClientRect().bottom<=el.getBoundingClientRect().bottom+1),
+   'Last content is visible inside the scroll body');
+  assert.deepEqual(await chrome(),before);
+  await onEnd?.();
+  await body.evaluate(el=>{el.scrollTop=0});
+ }
+}
+
+async function assertCropChrome(page,dialog,zh,engine,suffix) {
+ const size=page.viewportSize();
+ if(zh)await page.setViewportSize({width:375,height:340});
+ const header=dialog.locator('header');
+ const close=header.getByRole('button',{name:zh?'关闭':'Close',exact:true});
+ await close.waitFor();
+ await assertTiledScroll(dialog,dialog.locator('[data-local-scroll]'),zh);
+ const bounds=await dialog.boundingBox(),footer=await dialog.locator('footer').boundingBox();
+ assert(bounds.y>=0&&bounds.y+bounds.height<=page.viewportSize().height+1);
+ assert(footer.y+footer.height<=bounds.y+bounds.height+1&&footer.y>=bounds.y);
+ if(zh)await page.screenshot({path:path.join(evidence,engine+'-crop-'+suffix+'-short-375.png')});
+ if(zh)await page.setViewportSize(size);
+}
+
 function assertAvatarPng(rendered,original,side){
  const png=Buffer.from(rendered.split(',')[1],'base64');
  assert.equal(png.readUInt32BE(16),side);assert.equal(png.readUInt32BE(20),side);
@@ -576,8 +636,12 @@ function snapshot(page){return page.evaluate(async()=>{
      const bounds=panel.getBoundingClientRect();
      const header=panel.querySelector('header').getBoundingClientRect();
      const close=panel.querySelector('.legacy-forest-drawer-close').getBoundingClientRect();
+     const title=panel.querySelector('header h2').getBoundingClientRect();
+     const body=panel.querySelector('[data-forest-scroll]').getBoundingClientRect();
      return {
       headerX:header.left-bounds.left,headerY:header.top-bounds.top,
+      titleX:title.left-header.left,titleY:title.top-header.top,titleHeight:title.height,
+      bodyY:body.top-header.bottom,
       closeRight:bounds.right-close.right,closeY:close.top-bounds.top,
       closeWidth:close.width,closeHeight:close.height,
      };
@@ -585,6 +649,21 @@ function snapshot(page){return page.evaluate(async()=>{
     const shot=suffix=>page.screenshot({path:path.join(evidence,`${engine}-forest-guide-${colorScheme}-${width}-${suffix}.png`)});
     await page.locator('[data-view=forest]').click();
     await forest.locator('.forest-capacity strong').waitFor();
+    if(width===375){
+     await page.getByTestId('close-page').click();
+     await forest.waitFor({state:'detached'});
+     await page.evaluate(key=>{
+      const state=JSON.parse(localStorage.getItem(key));
+      const rows=Array.from({length:16},(_,n)=>({kind:'collect',amount:1,time:Date.now()-60000*(n+1)}));
+      state.log.unshift(...rows);
+      state.fields.Sunlight=String(Number(state.fields.Sunlight)+rows.length);
+      state.lifetime+=rows.length;
+      localStorage.setItem(key,JSON.stringify(state));
+     },ledgerKey);
+     await page.reload();await ready(page);
+     await page.locator('[data-view=forest]').click();
+     await forest.locator('.forest-capacity strong').waitFor();
+    }
     const before=await readLedger();assert(before);
     await show(t('Forest guide','专注森林攻略'),'help',t('Guidance','专注森林攻略'));
     const guide=drawer.getByRole('region',{name:t('Guidance','专注森林攻略')});
@@ -631,24 +710,29 @@ function snapshot(page){return page.evaluate(async()=>{
     }
     assert(await guide.evaluate(el=>el.scrollHeight>el.clientHeight&&el.scrollWidth<=el.clientWidth+1));
     await shot('rules');
-    await guide.press('End');
-    await page.waitForFunction(()=>{const el=document.querySelector('[data-forest-scroll=help]');return el.scrollTop+el.clientHeight>=el.scrollHeight-1});
-    assert.equal(await guide.getByRole('heading',{name:t('How to collect sunlight','如何收集阳光')}).count(),1);
-    await shot('collection');
+    await assertTiledScroll(drawer,guide,true,async()=>{
+     assert.equal(await guide.getByRole('heading',{name:t('How to collect sunlight','如何收集阳光')}).count(),1);
+     await shot('collection');
+    });
     await close();
     await show(t('Achievements','成就'),'achievements',t('Achievements','成就'));
     assert.deepEqual(await chrome(),header);
     await drawer.locator('.domain-achievement').first().waitFor();
-    await shot('achievements');await close();
+    await assertTiledScroll(drawer,drawer.locator('[data-forest-scroll=achievements]'),true);
+    await shot('achievements');
+    await drawer.locator('[data-forest-scroll=achievements]').press('Escape');
+    await drawer.waitFor({state:'detached'});
     await show(t('Shop','商店'),'shop',t('Shop','商店'));
     assert.deepEqual(await chrome(),header);
     await drawer.getByRole('button',{name:t('Buy medal','购买奖章')+' · '+rules.levels.at(-1)+' g',exact:true}).waitFor();
     await drawer.getByRole('button',{name:t('Buy makeup card','购买补签卡')+' · '+rules.makeupPrice+' g',exact:true}).waitFor();
+    await assertTiledScroll(drawer,drawer.locator('[data-forest-scroll=shop]'));
     await shot('shop');await close();
     await show(t('Sunlight log','阳光日志'),'log',t('Sunlight log','阳光日志'));
     assert.deepEqual(await chrome(),header);
     await drawer.getByRole('button',{name:t('Income','收入'),exact:true}).click();
     await drawer.getByText(t('Check-in reward','签到奖励'),{exact:true}).waitFor();
+    await assertTiledScroll(drawer,drawer.locator('[data-forest-scroll=log]'),width===375);
     await shot('log');await close();
     assert.equal(await readLedger(),before);
    },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
@@ -1135,7 +1219,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.locator('[data-settings-tab=pomodoro]').click();
    const settingsAppearance=await rangeAppearance(page.locator('.legacy-sound-row input[type=range]').first());
    await page.locator('[data-settings-tab=account]').click();
-   await page.setViewportSize({width:375,height:720});
+   if(zh)await page.setViewportSize({width:375,height:720});
    const dialog=page.getByRole('dialog',{name:zh?'裁剪头像':'Crop avatar',exact:true});
    const preview=dialog.locator('canvas'), confirm=dialog.locator('footer .primary');
    const select=async (buffer,name='sample.png',mimeType='image/png')=>{
@@ -1149,6 +1233,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const before=await snapshot(page);
    await pick();
    await preview.waitFor();
+   await assertCropChrome(page,dialog,zh,engine,'avatar');
    await cropZoomEndpoints(page,engine,dialog.getByRole('slider',{name:zh?'缩放':'Zoom'}),preview,settingsAppearance);
    assert.deepEqual(await sample(),[0,170,0,255]);
    assert.equal(await page.locator('.domain-avatar').getAttribute('src'),previous);
@@ -1376,6 +1461,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await select(original);await preview.waitFor();
    const pixel=()=>preview.evaluate(canvas=>[...canvas.getContext('2d').getImageData(Math.floor(canvas.width/2),Math.floor(canvas.height/2),1,1).data]);
    assert.deepEqual(await pixel(),[0,170,0,255]);
+   await assertCropChrome(page,dialog,zh,engine,'background');
    await cropZoomEndpoints(page,engine,dialog.getByRole('slider',{name:zh?'缩放':'Zoom'}),preview,settingsAppearance);
    const bounds=await preview.boundingBox();
    const x=bounds.x+bounds.width/2,y=bounds.y+bounds.height/2;

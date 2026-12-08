@@ -4,6 +4,10 @@ import { useWorkspace } from './Context';
 import icon48 from '../../../public/img/focus-app_48.png?url';
 import icon120 from '../../../public/img/focus-app_120.png?url';
 
+export function DialogTile() {
+  return <img className="legacy-dialog-tile" src={icon48} srcSet={icon48+' 48w, '+icon120+' 120w'} sizes="44px" width={44} height={44} alt=""/>;
+}
+
 export function useWindowClose(close: () => void, immediate = false) {
   const [closing, setClosing] = useState(false), timer = useRef<ReturnType<typeof setTimeout> | null>(null), latest = useRef(close);
   latest.current = close;
@@ -31,7 +35,7 @@ export function Dialog({ title, close, children, className='',inline=false, moti
   if(inline)return <section className={'legacy-inline-dialog '+className} aria-label={title}>{content}</section>;
   return createPortal(<dialog data-app-interaction-root ref={ref} className={'workspace-dialog '+className+' '+(motion || ownMotion.motion)} aria-labelledby={heading} onCancel={event => { if(event.target!==event.currentTarget)return;event.preventDefault(); if (!busy) requestClose(); }}>
     <header className={appTile?'legacy-dialog-tile-heading':undefined}>
-      {appTile&&<img className="legacy-dialog-tile" src={icon48} srcSet={icon48+' 48w, '+icon120+' 120w'} sizes="44px" width={44} height={44} alt=""/>}
+      {appTile&&<DialogTile/>}
       <h2 id={heading}>{title}</h2>{showClose&&<button type="button" aria-label={text.close} onClick={requestClose} disabled={busy}>×</button>}
     </header>
     {error && <p className="danger" role="alert" data-selectable>{text[error as 'blocked' | 'conflict' | 'validation' | 'failed']}</p>}
