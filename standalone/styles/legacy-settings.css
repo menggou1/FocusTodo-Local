@@ -243,10 +243,15 @@
 .legacy-about .about-icon-link:focus-visible{outline:3px solid #4295c4;outline-offset:2px}
 .legacy-about-note{margin:0;color:var(--workspace-muted);font-size:13px;line-height:20px}
 @media(max-width:620px){
-  .legacy-settings[data-tab=about]>nav{flex-basis:clamp(104px,38vw,228px);min-width:0}
-  .legacy-settings[data-tab=about]>nav>button{width:calc(100% - 16px);height:auto;min-height:38px;margin-inline:8px;padding-inline:8px}
-  .legacy-settings[data-tab=about]>nav>button>:is(img,svg){flex:none}
-  .legacy-settings[data-tab=about]>nav>button>span{height:auto;overflow-wrap:anywhere}
+  .legacy-settings:is([data-tab=about],[data-tab=account])>nav{flex-basis:clamp(104px,38vw,228px);min-width:0}
+  .legacy-settings:is([data-tab=about],[data-tab=account])>nav>button{width:calc(100% - 16px);height:auto;min-height:38px;margin-inline:8px;padding-inline:8px}
+  .legacy-settings:is([data-tab=about],[data-tab=account])>nav>button>:is(img,svg){flex:none}
+  .legacy-settings:is([data-tab=about],[data-tab=account])>nav>button>span{height:auto;overflow-wrap:anywhere}
+  .legacy-settings[data-tab=account]>nav input.settings-page-search[type=search]{box-sizing:border-box;width:calc(100% - 16px);min-width:0;max-width:calc(100% - 16px);margin-inline:8px}
+  .legacy-settings[data-tab=account] .legacy-account-row{display:grid;height:auto;gap:8px;align-content:center}
+  .legacy-settings[data-tab=account] .legacy-account-row input{width:min(100%,193px)!important}
+  .legacy-settings[data-tab=account] .legacy-account-actions button{max-width:100%;height:auto;min-height:30px;line-height:1.35;padding-block:4px}
+
   .legacy-about .legacy-account-row{grid-template-columns:minmax(0,40%) minmax(0,1fr);column-gap:8px}
 }
 
@@ -261,7 +266,6 @@
 .local-data-check .legacy-backup-analysis th{width:auto}
 .local-data-check .legacy-backup-analysis td{width:1%}
 .local-check-entry{height:auto;padding-block:9px}
-.local-check-entry>.legacy-account-actions{flex:1;min-width:0;flex-wrap:wrap}
 @media(max-width:600px){
   .local-check-entry{display:grid;gap:8px;justify-items:start}
 }

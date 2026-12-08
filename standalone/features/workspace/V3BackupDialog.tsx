@@ -15,10 +15,11 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   const [phase,setPhase]=useState<V3InspectionPhase|V3ExportPhase>();
   const [cancelled,setCancelled]=useState(false);
   const result=preview?.summary;
-  const [error,setError]=useState(''),[downloadStarted,setDownloadStarted]=useState(false);
+  const [error,setError]=useState(''),[download,setDownload]=useState<'idle'|'started'|'confirmed'>('idle');
+  const [confirming,setConfirming]=useState(false);
   const input=useRef<HTMLInputElement>(null),submitButton=useRef<HTMLButtonElement>(null);
   const live=useRef(true),working=useRef(false),inspection=useRef<AbortController|null>(null);
-  const exportJob=useRef<AbortController|null>(null);
+  const exportJob=useRef<AbortController|null>(null),confirmingSave=useRef(false);
   const retained=useRef<V3BackupPreview|undefined>(undefined);
   useEffect(()=>{
     live.current=true;
@@ -30,7 +31,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
       retained.current?.discard();
     };
   },[]);
-  useEffect(()=>{if(cancelled)submitButton.current?.focus()},[cancelled]);
+  useEffect(()=>{if(cancelled||download==='confirmed')submitButton.current?.focus()},[cancelled,download]);
 
   function clearPreview() {
     retained.current?.discard();
@@ -64,10 +65,10 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   }
 
   async function submit() {
-    if(working.current||inspection.current||exportJob.current||!backup.supported||!live.current||(!exporting&&(!file||preview)))return;
+    if(working.current||inspection.current||exportJob.current||confirmingSave.current||!backup.supported||!live.current||(!exporting&&(!file||preview)))return;
     setError('');
     setCancelled(false);
-    setDownloadStarted(false);
+    setDownload('idle');
     setBusy(true);
     if(!exporting&&file){
       const controller=new AbortController();
@@ -99,7 +100,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
       });
       if(!current())return;
       downloadV3(data);
-      setDownloadStarted(true);
+      setDownload('started');
     } catch(failure) {
       if(current())setError((failure as {code?:string})?.code||'failed');
     } finally {
@@ -108,6 +109,22 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
         setBusy(false);
         setPhase(undefined);
       }
+    }
+  }
+
+  async function confirmSave() {
+    if(!live.current||download!=='started'||confirmingSave.current||exportJob.current)return;
+    confirmingSave.current=true;
+    setConfirming(true);
+    setError('');
+    try {
+      await backup.confirmedSave.confirm();
+      if(live.current)setDownload('confirmed');
+    } catch {
+      if(live.current)setError('confirm-save');
+    } finally {
+      confirmingSave.current=false;
+      if(live.current)setConfirming(false);
     }
   }
 
@@ -140,6 +157,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     'v3-content':t('数据含有此预览不支持的字段或引用。请保留 V1/V2 备份。','The data contains fields or references this preview does not support. Keep a V1/V2 backup.'),
     'v3-active-timer':t('请先结束当前计时会话，再恢复备份。','End the current timer session before restoring this backup.'),
     'rolled-back':t('恢复写入失败，原数据已恢复。','Restore failed during writing. The previous data was restored.'),
+    'confirm-save':t('无法记录这次保存确认，请重试。','Could not record this save confirmation. Try again.'),
     failed:t('操作未完成，请重试。','The operation could not be completed. Try again.'),
   };
   const labels:Record<string,string>={Project:t('项目与清单','Projects and lists'),Task:t('任务','Tasks'),Subtask:t('子任务','Subtasks'),
@@ -179,7 +197,8 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
           {cancelled&&<p role="status">{exporting?
             t('已取消生成备份，未发起下载。可以重试。','Backup generation cancelled. No download started. You can try again.'):
             t('已取消检查。可以使用当前文件重试。','Inspection cancelled. You can retry the current file.')}</p>}
-          {downloadStarted&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
+          {download==='started'&&<p role="status">{t('已发起下载，请在浏览器中确认文件已保存。','Download started. Confirm the file was saved in your browser.')}</p>}
+          {download==='confirmed'&&<p role="status">{t('已记录你的保存确认。','Your save confirmation was recorded.')}</p>}
           {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
           {result&&<section aria-label={t('备份摘要','Backup summary')}>
             <p>V3 · <time dateTime={result.created}>{result.created}</time></p>
@@ -205,9 +224,10 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
       <footer><button type="button" disabled={restoring} onClick={exporting&&busy?()=>cancelExport(true):callback}>{exporting&&busy?text.cancel:text.close}</button>
         {busy&&!exporting&&!restoring&&<button type="button" onClick={()=>cancelCheck(true)}>{t('取消检查','Cancel inspection')}</button>}
         {preview?<button type="button" className="primary" disabled={busy||blocked} onClick={()=>void restore(callback)}>{t('替换数据并恢复 V3','Replace data and restore V3')}</button>:
-          <button ref={submitButton} className="primary" disabled={!backup.supported||busy||(!exporting&&!file)}>
+          <button ref={submitButton} className={download==='started'?undefined:'primary'} disabled={!backup.supported||busy||confirming||(!exporting&&!file)}>
             {exporting?t('下载备份','Download backup'):t('检查文件','Inspect file')}
-          </button>}</footer>
+          </button>}
+        {download==='started'&&<button type="button" className="primary" disabled={confirming} onClick={()=>void confirmSave()}>{t('我已保存','I saved it')}</button>}</footer>
     </form>
   }</Dialog>;
 }

@@ -1836,6 +1836,125 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.deepEqual(fresh.external,[]);assert.deepEqual(fresh.errors,[]);
    }finally{await fresh.context.close()}
   });
+  for(const [locale,colorScheme,width] of [['en','light',1280],['zh-CN','dark',375]]){
+   await run(browser,engine,'V3 explicit backup save confirmation '+locale,async({page,context})=>{
+    const zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
+    const label=t('Download full V3 backup','下载完整 V3 备份');
+    const openAccount=async p=>{
+     await p.locator('[data-view=settings]').click();
+     await p.locator('[data-settings-tab=account]').click();
+    };
+    const status=p=>p.locator('.legacy-backup-save-status');
+    const none=t('No confirmation yet','还没有确认记录');
+    const savedRecord=async()=>{
+     const {dbs}=await snapshot(page);
+     const rows=Object.values(dbs).flat().find(([name])=>name==='LocalMeta')[1];
+     return rows.find(row=>row.id==='confirmed-backup-save');
+    };
+    await add(page,'Synthetic backup confirmation task');
+    await openAccount(page);
+    await status(page).getByText(none,{exact:false}).waitFor();
+    const dialog=page.getByRole('dialog',{name:label,exact:true});
+    const generate=dialog.getByRole('button',{name:t('Download backup','下载备份'),exact:true});
+    const confirm=dialog.getByRole('button',{name:t('I saved it','我已保存'),exact:true});
+    const open=()=>page.getByRole('button',{name:label,exact:true}).click();
+    const close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})};
+    const download=async()=>{
+     const [result]=await Promise.all([page.waitForEvent('download'),generate.click()]);
+     return fs.readFileSync(await result.path());
+    };
+    await installV3ExportProbe(page);
+    await open();
+    assert.equal(await confirm.count(),0);
+    await page.evaluate(()=>{window.v3ExportProbe.hold=true});
+    await generate.click();
+    await page.waitForFunction(()=>window.v3ExportProbe.held.length===1);
+    await dialog.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();
+    await page.evaluate(()=>{window.v3ExportProbe.hold=false;window.v3ExportProbe.held.shift()()});
+    assert.equal(await confirm.count(),0);
+    await page.evaluate(()=>{
+     const click=HTMLAnchorElement.prototype.click;
+     HTMLAnchorElement.prototype.click=function(){
+      if(this.download.endsWith('.ftbackup')){
+       HTMLAnchorElement.prototype.click=click;throw Error('Synthetic download failure');
+      }
+      return click.call(this);
+     };
+    });
+    await generate.click();
+    await dialog.getByRole('alert').waitFor();
+    assert.equal(await confirm.count(),0);
+    await download();await confirm.waitFor();await close();
+    await status(page).getByText(none,{exact:false}).waitFor();
+
+    const peer=await context.newPage();
+    try{
+     await peer.goto(url);await ready(peer);await openAccount(peer);
+     await status(peer).getByText(none,{exact:false}).waitFor();
+     await open();await download();await confirm.waitFor();
+     await status(peer).getByText(none,{exact:false}).waitFor();
+     const confirmBounds=await confirm.boundingBox();
+     assert(confirmBounds&&confirmBounds.x>=0&&confirmBounds.x+confirmBounds.width<=width&&confirmBounds.y>=0&&confirmBounds.y+confirmBounds.height<=page.viewportSize().height,
+      'Save confirmation is reachable within the viewport');
+     await page.screenshot({path:path.join(evidence,engine+'-v3-save-confirmation-'+locale+'.png')});
+     await page.evaluate(()=>{
+      const put=IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put=function(value,...args){
+       const request=put.call(this,value,...args);
+       if(this.name==='LocalMeta'&&value.id==='confirmed-backup-save'){
+        IDBObjectStore.prototype.put=put;request.addEventListener('success',()=>this.transaction.abort(),{once:true});
+       }
+       return request;
+      };
+     });
+     await confirm.click();
+     await dialog.getByRole('alert').getByText(t('Could not record this save confirmation. Try again.','无法记录这次保存确认，请重试。')).waitFor();
+     await status(peer).getByText(none,{exact:false}).waitFor();
+     assert.equal(await savedRecord(),undefined);
+     await confirm.press('Enter');
+     await dialog.getByRole('status').getByText(t('Your save confirmation was recorded.','已记录你的保存确认。')).waitFor();
+     const peerTime=status(peer).locator('time');
+     await peerTime.waitFor();
+     const first=await peerTime.getAttribute('datetime');
+     assert.match(first,/^\d{4}-\d{2}-\d{2}T/);
+     assert.match(await status(peer).innerText(),/V3/);
+     const archive=await download();await close();
+     const archiveData=JSON.parse(archive.subarray(10,-32));
+     assert(!JSON.stringify(archiveData).includes('confirmed-backup-save'));
+     assert.equal(await status(page).locator('time').getAttribute('datetime'),first);
+     await page.reload();await ready(page);await openAccount(page);
+     assert.equal(await status(page).locator('time').getAttribute('datetime'),first);
+     const latest=new Date(Date.parse(first)+60000);
+     await page.clock.setFixedTime(latest);
+     await open();await download();await confirm.click();
+     await dialog.getByRole('status').getByText(t('Your save confirmation was recorded.','已记录你的保存确认。')).waitFor();
+     await status(peer).locator('time[datetime="'+latest.toISOString()+'"]').waitFor();
+     await close();
+     assert.equal((await savedRecord()).confirmedAt,+latest);
+     await status(page).scrollIntoViewIfNeeded();
+     assert(await status(page).evaluate(el=>{
+      const bounds=el.getBoundingClientRect(),content=el.closest('.legacy-settings-content');
+      const clip=content.getBoundingClientRect();
+      const search=content.parentElement.querySelector('input[type=search]').getBoundingClientRect();
+      return bounds.width>=140&&bounds.left>=clip.left&&bounds.right<=clip.right&&bounds.bottom<=clip.bottom&&search.right<=clip.left;
+     }));
+     await page.screenshot({path:path.join(evidence,engine+'-v3-save-status-'+locale+'.png')});
+
+     // A legacy archive can carry an arbitrary setting or extra table, but not a local receipt.
+     const legacy=JSON.parse(await downloadCompatibility(page));
+     legacy.localStorage['confirmed-backup-save']=JSON.stringify({confirmedAt:0,version:3});
+     legacy.indexedDB.LocalMeta=[{id:'confirmed-backup-save',confirmedAt:0,version:3}];
+     await page.getByLabel(t('Import data','导入数据'),{exact:true}).setInputFiles({
+      name:'legacy.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(legacy)),
+     });
+     const importDialog=page.locator('.legacy-backup-restore');
+     await importDialog.locator('footer button.primary').click();
+     await page.locator('.legacy-task-delete button.primary').click();
+     await importDialog.waitFor({state:'detached'});
+     assert.equal(await status(page).locator('time').getAttribute('datetime'),latest.toISOString());
+    }finally{await peer.close()}
+   },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
+  }
   await run(browser,engine,'historical backup check validates V1 and V2 without restoring',async({page})=>{
    // Keep interception enabled for this page instead of toggling Firefox's
    // file chooser subscription between successive button activations.

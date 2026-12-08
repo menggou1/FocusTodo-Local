@@ -250,6 +250,11 @@ export interface CoreServices {
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
     readonly backupV3: {
         readonly supported: boolean; readonly maxBytes: number;
+        readonly confirmedSave: {
+            getSnapshot(): { confirmedAt: number; version: 3 } | 'unavailable' | null | undefined;
+            subscribe(listener: () => void): () => void;
+            confirm(): Promise<void>;
+        };
         export(signal?: AbortSignal, phase?: (value: V3ExportPhase) => void): Promise<Blob>;
         inspect(file: Blob): Promise<V3BackupSummary>;
         prepareRestore(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3BackupPreview>;

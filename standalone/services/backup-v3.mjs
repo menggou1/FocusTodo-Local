@@ -5,7 +5,8 @@ import { readLegacyJson } from './legacy-json-keys.mjs';
 // Envelope: F T B A C K U P, version 3, encoding 2, UTF-8 JSON, SHA-256
 // of the preceding bytes. Encoding 1 was an unreleased prototype.
 const magic = new TextEncoder().encode('FTBACKUP');
-const header = new Uint8Array([...magic, 3, 2]);
+export const v3Version = 3;
+const header = new Uint8Array([...magic, v3Version, 2]);
 const checksumSize = 32;
 const maxBytes = 32 * 1024 * 1024;
 const tables = ['Project', 'Task', 'Subtask', 'Pomodoro', 'Schedule', 'Group', 'GroupUser', 'Message', 'TimerSession'];

@@ -576,7 +576,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     // Calendar task creation shares one transaction with every planned block.
     // Readers and import/reset see either the complete result or no change.
-    async function calendarWrite(stores, body) {
+    async function calendarWrite(stores, body, onCommit = calendarChanged) {
         return exclusive(async () => {
             if (maintenance || invalidated) throw new Error(translate('本地数据维护中，请等待完成后刷新。'));
             const db = await open();
@@ -590,7 +590,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     };
                 }
             });
-            calendarChanged();
+            onCommit();
             return result;
         });
     }
@@ -677,6 +677,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         else if (message.type === 'tasks') emit('tasks-changed');
         else if (message.type === 'settings') emit('settings-changed');
         else if (message.type === 'image-stage') emit('image-stage-changed');
+        else if (message.type === 'backup-save') emit('backup-save-changed');
         else emit('timer-changed', { records: message.records || [] });
     };
     let ready;

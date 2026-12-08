@@ -3,7 +3,7 @@ import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
-import { createV3Backup, unrecognizedBackupSetting } from './backup-v3.mjs';
+import { createV3Backup, unrecognizedBackupSetting, v3Version } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { prepareLegacyRecovery } from './legacy-recovery.mjs';
 import { createThemeJournal } from './theme-journal.mjs';
@@ -20,7 +20,7 @@ import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
 import { createForestService } from './forest.mjs';
 import { releaseMetadata, createReleaseService } from '../domain/release.mjs';
-import { immutable, invariant } from './errors.mjs';
+import { immutable, invariant, snapshotSource } from './errors.mjs';
 import { layoutEvents, deadlineInSevenDays } from '../domain/calendar.mjs';
 import catalog from '../shared/catalog.json' with { type: 'json' };
 import releaseConfig from '../../release.json' with { type: 'json' };
@@ -41,6 +41,24 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     let timer, data, settings, business, audio, reminders, forest, ready = false, disposed = false, halted = false, poll;
     let lastWallpaperCheck = null, imageStageRevision = 0;
     const imageHealthListeners = new Set();
+    const confirmationId = 'confirmed-backup-save';
+    const confirmedSave = snapshotSource(undefined);
+    let confirmationRead = 0;
+    async function refreshConfirmedSave() {
+        const revision = ++confirmationRead;
+        let result;
+        try {
+            result = await data.read(['LocalMeta'], (tx, done) => {
+                const request = tx.objectStore('LocalMeta').get(confirmationId);
+                request.onsuccess = () => done(request.result);
+            });
+        } catch { result = 'unavailable'; }
+        if (revision !== confirmationRead || disposed) return;
+        if (result === undefined) confirmedSave.publish(null);
+        else if (Number.isSafeInteger(result.confirmedAt) && Number.isFinite(new Date(result.confirmedAt).getTime()) && result.version === v3Version)
+            confirmedSave.publish({ confirmedAt: result.confirmedAt, version: result.version });
+        else confirmedSave.publish('unavailable');
+    }
     const refreshWallpaper = () => {
         if (disposed || halted || !ready || data.maintenance || !settings.getSnapshot().externalNetwork) return;
         const time = now();
@@ -71,6 +89,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (['versionchange','blocked','invalidated'].includes(type)) { halted = true; cancel(poll); network?.cancel(); }
             if (ready && !data.maintenance && ['timer-changed','tasks-changed','calendar-changed','settings-changed'].includes(type)) Promise.resolve().then(refresh).catch(report);
             if (type === 'achievements-changed') forest?.notifyChanged();
+            if (type === 'backup-save-changed') void refreshConfirmedSave();
             onEvent(type, detail);
         },
     });
@@ -111,12 +130,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     reminders = createReminderService({ business, storage, data, notifications, now, setTimeout: schedule, clearTimeout: cancel, onError: report, title: () => language.locale.startsWith('zh') ? '任务到时提醒' : 'Task reminder' });
     const release = createReleaseService({ metadata: releases, storage, data, language });
     forest = createForestService({ data, storage, now });
-    const refreshObserved = () => { forest.notifyChanged(); refresh().catch(report); };
+    const refreshObserved = () => { forest.notifyChanged(); refresh().catch(report); if (!channel) void refreshConfirmedSave(); };
     const unobserve = observe({ refresh: refreshObserved, suspend: () => audio?.suspend(),
         resume: () => { audio?.resume(); refreshObserved(); }, visibility: () => { audio?.update(); if (visible()) refreshObserved(); } });
     const dispose = () => {
         disposed = true; ready = false; cancel(poll); unobserve(); unsubscribeTimer();
-        wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();
+        confirmedSave.dispose(); wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();
         business.dispose(); presets.dispose(); settings.dispose(); timer.dispose(); data.dispose();
     };
     try {
@@ -124,6 +143,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         settings.refresh(); await settings.initializeIdentity(language.text('本地用户'));
         await timer.recover(); await business.refresh(); reminders.refresh(); ready = true;
         refreshWallpaper();
+        void refreshConfirmedSave();
         const polling = async () => {
             if (disposed || halted) return;
             try {
@@ -232,6 +252,14 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
+            confirmedSave: Object.freeze({
+                getSnapshot: confirmedSave.getSnapshot,
+                subscribe: confirmedSave.subscribe,
+                confirm: () => data.write(['LocalMeta'], tx => {
+                    // LocalMeta is outside all portable snapshots and replacement tables.
+                    tx.objectStore('LocalMeta').put({ id: confirmationId, confirmedAt: now(), version: v3Version });
+                }, () => data.changed('backup-save')),
+            }),
             async export(signal, phase) {
                 signal?.throwIfAborted();
                 phase?.('snapshot');
