@@ -110,8 +110,32 @@ async function assertTiledScroll(panel,body,requireOverflow=false,onEnd) {
  assert.equal(metrics.scrollbar,'none');
  if(requireOverflow)assert(metrics.overflow>1);
  if(metrics.overflow>1){
-  await track.evaluate(el=>{if(el.hidden)throw Error('Shared thumb is hidden despite overflowing body')});
+  const page=body.page(), scroll=await body.elementHandle();
+  // A viewport resize can change the scroll box before its ResizeObserver has
+  // updated the track. Require the app's track to match the current viewport.
+  await page.waitForFunction(el=>{
+   const track=el.nextElementSibling;
+   return el.scrollHeight>el.clientHeight&&track?.classList.contains('legacy-local-scroll-track')&&
+    !track.hidden&&track.clientHeight===el.clientHeight;
+  },scroll);
+  await body.evaluate(el=>{el.scrollTop=0});
+  const box=await body.boundingBox();
+  await page.mouse.move(box.x+box.width-5,box.y+Math.min(16,box.height/2));
+  const thumb=track.locator('.legacy-scroll-thumb');
+  await page.waitForFunction(el=>{
+   const track=el.nextElementSibling;
+   return track.dataset.visible==='true'&&Number(getComputedStyle(track).opacity)>0.99;
+  },scroll);
+  const rail=await track.boundingBox(), grip=await thumb.boundingBox();
+  const travel=rail.height-grip.height;
+  assert(grip.width>0&&grip.height>0&&travel>0,'Overflow has a visible thumb with room to move');
+  const x=grip.x+grip.width/2,y=grip.y+grip.height/2;
   const before=await chrome();
+  await page.mouse.move(x,y);
+  await page.mouse.down();
+  try{await page.mouse.move(x,y+Math.min(24,travel),{steps:4})}
+  finally{await page.mouse.up()}
+  await page.waitForFunction(el=>el.scrollTop>0,scroll);
   await body.press('End');
   await body.evaluate(el=>new Promise((resolve,reject)=>{
    const start=performance.now();

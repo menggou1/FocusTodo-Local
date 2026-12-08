@@ -71,7 +71,7 @@ function ForestDrawer({kind,title,closeLabel,close,children}:{kind:ForestPanel;t
     <button type="button" ref={closeButton} className="legacy-forest-drawer-close" aria-label={closeLabel} onClick={dismiss}><img src={image('close-drawer')} alt=""/></button>
    </header>
    <div className="legacy-forest-scroll-container">
-    <div className="legacy-forest-activity-list" data-forest-scroll={kind} role="region" aria-labelledby={heading} tabIndex={0}>
+    <div className="legacy-forest-activity-list" data-forest-scroll={kind} role="region" aria-label={title} tabIndex={0}>
      {children}
     </div>
    </div>
