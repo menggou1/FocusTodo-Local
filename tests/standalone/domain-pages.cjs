@@ -651,6 +651,31 @@ function snapshot(page){return page.evaluate(async()=>{
      await forest.locator(`aside[data-drawer="${kind}"][data-visible=true]`).waitFor();
      await drawer.locator('header').getByText(title,{exact:true}).waitFor();
      await drawer.scrollIntoViewIfNeeded();
+     await drawer.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
+     await shot('layer-'+kind);
+     const body=drawer.locator('[data-forest-scroll]');
+     const point=await body.evaluate((el,desktop)=>{
+      const heading=el.closest('.legacy-forest').querySelector('.forest-check-in-heading');
+      const home=heading.closest('aside');
+      const panel=el.getBoundingClientRect(), sticky=heading.getBoundingClientRect();
+      const x=Math.floor((panel.left+panel.right)/2);
+      const top=desktop?Math.max(panel.top,sticky.top):panel.top;
+      const bottom=Math.min(innerHeight,panel.bottom,desktop?sticky.bottom:panel.bottom);
+      const y=Math.floor((top+bottom)/2);
+      const hitsBody=()=>el.contains(document.elementFromPoint(x,y));
+      const inert=home.inert, interactive=hitsBody();
+      // Inert excludes the calendar from hit testing even when it paints above the drawer.
+      home.inert=false;
+      let foreground;
+      try{foreground=hitsBody()}finally{home.inert=inert}
+      el.addEventListener('click',()=>{el.dataset.testBodyClick='true'},{once:true});
+      return {x,y,overlap:bottom>top+2&&(!desktop||(x>sticky.left&&x<sticky.right)),inert,interactive,foreground};
+     },width===1280);
+     assert(point.overlap&&point.inert&&point.interactive&&point.foreground,kind+' drawer covered: '+JSON.stringify(point));
+     await page.keyboard.press('Tab');
+     assert(await drawer.evaluate(el=>el.contains(document.activeElement)),kind+' keyboard focus left the drawer');
+     await page.mouse.click(point.x,point.y);
+     assert.equal(await body.getAttribute('data-test-body-click'),'true',kind+' drawer did not receive the pointer click');
     };
     const close=async()=>{
      await drawer.getByRole('button',{name:t('Close','关闭'),exact:true}).click();
@@ -758,8 +783,14 @@ function snapshot(page){return page.evaluate(async()=>{
     await drawer.getByText(t('Check-in reward','签到奖励'),{exact:true}).waitFor();
     await assertTiledScroll(drawer,drawer.locator('[data-forest-scroll=log]'),width===375);
     await shot('log');await close();
+    const more=forestUI(page,zh).moreButton;
+    await page.waitForFunction(el=>document.activeElement===el,await more.elementHandle());
+    await forest.locator('.forest-check-in-grid button').click();
+    const makeup=page.getByRole('dialog',{name:t('Confirm makeup','确认补签'),exact:true});
+    await makeup.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();
+    await makeup.waitFor({state:'detached'});
     assert.equal(await readLedger(),before);
-   },{locale,colorScheme,viewport:{width,height:width===375?720:900}});
+   },{locale,colorScheme,reducedMotion:'no-preference',viewport:{width,height:width===375?720:900}});
   }
   await run(browser,engine,'forest stage automatic crossings, fixed mode and stale image loads',async({page})=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
