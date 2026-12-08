@@ -1,6 +1,7 @@
 /* Independent origins, fresh browser contexts, and generated data only. */
 const os = require('node:os');
 const { assert, fs, path, root, evidence, launch, contextFor, collectFiles, assertNoLegacyRuntime } = require('./helpers.cjs');
+const { exerciseStorageVersion } = require('./storage-version-browser.cjs');
 const { createStandaloneServer } = require('../../scripts/standalone-server.cjs');
 const { createRenderErrorServer } = require('./render-error-server.cjs');
 const site = path.join(root, 'dist/standalone/site');
@@ -134,6 +135,7 @@ async function main() {
                     const origin = 'http://127.0.0.1:' + server.address().port;
                     const url = origin + basePath;
                     try {
+                        if (basePath === '/') await exerciseStorageVersion(browser, origin, url, 'FocusTodoStandalone.PomodoroDB6', 'standalone');
                         for (const locale of ['zh-CN', 'en']) {
                             const motion = locale === 'en' ? 'reduce' : 'no-preference';
                             await run(browser, origin, url, `${engine} ${basePath} ${locale}: cold start without external network`, async ({ page, requests }) => {
@@ -152,7 +154,7 @@ async function main() {
                                 assert.equal(await page.locator('html').getAttribute('lang'), locale);
                                 assert.equal(await page.locator('#prototype-startup').isVisible(), false);
                                 assert.equal(await page.evaluate(() => window.workspaceEntrances), motion === 'reduce' ? 0 : 1);
-                                assert.equal(await page.locator('#prototype-progress').evaluate(e => e.value), 7);
+                                assert.equal(await page.locator('#prototype-progress').evaluate(e => e.value), 8);
                                 const icon = await page.locator('link[rel=icon]').getAttribute('href');
                                 assert.match(icon, /^\.\/assets\/focus-app-.*\.ico$/);
                                 assert.equal(await page.locator('#prototype-brand').evaluate(e => e.naturalWidth), 30);

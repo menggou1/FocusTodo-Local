@@ -49,7 +49,7 @@ function TaskSummaryItem({ value, label }: { value: ReactNode; label: string }) 
     <div className="workspace-summary-title">{label}</div>
   </div>;
 }
-export function App({ services }: { services: ApplicationServices }) {
+export function App({ services, storageReady = true }: { services: ApplicationServices; storageReady?: boolean }) {
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
   const text = workspaceText(services.language.locale);
   useEffect(()=>{
@@ -66,10 +66,10 @@ export function App({ services }: { services: ApplicationServices }) {
     const apply = () => { const theme=(preferences.isDarkMode ?? media.matches) ? 'dark' : 'light'; if(document.documentElement.dataset.theme!==theme)document.documentElement.dataset.theme=theme; };
     apply(); media.addEventListener('change', apply); return () => media.removeEventListener('change', apply);
   }, [preferences.isDarkMode]);
-  return <WorkspaceProvider services={services} text={text}><AppInteractions/><Workspace /></WorkspaceProvider>;
+  return <WorkspaceProvider services={services} text={text}><AppInteractions/><Workspace storageReady={storageReady} /></WorkspaceProvider>;
 }
 
-function Workspace() {
+function Workspace({storageReady}:{storageReady:boolean}) {
   const { services, text, run, queue, report, busy, blocked } = useWorkspace();
   const profile = useSyncExternalStore(services.settings.subscribeProfile, services.settings.profile);
   const snapshot = useSyncExternalStore(services.business.subscribe, services.business.getSnapshot);
@@ -86,7 +86,7 @@ function Workspace() {
   const restoreFocus=useRef<{id:string;restored:boolean}|null>(null);
   const [timerOpen,setTimerOpen]=useState(false),[forestReward,setForestReward]=useState(0);
   const [overlay,setOverlay]=useState<'settings'|'reports'|'forest'|null>(null),[settingsTab,setSettingsTab]=useState('pomodoro');
-  useEffect(()=>{let live=true;const update=()=>services.forest.rewards().then(items=>{if(live)setForestReward(items.reduce((sum,item)=>sum+item.powerValue,0))}).catch(report);void update();const timer=setInterval(update,30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,report,overlay]);
+  useEffect(()=>{if(!storageReady)return;let live=true;const update=()=>services.forest.rewards().then(items=>{if(live)setForestReward(items.reduce((sum,item)=>sum+item.powerValue,0))}).catch(report);void update();const timer=setInterval(update,30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,report,overlay,storageReady]);
   const [quickEstimate,setQuickEstimate]=useState(0),[quickProjectId,setQuickProjectId]=useState(''),[profileMenu,setProfileMenu]=useState(false);
   const [view, setView] = useState<View>({ kind: 'project', id: 'id-deadline-today' });
   const completionScope = view.kind === 'project' ? view.id : view.kind;
@@ -141,6 +141,7 @@ function Workspace() {
   const timerReturn=useRef<{view:View;selected:string}>({view:{kind:'project',id:'id-deadline-today'},selected:''});
   const quickInput=useRef<HTMLInputElement>(null);
   useEffect(()=>{
+    if(!storageReady)return;
     let checked='',pending=false,live=true;
     async function checkDay(){
       const date=new Date().toDateString();
@@ -151,9 +152,9 @@ function Workspace() {
     void checkDay();const interval=setInterval(checkDay,30000);
     document.addEventListener('visibilitychange',checkDay);
     return()=>{live=false;clearInterval(interval);document.removeEventListener('visibilitychange',checkDay)};
-  },[services]);
+  },[services,storageReady]);
   const achievementKey=snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished).length+'|'+snapshot.records.map(row=>[row.id,row.state,row.endDate,row.interval].join(':')).join(',');
-  useEffect(()=>{const timer=setTimeout(()=>{void services.forest.syncAchievements().catch(report)},100);return()=>clearTimeout(timer)},[services,achievementKey]);
+  useEffect(()=>{if(!storageReady)return;const timer=setTimeout(()=>{void services.forest.syncAchievements().catch(report)},100);return()=>clearTimeout(timer)},[services,achievementKey,storageReady]);
   useEffect(() => {
     if (focusHeading.current && !mobileNav) { focusHeading.current = false; heading.current?.focus(); }
   }, [view, mobileNav]);

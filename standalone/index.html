@@ -33,13 +33,14 @@
   <style>
     html,body{margin:0;min-height:100%}*{box-sizing:border-box}
     #prototype-startup{--boot-bg:#f6f6f8;--boot-panel:#fff;--boot-text:#303036;--boot-muted:#65656f;--boot-track:#e8e8ed;--boot-accent:#fd5553;
-      position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px;background:var(--boot-bg);color:var(--boot-text);font:14px/1.5 system-ui,sans-serif}
+      position:fixed;inset:0;z-index:100;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:24px;background:var(--boot-bg);color:var(--boot-text);font:14px/1.5 system-ui,sans-serif}
     #prototype-startup[hidden],[hidden]{display:none!important}
     #prototype-root[aria-busy=true]{visibility:hidden}
     .startup-card{width:min(100%,340px);min-width:0;padding:24px;border-radius:12px;background:var(--boot-panel);box-shadow:0 8px 32px #0001}
     .startup-heading{display:flex;align-items:center;gap:10px}
     .startup-heading img{width:30px;height:30px;border-radius:6px}
     .startup-heading h1{margin:0;font-size:18px;font-weight:650}
+    #prototype-error-summary{color:var(--boot-text);overflow-wrap:anywhere}
     #prototype-status{margin:16px 0 10px;color:var(--boot-muted);min-height:3em}
     #prototype-progress{appearance:none;display:block;width:100%;height:4px;border:0;border-radius:4px;overflow:hidden;background:var(--boot-track);color:var(--boot-accent)}
     #prototype-progress::-webkit-progress-bar{background:var(--boot-track)}
@@ -58,7 +59,7 @@
     <div class="startup-card">
       <div class="startup-heading"><img id="prototype-brand" src="../public/img/focus-app_30.png" srcset="../public/img/focus-app_30.png 30w, ../public/img/focus-app_48.png 48w, ../public/img/focus-app_120.png 120w" sizes="30px" width="30" height="30" alt="" /><h1 id="prototype-title">FocusTodo</h1></div>
       <p id="prototype-status" role="status">Starting FocusTodo… / 正在启动专注清单…</p>
-      <progress id="prototype-progress" max="7" value="0" aria-label="Startup progress"></progress>
+      <progress id="prototype-progress" max="8" value="0" aria-label="Startup progress"></progress>
       <noscript>Enable JavaScript to run FocusTodo. / 请启用 JavaScript。</noscript>
     </div>
     <section id="prototype-diagnostics" class="recovery-dialog" aria-labelledby="prototype-error-title" hidden>
@@ -107,8 +108,8 @@
       document.documentElement.dataset.theme = screen.dataset.theme;
       if (zh) document.getElementById('prototype-title').textContent = '专注清单';
       const labels = zh
-        ? {entry:'应用脚本',styles:'界面样式',data:'本地数据',fonts:'界面字体',icons:'图标',sounds:'提示音',render:'主界面'}
-        : {entry:'App scripts',styles:'Styles',data:'Local data',fonts:'Fonts',icons:'Icons',sounds:'Alert sounds',render:'Workspace'};
+        ? {entry:'应用脚本',styles:'界面样式',version:'数据版本校验',data:'本地数据',fonts:'界面字体',icons:'图标',sounds:'提示音',render:'主界面'}
+        : {entry:'App scripts',styles:'Styles',version:'Data version check',data:'Local data',fonts:'Fonts',icons:'Icons',sounds:'Alert sounds',render:'Workspace'};
       const completed = new Set();
       status.textContent = zh ? '正在准备工作区…' : 'Preparing your workspace…';
       retry.textContent = zh ? '重试' : 'Retry';
@@ -148,19 +149,39 @@
         const label = labels[step];
         summary.textContent = step === 'timeout'
           ? (zh ? '启动超时。请重试。' : 'Startup timed out. Please retry.')
+          : error?.versionReason === 'newer'
+            ? (zh ? `此站点的数据需要 FocusTodo ${error.requiredVersion} 或更高版本。请关闭旧标签页并使用兼容版本，保留站点数据。`
+              : `This site's data requires FocusTodo ${error.requiredVersion} or later. Close older tabs and open a compatible version. Keep this site's data.`)
+          : error?.versionReason === 'busy'
+            ? (zh ? '本地数据正被其他标签页占用。请关闭旧标签页，再重试。请保留站点数据。'
+              : 'Another tab is using local data. Close older tabs, then retry. Keep this site’s data.')
+          : step === 'version'
+            ? (zh ? '无法安全确认本地数据版本。请保留站点数据，关闭其他标签页后重试，或使用已知兼容的版本。'
+              : 'The local data version could not be verified safely. Keep this site’s data, close other tabs and retry, or open a known compatible version.')
           : navigator.onLine === false
             ? (zh ? '当前处于离线状态，无法读取启动资源。请重试。' : 'Startup resources are unavailable offline. Please retry.')
             : (zh ? `${label}加载失败。请重试。` : `${label} could not load. Please retry.`);
         const reason = error?.asset ? `${zh ? '资源加载失败' : 'Resource failed to load'}: ${error.asset}`
           : error instanceof Error ? `${error.name}: ${error.message}`.slice(0, 1200)
           : typeof error === 'string' ? error.slice(0, 1200) : summary.textContent;
-        details.textContent = [document.title, `${zh ? '阶段' : 'Stage'}: ${step}`,
+        const client = boot.clientVersion && (step === 'version' || error?.versionReason)
+          ? `${zh ? '存储客户端版本' : 'Storage client version'}: ${boot.clientVersion}` : document.title;
+        details.textContent = [client, `${zh ? '阶段' : 'Stage'}: ${step}`,
           `${zh ? '未完成' : 'Pending'}: ${screen.dataset.pendingSteps}`, reason].join('\n');
         diagnostics.hidden = false;
         status.closest('.startup-card').hidden = true;
         retry.focus();
         clearTimeout(timer);
         controller.abort();
+      };
+      boot.blockVersion = error => {
+        if (screen.dataset.state === 'ready') {
+          screen.dataset.state = 'loading';
+          screen.hidden = false;
+          root.setAttribute('aria-busy', 'true');
+          root.inert = true;
+        }
+        boot.fail('version', error);
       };
       boot.finish = () => {
         if (screen.dataset.state !== 'loading' || completed.size !== progress.max) return;

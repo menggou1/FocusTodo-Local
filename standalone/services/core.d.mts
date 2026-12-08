@@ -73,6 +73,7 @@ export interface DataRepository {
     defaultProjects(now?: number): CompatibleRecord[];
     validate(input: unknown): BackupSnapshot;
     snapshot(): Promise<BackupSnapshot>;
+    publishStorageVersion(signal?: AbortSignal): Promise<void>;
     replace(input: unknown, options?: { backup?: boolean }): Promise<BackupSnapshot>;
     reset(): Promise<BackupSnapshot>;
     timerAction(action: TimerAction, now: number): Promise<TimerResult>;
@@ -280,7 +281,7 @@ export interface CoreCapabilities {
     inspectV3InWorker?(file: Blob, signal?: AbortSignal, phase?: (value: V3InspectionPhase) => void): Promise<V3Inspection>;
     decodeStoredImage?(bytes: Uint8Array<ArrayBuffer>, mime: string, signal: AbortSignal): Promise<'readable'|'damaged'|'unclassified'>;
     storage: Storage; indexedDB: IDBFactory; now(): number; randomUUID(): string; random(): number;
-    databaseName?: string; storagePrefix?: string;
+    databaseName?: string; storagePrefix?: string; storageVersion?: string; startupSignal?: AbortSignal;
     appVersion?: string; encodeBase64(value: string): string;
     releaseConfig?: {localVersion: string; officialVersion: string; date: string; updates: CompatibleRecord[]; [key: string]: unknown};
     decodeBase64?(value: string): string; languages?: readonly string[];

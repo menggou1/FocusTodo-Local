@@ -26,7 +26,7 @@ export async function verifyIsolation(signal: AbortSignal, scope: PersistenceSco
   if (!indexedDB.databases) throw new IsolationError('This browser cannot verify the database namespace.');
   const databases = await indexedDB.databases();
   if (databases.some(database =>
-    (database.name === scope.databaseName && database.version !== 3) ||
+    (database.name === scope.databaseName && ![1, 2, 3].includes(database.version ?? 0)) ||
     (database.name === scope.databaseName + '-maintenance-lock' && database.version !== 1))) {
     throw new IsolationError('An existing preview database or maintenance database has an incompatible schema version.');
   }

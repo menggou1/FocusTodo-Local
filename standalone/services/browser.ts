@@ -3,6 +3,7 @@ import { confirmInApp } from './confirmation';
 import type { PersistenceScope } from './isolation';
 import type { PreferenceState } from './core.mjs';
 import { createCoreServices } from './core.mjs';
+import { storageClientVersion } from './storage-version.mjs';
 import { inspectV3InWorker } from './v3-inspection';
 import { exportV3InWorker } from './v3-export';
 import { createImageConverter } from './images.mjs';
@@ -82,10 +83,12 @@ function decodeStoredImage(bytes: Uint8Array<ArrayBuffer>, mime: string, signal:
     });
 }
 
-export function createBrowserServices(scope: PersistenceScope) {
+export function createBrowserServices(scope: PersistenceScope, startupSignal?: AbortSignal, onStorageBlocked?: (error: unknown) => void) {
     return createCoreServices({
         storage: localStorage, indexedDB, now: () => Date.now(), randomUUID: () => crypto.randomUUID(), random: () => Math.random(),
-        ...scope, encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
+        ...scope, storageVersion: storageClientVersion, startupSignal,
+        onEvent: (type, detail) => { if (type === 'storage-incompatible') queueMicrotask(() => onStorageBlocked?.(detail)); },
+        encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
         decodeBase64: value => decodeURIComponent(escape(atob(value))), compression: window, backupCrypto: globalThis.crypto,
         locks: navigator.locks, channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel(scope.databaseName + ':services') : null,
         languages: navigator.languages, origin: location.origin, fetch: (...args) => fetch(...args),

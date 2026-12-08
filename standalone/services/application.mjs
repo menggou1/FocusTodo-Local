@@ -27,7 +27,7 @@ import releaseConfig from '../../release.json' with { type: 'json' };
 
 /** Frozen C contracts; browser resources/lifecycle are injected at the edge. */
 export async function createCoreServices({ storage: physicalStorage, indexedDB, now, randomUUID, random,
-    appVersion, databaseName = dataDatabaseName, storagePrefix = dataStoragePrefix, releaseConfig: metadataSource = releaseConfig, encodeBase64, decodeBase64 = value => decodeURIComponent(escape(atob(value))),
+    appVersion, storageVersion, startupSignal, databaseName = dataDatabaseName, storagePrefix = dataStoragePrefix, releaseConfig: metadataSource = releaseConfig, encodeBase64, decodeBase64 = value => decodeURIComponent(escape(atob(value))),
     compression, backupCrypto, locks, channel, saveBackup, translate, languages = ['en'],
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
@@ -76,7 +76,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         settings.refresh(); presets.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
     };
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
-        now, randomUUID, appVersion: appVersion || releases.version, encodeBase64, locks, channel,
+        now, randomUUID, appVersion: appVersion || releases.version, storageVersion, startupSignal, encodeBase64, locks, channel,
         preserveUnrecognized: unrecognizedBackupSetting,
         saveBackup: saveBackup && (async (snapshot, prefix) => saveBackup(await v3.encode(snapshot), prefix)), translate, fault,
         recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
@@ -90,6 +90,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (ready && !data.maintenance && ['timer-changed','tasks-changed','calendar-changed','settings-changed'].includes(type)) Promise.resolve().then(refresh).catch(report);
             if (type === 'achievements-changed') forest?.notifyChanged();
             if (type === 'backup-save-changed') void refreshConfirmedSave();
+            if (type === 'storage-version-published') activate();
             onEvent(type, detail);
         },
     });
@@ -110,7 +111,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         }
     } });
     const presets = createPresetService({ data, storage, settings, journal:presetJournal, themeJournalKey:themeFactory.JOURNAL_KEY, randomUUID });
-    const unsubscribeTimer = timer.subscribe(() => audio?.setTimerState(timer.getSnapshot()?.state || 'initial'));
+    const unsubscribeTimer = timer.subscribe(() => { if (ready) audio?.setTimerState(timer.getSnapshot()?.state || 'initial'); });
     const themes = Object.freeze({ read() {
         const get=presetJournal.committedSettings();
         return Object.fromEntries(Object.entries(themeFactory.KEYS).map(([field,key])=>[field,get(key)]));
@@ -138,10 +139,11 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         confirmedSave.dispose(); wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();
         business.dispose(); presets.dispose(); settings.dispose(); timer.dispose(); data.dispose();
     };
-    try {
-        await data.initialize(); await data.themeStorageOperation(() => journal.recover());
-        settings.refresh(); await settings.initializeIdentity(language.text('本地用户'));
-        await timer.recover(); await business.refresh(); reminders.refresh(); ready = true;
+    function activate() {
+        if (ready || disposed || halted) return;
+        ready = true;
+        audio?.setTimerState(timer.getSnapshot()?.state || 'initial');
+        reminders.refresh();
         refreshWallpaper();
         void refreshConfirmedSave();
         const polling = async () => {
@@ -157,6 +159,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (!disposed && !halted) { poll = schedule(polling, 1000); poll?.unref?.(); }
         };
         poll = schedule(polling, 1000); poll?.unref?.();
+    }
+    try {
+        await data.initialize(); await data.themeStorageOperation(() => journal.recover());
+        settings.refresh(); await settings.initializeIdentity(language.text('本地用户'));
+        await timer.recover(); await business.refresh();
+        if (!storageVersion) activate();
     } catch (error) { dispose(); throw error; }
     const captureImages = () => captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
         () => disposed || halted || data.maintenance || storage.getItem(presetJournalKey) !== null);

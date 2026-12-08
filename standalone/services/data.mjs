@@ -1,14 +1,95 @@
+import { checkProtocol, checkStoredVersion, protocolKey, readVersionRecords, siteVersionKey, versionError, versionRecord } from './storage-version.mjs';
 import { trashProjectId, trashProjectType } from '../domain/task-trash.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { preferenceDefinitions } from './preferences.mjs';
 import { backupDbVersion as DB_VERSION, backupBaseTables as BASE, backupRowKeys as keys, validDate, validateBackup } from './backup-validation.mjs';
+const DATA = BASE.concat('TimerSession');
+const ALL = DATA.concat('LocalMeta');
+const indexes = {
+    Project: ['state', 'sync', 'parentId'], Task: ['projectId', 'deadline', 'reminderDate', 'finishedDate', 'sync'],
+    Subtask: ['taskId', 'sync', 'finishedDate'], Pomodoro: ['taskId', 'subtaskId', 'endDate', 'sync'],
+    Schedule: ['taskId', 'subtaskId', 'endDate', 'sync'], Group: ['groupLeader', 'createdDate', 'secret', 'membersNum'],
+    GroupUser: ['groupId', 'uuid', 'sync', 'name', 'todayPomodoroTime', 'weekPomodoroTime', 'focusEndDate'],
+    Message: ['groupId', 'userId', 'state', 'sync', 'creationDate', 'replyUserId', 'replyMessageId', 'parentId', 'username']
+};
+function checkSchema(db, tx) {
+    const legacy = db.version < DB_VERSION;
+    const stores = Array.from(db.objectStoreNames);
+    if (stores.some(name => !ALL.includes(name)) || (!legacy && ALL.some(name => !stores.includes(name))))
+        throw versionError('unsupported');
+    for (const name of stores) {
+        const store = tx.objectStore(name);
+        if (store.keyPath !== (keys[name] || 'id') || store.autoIncrement) throw versionError('unsupported');
+        for (const key of indexes[name] || []) {
+            if (!store.indexNames.contains(key)) {
+                if (!legacy) throw versionError('unsupported');
+                continue;
+            }
+            const index = store.index(key);
+            if (index.keyPath !== key || index.unique || index.multiEntry) throw versionError('unsupported');
+        }
+    }
+}
+
+// Never create or upgrade a database during preflight. If another client
+// deletes it after enumeration, abort the would-be creation as well.
+export async function checkDataVersion(indexedDB, databaseName, storageVersion, signal) {
+    signal?.throwIfAborted();
+    let catalog;
+    try { catalog = await indexedDB.databases(); }
+    catch { throw versionError('unverified'); }
+    signal?.throwIfAborted();
+    const existing = catalog.find(row => row.name === databaseName);
+    const lock = catalog.find(row => row.name === databaseName + '-maintenance-lock');
+    if (lock && lock.version !== 1) throw versionError('unsupported');
+    if (!existing) return;
+    if (![1, 2, DB_VERSION].includes(existing.version)) throw versionError('unsupported');
+    await new Promise((resolve, reject) => {
+        const request = indexedDB.open(databaseName);
+        let db, settled = false;
+        const finish = error => {
+            if (settled) return;
+            settled = true;
+            signal?.removeEventListener('abort', abort);
+            db?.close();
+            if (error) reject(error); else resolve();
+        };
+        const abort = () => finish(signal.reason);
+        signal?.addEventListener('abort', abort, { once: true });
+        request.onupgradeneeded = () => { request.transaction.abort(); finish(versionError('unverified')); };
+        request.onerror = () => finish(versionError('unverified'));
+        request.onblocked = () => finish(versionError('busy'));
+        request.onsuccess = () => {
+            db = request.result;
+            if (settled) { db.close(); return; }
+            try {
+                if (db.version !== existing.version) throw versionError('busy');
+                if (!db.objectStoreNames.length) { checkSchema(db); finish(); return; }
+                const tx = db.transaction(Array.from(db.objectStoreNames), 'readonly');
+                tx.onabort = () => finish(versionError('unverified'));
+                tx.oncomplete = () => finish();
+                checkSchema(db, tx);
+                if (db.objectStoreNames.contains('LocalMeta')) {
+                    readVersionRecords(tx.objectStore('LocalMeta'), (protocol, site) => {
+                        try {
+                            checkStoredVersion(protocol, storageVersion, db.version);
+                            checkStoredVersion(site, storageVersion, db.version);
+                        }
+                        catch (error) { finish(error); }
+                    });
+                }
+            } catch (error) { finish(error); }
+        };
+    });
+}
+
 /* Data algorithms migrated from local-data.js at 139d0f9.
  * Explicit capabilities only: no globals, legacy identity hooks, or DB monkey patches.
  * Candidate storage stays namespaced. Backup metadata retains the legacy format.
  */
 export function createDataService({ indexedDB, storage: localStorage, timerCore, backupCodec,
-    databaseName, allowLegacyData = false, now: clockNow, randomUUID, appVersion, encodeBase64, translate = value => value, locks = null, channel = null,
+    databaseName, allowLegacyData = false, now: clockNow, randomUUID, appVersion, storageVersion, startupSignal, encodeBase64, translate = value => value, locks = null, channel = null,
     emit: onEvent = () => {}, saveBackup, preserveUnrecognized, recoverTheme, recoverPresets, fault = () => {} }) {
     if (!(databaseName?.startsWith('FocusTodoStandalone.') || allowLegacyData === true && databaseName === 'PomodoroDB6') || !indexedDB || !localStorage ||
         !timerCore || !backupCodec || ![clockNow, randomUUID, encodeBase64].every(value => typeof value === 'function')) {
@@ -16,18 +97,10 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     const DB_NAME = 'PomodoroDB6';
     const LOCK_DB_NAME = databaseName + '-maintenance-lock';
-    const DATA = BASE.concat('TimerSession');
-    const ALL = DATA.concat('LocalMeta');
-    const indexes = {
-        Project: ['state', 'sync', 'parentId'], Task: ['projectId', 'deadline', 'reminderDate', 'finishedDate', 'sync'],
-        Subtask: ['taskId', 'sync', 'finishedDate'], Pomodoro: ['taskId', 'subtaskId', 'endDate', 'sync'],
-        Schedule: ['taskId', 'subtaskId', 'endDate', 'sync'], Group: ['groupLeader', 'createdDate', 'secret', 'membersNum'],
-        GroupUser: ['groupId', 'uuid', 'sync', 'name', 'todayPomodoroTime', 'weekPomodoroTime', 'focusEndDate'],
-        Message: ['groupId', 'userId', 'state', 'sync', 'creationDate', 'replyUserId', 'replyMessageId', 'parentId', 'username']
-    };
     const rawSet = localStorage.setItem.bind(localStorage);
     const rawRemove = localStorage.removeItem.bind(localStorage);
     const nativeTransaction = function (...args) { return this.transaction(...args); };
+    let versionPublished = false, versionFailure;
     let dbPromise, lockPromise, tail = Promise.resolve(), maintenance = false;
     let localOperation = null, remoteOperation = null, invalidated = false, initializing = true, disposed = false;
     const connections = new Set();
@@ -76,12 +149,13 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     function notify(message) { emit('notice', message); }
     function open() {
+        if (versionFailure) return Promise.reject(versionFailure);
         if (disposed || invalidated) return Promise.reject(new Error('Service closed or invalidated; create a new service after checking compatibility.'));
         if (dbPromise) return dbPromise;
         dbPromise = new Promise((resolve, reject) => {
             const request = indexedDB.open(databaseName, DB_VERSION);
             request.onupgradeneeded = () => {
-                if (disposed || invalidated) { request.transaction.abort(); return; }
+                if (disposed || invalidated || startupSignal?.aborted) { request.transaction.abort(); return; }
                 const db = request.result;
                 ALL.forEach(name => {
                     const store = db.objectStoreNames.contains(name) ? request.transaction.objectStore(name) : db.createObjectStore(name, { keyPath: keys[name] || 'id' });
@@ -92,14 +166,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 const db = request.result;
                 if (disposed) { db.close(); reject(new Error('Service closed')); return; }
                 try {
-                    if (ALL.some(name => !db.objectStoreNames.contains(name))) throw new ServiceError('incompatible-client', 'Database stores do not match schema v3');
-                    const tx = nativeTransaction.call(db, ALL, 'readonly');
-                    for (const name of ALL) {
-                        const store = tx.objectStore(name);
-                        if (store.keyPath !== (keys[name] || 'id') || (indexes[name] || []).some(key => !store.indexNames.contains(key) || store.index(key).keyPath !== key || store.index(key).unique)) {
-                            throw new ServiceError('incompatible-client', 'Database keys/indexes do not match schema v3');
-                        }
-                    }
+                    checkSchema(db, nativeTransaction.call(db, Array.from(db.objectStoreNames), 'readonly'));
                 } catch (error) { db.close(); reject(error); return; }
                 connections.add(db);
                 db.onversionchange = () => { db.close(); dbPromise = null; maintenance = true; invalidated = true; emit('versionchange'); notify(translate('数据库已更新，请刷新本标签页后继续。')); };
@@ -110,15 +177,17 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 // Do not hang startup behind an older connection. The pending
                 // request is aborted if it later reaches onupgradeneeded.
                 invalidated = true; maintenance = true; emit('blocked');
-                reject(new Error(translate('数据库升级等待中：请关闭其他旧版本专注清单标签页。数据会保留。')));
+                reject(storageVersion ? versionError('busy') : new Error(translate('数据库升级等待中：请关闭其他旧版本专注清单标签页。数据会保留。')));
             };
         });
         return dbPromise;
     }
     function exclusive(fn, signal) {
+        if (versionFailure) return Promise.reject(versionFailure);
         if (disposed || invalidated) return Promise.reject(new Error('Service closed or invalidated'));
         const run = () => {
             signal?.throwIfAborted();
+            if (versionFailure) throw versionFailure;
             if (disposed || invalidated) throw new Error('Service closed or invalidated');
             if (!locks) return fn();
             return signal ? locks.request(databaseName + ':write', {signal}, fn) : locks.request(databaseName + ':write', fn);
@@ -141,13 +210,30 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 const fail = error => { failure = error; tx.abort(); };
                 const run = () => { try { body(tx, value => { result = value; }, fail); } catch (error) { fail(error); } };
                 if (tx.objectStoreNames.contains('LocalMeta')) {
-                    const request = tx.objectStore('LocalMeta').get('client-protocol');
-                    request.onsuccess = () => {
-                        if (request.result && (request.result.protocol !== 1 || request.result.family !== 'FocusTodoStandalone')) {
-                            fail(new ServiceError('incompatible-client', 'Incompatible client protocol; keep this database and use a compatible client.')); return;
+                    const meta = tx.objectStore('LocalMeta');
+                    const guard = (protocol, site) => {
+                        try {
+                            checkProtocol(protocol);
+                            if (storageVersion) {
+                                checkStoredVersion(protocol, storageVersion, db.version);
+                                checkStoredVersion(site, storageVersion, db.version, versionPublished);
+                            }
+                        } catch (error) {
+                            fail(error);
+                            if (storageVersion && versionPublished && !versionFailure) {
+                                versionFailure = error; invalidated = true; maintenance = true;
+                                emit('invalidated');
+                                emit('storage-incompatible', error);
+                            }
+                            return;
                         }
                         run();
                     };
+                    if (storageVersion) readVersionRecords(meta, guard);
+                    else {
+                        const request = meta.get(protocolKey);
+                        request.onsuccess = () => guard(request.result);
+                    }
                 } else run();
             } catch (error) { if (tx) { try { tx.abort(); } catch (_) {} } reject(error); }
         });
@@ -176,17 +262,23 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         });
         return lockPromise;
     }
-    async function maintenanceLock(body) {
+    async function maintenanceLock(body, signal) {
+        signal?.throwIfAborted();
         if (disposed || invalidated) throw new Error('Service closed or invalidated');
         const db = await openMaintenanceLock();
+        signal?.throwIfAborted();
         return new Promise((resolve, reject) => {
             const tx = nativeTransaction.call(db, ['ownership'], 'readwrite');
             transactions.add(tx);
             let active = true, started = false, released = false, result, failure;
             const lease = { assert() { if (!active || disposed || invalidated) throw new Error(translate('数据维护事务锁已失效，请刷新后恢复。')); } };
-            tx.onabort = () => { transactions.delete(tx); active = false; reject(tx.error || new Error(translate('数据维护事务锁已取消。'))); };
+            const abort = () => { try { tx.abort(); } catch { /* Already settled. */ } };
+            const cleanup = () => signal?.removeEventListener('abort', abort);
+            signal?.addEventListener('abort', abort, { once: true });
+            tx.onabort = () => { cleanup(); transactions.delete(tx); active = false; reject(signal?.reason || tx.error || new Error(translate('数据维护事务锁已取消。'))); };
             tx.onerror = () => {};
             tx.oncomplete = () => {
+                cleanup();
                 transactions.delete(tx);
                 active = false;
                 if (!released) reject(new Error(translate('数据维护事务锁意外结束，请刷新后恢复。')));
@@ -270,15 +362,16 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     async function snapshotUnlocked(operation, readOnly = false, signal) {
         signal?.throwIfAborted();
+        const db = await open();
         if (readOnly) {
             if (localStorage.getItem('FocusTodo.themeJournal') !== null) throw new Error(translate('主题设置有待恢复，请刷新后重试。'));
             if (localStorage.getItem(presetJournalKey)!==null)
                 throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
         } else {
+            if (storageVersion) await transaction(db, ['LocalMeta'], 'readonly', () => {});
             recoverPresets?.();
             recoverTheme?.();
         }
-        const db = await open();
         signal?.throwIfAborted();
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
             signal?.throwIfAborted();
@@ -405,22 +498,47 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     async function recoverJournal() {
         return maintenanceLock(async lease => {
+            if (storageVersion) await checkDataVersion(indexedDB, databaseName, storageVersion, startupSignal);
             const db = await open();
+            // Reject a concurrently claimed version before touching recovery journals.
+            await transaction(db, ['LocalMeta'], 'readonly', () => {});
             recoverPresets?.();
             await recoverLocked(db, lease);
             await ensureSystemProjects(db);
-            await transaction(db, ['LocalMeta'], 'readwrite', tx => {
-                tx.objectStore('LocalMeta').put({ id: 'client-protocol', protocol: 1, family: 'FocusTodoStandalone', appVersion, schemaVersion: 3 });
+            if (!storageVersion) await transaction(db, ['LocalMeta'], 'readwrite', tx => {
+                tx.objectStore('LocalMeta').put(versionRecord(protocolKey, appVersion, DB_VERSION));
             });
             lease.assert();
             maintenance = false; remoteOperation = null; invalidated = false; initializing = false;
-        });
+        }, startupSignal);
+    }
+    async function publishStorageVersion(signal) {
+        if (!storageVersion) return;
+        return exclusive(() => maintenanceLock(async lease => {
+            await transaction(await open(), ['LocalMeta'], 'readwrite', tx => {
+                signal?.throwIfAborted();
+                const abort = () => { try { tx.abort(); } catch { /* Already settled. */ } };
+                const cleanup = () => signal?.removeEventListener('abort', abort);
+                signal?.addEventListener('abort', abort, { once: true });
+                tx.addEventListener('complete', cleanup, { once: true });
+                tx.addEventListener('abort', cleanup, { once: true });
+                lease.assert();
+                fault('storage-version-commit', { transaction: tx });
+                const meta = tx.objectStore('LocalMeta');
+                meta.put(versionRecord(siteVersionKey, storageVersion, DB_VERSION));
+                meta.put(versionRecord(protocolKey, storageVersion, DB_VERSION));
+            });
+            versionPublished = true;
+            emit('storage-version-published');
+            broadcast('storage-version');
+        }, signal), signal);
     }
     async function replace(input, options) {
         const target = validate(input); options = options || {};
         return exclusive(() => maintenanceLock(async lease => {
             if (localOperation || invalidated) throw new Error(translate('本页数据已变化，请刷新后重试。'));
             const db = await open();
+            await transaction(db, ['LocalMeta'], 'readonly', () => {});
             recoverPresets?.();
             await recoverLocked(db, lease);
             const operation = { operationId: randomUUID(), ownerId, lease };
@@ -678,10 +796,13 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         else if (message.type === 'settings') emit('settings-changed');
         else if (message.type === 'image-stage') emit('image-stage-changed');
         else if (message.type === 'backup-save') emit('backup-save-changed');
+        else if (message.type === 'storage-version' && storageVersion && !initializing)
+            void open().then(db => transaction(db, ['LocalMeta'], 'readonly', () => {})).catch(() => {});
+
         else emit('timer-changed', { records: message.records || [] });
     };
     let ready;
-    const initialize = () => ready ||= exclusive(recoverJournal);
+    const initialize = () => ready ||= exclusive(recoverJournal, startupSignal);
     const initialized = fn => async (...args) => { await initialize(); return fn(...args); };
     const read = async (stores, body) => {
         const db = await open();
@@ -717,7 +838,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         });
     }
     return Object.freeze({ DB_NAME, DB_VERSION, BASE: Object.freeze(BASE), DATA: Object.freeze(DATA), ALL: Object.freeze(ALL),
-        initialize, defaultProjects, validate, inspectLocalRecords,
+        initialize, publishStorageVersion: initialized(publishStorageVersion), defaultProjects, validate, inspectLocalRecords,
         changed(type) { emit(type + '-changed'); broadcast(type); },
         // Only domain services receive this repository capability. All writes
         // include the maintenance/journal check in their committing transaction.

@@ -2,21 +2,25 @@ import { createRoot } from 'react-dom/client';
 import { App } from '../features/App';
 import { ErrorBoundary } from '../features/ErrorBoundary';
 import { legacyAsset } from '../features/workspace/LegacyIcon';
+import { checkDataVersion } from '../services/data.mjs';
+import { storageClientVersion } from '../services/storage-version.mjs';
 import { verifyIsolation } from '../services/isolation';
 import { createBrowserServices, loadStartupSounds } from '../services/browser';
 import { dataDatabaseName, dataStoragePrefix } from '../services/scoped-storage.mjs';
 import '../styles/app.css';
 
-type BootStep = 'entry' | 'styles' | 'data' | 'fonts' | 'icons' | 'sounds' | 'render';
+type BootStep = 'entry' | 'styles' | 'version' | 'data' | 'fonts' | 'icons' | 'sounds' | 'render';
 declare const __APP_ISOLATED__: boolean;
 declare global {
   interface Window {
     __prototypeBoot: {
       styles: Record<string, 'loaded'>;
       signal: AbortSignal;
+      clientVersion?: string;
       mark(step: BootStep): void;
       fail(step: BootStep, error?: unknown): void;
       finish(): void;
+      blockVersion(error: unknown): void;
     };
   }
 }
@@ -63,25 +67,28 @@ async function loadIcons() {
 
 let dispose: (() => void) | undefined;
 try {
+  boot.clientVersion = storageClientVersion;
   boot.mark('entry');
   await complete('styles', waitForStyles);
-  const services = await complete('data', async () => {
-    const scope = __APP_ISOLATED__
-      ? { databaseName: dataDatabaseName, storagePrefix: dataStoragePrefix }
-      : { databaseName: 'PomodoroDB6', storagePrefix: '' };
+  const scope = __APP_ISOLATED__
+    ? { databaseName: dataDatabaseName, storagePrefix: dataStoragePrefix }
+    : { databaseName: 'PomodoroDB6', storagePrefix: '' };
+  await complete('version', async () => {
     if (__APP_ISOLATED__) await verifyIsolation(boot.signal, scope);
     else if (!['http:', 'https:'].includes(location.protocol)) throw new Error('Use an HTTP server');
-    const core = await createBrowserServices(scope);
+    await checkDataVersion(indexedDB, scope.databaseName, storageClientVersion, boot.signal);
+  });
+  const core = await complete('data', async () => {
+    const core = await createBrowserServices(scope, boot.signal, boot.blockVersion);
     if (boot.signal.aborted) core.dispose();
     else {
       dispose = () => { dispose = undefined; core.dispose(); };
       boot.signal.addEventListener('abort', () => dispose?.(), { once: true });
     }
-    const { repository, ...services } = core;
-    void repository;
-    return services;
+    return core;
   });
 
+  const { repository, ...services } = core;
   await Promise.all([
     complete('fonts', () => loadFonts(services.language.locale)),
     complete('icons', loadIcons),
@@ -90,17 +97,24 @@ try {
 
   const mount = document.getElementById('prototype-root')!;
   const root = createRoot(mount);
+  const render = (storageReady: boolean) => root.render(
+    <ErrorBoundary onError={error => queueMicrotask(() => boot.fail('render', error))}
+      onRetry={() => location.reload()}><App services={services} storageReady={storageReady} /></ErrorBoundary>);
+
   const observer = new MutationObserver(() => {
     if (mount.querySelector('[data-testid="app-shell"]')) {
-      boot.mark('render');
-      boot.finish();
       observer.disconnect();
+      // The committed workspace is still hidden and inert while storage is stamped.
+      void complete('version', () => repository.publishStorageVersion(boot.signal)).then(() => {
+        render(true);
+        boot.mark('render');
+        boot.finish();
+      }).catch(() => { /* complete() reports the blocking failure. */ });
     }
   });
   observer.observe(mount, { childList: true, subtree: true });
   boot.signal.addEventListener('abort', () => { observer.disconnect(); root.unmount(); }, { once: true });
-  root.render(<ErrorBoundary onError={error => queueMicrotask(() => boot.fail('render', error))}
-    onRetry={() => location.reload()}><App services={services} /></ErrorBoundary>);
+  render(false);
 } catch (error) {
   dispose?.();
   boot.fail('render', error);

@@ -3,6 +3,7 @@ const http=require('node:http');
 const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {assert,fs,path,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
+const {exerciseStorageVersion}=require('./storage-version-browser.cjs');
 const release=require('../../release.json');
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
@@ -46,6 +47,7 @@ const release=require('../../release.json');
   await v3.waitFor({state:'detached'});
   assert.deepEqual(await p.evaluate(()=>({...localStorage})),legacyKeysBeforeV3);
   const bytes=fs.readFileSync(await v3Download.path());
+  assert(!JSON.stringify(JSON.parse(bytes.subarray(10,-32))).includes('storage-version'));
   const readLedger=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')));
   const ledger=await readLedger();
   assert.equal(ledger.version,2);assert.equal(ledger.badges,2);assert(ledger.pending.length>=2);assert(ledger.lifetime>=700000);
@@ -75,5 +77,6 @@ const release=require('../../release.json');
   assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
   fs.writeFileSync(path.join(evidence,'production-upgrade.json'),JSON.stringify({passed:true,version:release.localVersion,date:release.date,checks:['same-origin 1.9.4 IDs and settings','complete migrated forest ledger after export, collection, restore and refresh','no namespace copy/reset','new React writes','about metadata','full V3 download from a synthetic 1.9.4 upgrade','real V3 restore with a pre-operation safety backup','relative project base','runtime allowlist','no legacy scripts/globals']},null,2));
   console.log('PASS production React upgrade, project-base resources, metadata, downloaded backup and confirmed restore');
+  await exerciseStorageVersion(browser,origin,origin+'/FocusTodo-Local/','PomodoroDB6','production');
  }catch(error){for(const context of browser.contexts())for(const page of context.pages()){await page.screenshot({path:path.join(evidence,'production-failure.png')}).catch(()=>{});console.error((await page.locator('body').innerText()).slice(-3000))}throw error}finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});
