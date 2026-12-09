@@ -200,7 +200,7 @@ export function Sidebar({ projects, view, navigate, searchInput, searchReset, ca
   }
 
   const menuRow = menu?.row;
-  return <nav className="workspace-sidebar" data-open={mobileNav} aria-label={text.lists} style={{ '--sidebar-width': width + 'px' } as CSSProperties}>
+  return <nav id="workspace-lists" className="workspace-sidebar" data-open={mobileNav} aria-label={text.lists} style={{ '--sidebar-width': width + 'px' } as CSSProperties}>
     <div className="workspace-projects" ref={scroll}>
       <SearchBox active={view.kind === 'search'} searchInput={searchInput} searchReset={searchReset} cancelPendingSearch={cancelPendingSearch} />
       <div className="sidebar-presets">{presets.map(project => row({ id: project.id, project, parent: null }))}</div>

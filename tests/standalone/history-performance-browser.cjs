@@ -92,7 +92,10 @@ async function exercise(browser, url, zh) {
                         longTasks: long.filter(task => task.startTime < end && task.startTime + task.duration > start)
                             .map(task => task.duration) };
                 }, { round, state }));
-                if (state === 'cold') await inbox.click();
+                if (state === 'cold') {
+                    if (zh) await page.getByRole('button', { name: '清单', exact: true }).click();
+                    await inbox.click();
+                }
             }
         }
         const actual = await history.locator('.legacy-history-day').evaluateAll(days => days.map(day =>
