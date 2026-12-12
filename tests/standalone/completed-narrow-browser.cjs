@@ -48,7 +48,8 @@ async function exercise(browser, url, narrow) {
         return box;
     };
     try {
-        await page.clock.setFixedTime(fixed);
+        if (narrow && !baseline) await page.clock.install({ time: fixed });
+        else await page.clock.setFixedTime(fixed);
         await page.goto(url);
         await page.getByTestId('app-shell').waitFor();
         if (narrow) await completed.tap();
@@ -137,6 +138,43 @@ async function exercise(browser, url, narrow) {
             await completed.tap();
             assert.match(await record.textContent(), /26/);
             await record.getByText('Updated completed task', { exact: true }).waitFor();
+            const retained = await history.elementHandle();
+            const today = lists.getByRole('button', { name: '今天', exact: true });
+            await menu.tap();
+            await today.tap();
+            await history.waitFor({ state: 'hidden' });
+            assert.equal(await main.locator('.workspace-summary').isVisible(), true);
+            assert.equal(await record.getByRole('button').count(), 0);
+            assert.equal(await retained.evaluate(node => node.isConnected), true);
+
+            const peer = await context.newPage();
+            try {
+                await peer.goto(url);
+                await peer.getByRole('button', { name: '已完成', exact: true }).tap();
+                await peer.locator('[data-record-id="record-0"] .legacy-history-record-title').tap();
+                const peerEditor = peer.locator('dialog.legacy-record-modal[open]');
+                await peerEditor.locator('.legacy-record-field>summary').nth(2).tap();
+                await peerEditor.getByRole('option').nth(27).tap();
+                await peerEditor.locator('form>footer button').last().tap();
+                await peerEditor.waitFor({ state: 'detached' });
+                await completed.tap();
+                await record.getByText(/28分钟/).waitFor();
+                assert.equal(await retained.evaluate(node => node === document.querySelector('[data-testid=history-page]')), true);
+            } finally {
+                await peer.close();
+            }
+
+            await menu.tap();
+            await today.tap();
+            await history.waitFor({ state: 'hidden' });
+            await page.clock.fastForward(30_001);
+            await history.waitFor({ state: 'detached' });
+            await completed.tap();
+            await record.getByText(/28分钟/).waitFor();
+            assert.equal(await retained.evaluate(node => node.isConnected), false);
+            await menu.tap();
+            await lists.getByRole('button', { name: '明天', exact: true }).tap();
+            await history.waitFor({ state: 'detached' });
         }
         assert.deepEqual(errors, []);
         assert.deepEqual(external, []);

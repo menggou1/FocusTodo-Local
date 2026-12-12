@@ -6,6 +6,7 @@ const { createStandaloneServer } = require('../../scripts/standalone-server.cjs'
 const baseline = process.env.FOCUS_HISTORY_BASELINE;
 const standalone = process.env.FOCUS_HISTORY_STANDALONE === '1';
 const build = baseline ? 'baseline' : standalone ? 'standalone' : 'production';
+const profileReturn = process.env.FOCUS_HISTORY_PROFILE === '1';
 const fixed = Date.parse('2026-12-06T19:00:00Z');
 
 async function seed(page, database) {
@@ -73,9 +74,10 @@ async function exercise(browser, url, zh) {
         await open.click();
         await history.locator('.legacy-history-empty').waitFor();
         const expected = await seed(page, standalone ? 'FocusTodoStandalone.PomodoroDB6' : 'PomodoroDB6');
-        for (let round = 1; round <= 3; round++) {
+        for (let round = 1; round <= (profileReturn ? 1 : 3); round++) {
             await page.reload();
-            await inbox.click();
+            await page.getByTestId('app-shell').waitFor();
+            await page.locator('#workspace-content').getByRole('heading', { name: zh ? '今天' : 'Today', exact: true, level: 1 }).waitFor();
             await page.evaluate(() => {
                 const probe = window.historyProbe = { start: 0, long: [] };
                 document.addEventListener('click', () => { probe.start = performance.now(); }, true);
@@ -83,6 +85,11 @@ async function exercise(browser, url, zh) {
                     .observe({ type: 'longtask' });
             });
             for (const state of ['cold', 'warm']) {
+                const profiler = profileReturn && state === 'warm' ? await context.newCDPSession(page) : null;
+                if (profiler) {
+                    await profiler.send('Profiler.enable');
+                    await profiler.send('Profiler.start');
+                }
                 await open.click();
                 await history.locator('.legacy-history-day').first().waitFor();
                 samples.push(await page.evaluate(async ({ round, state }) => {
@@ -92,6 +99,11 @@ async function exercise(browser, url, zh) {
                         longTasks: long.filter(task => task.startTime < end && task.startTime + task.duration > start)
                             .map(task => task.duration) };
                 }, { round, state }));
+                if (profiler) {
+                    const { profile } = await profiler.send('Profiler.stop');
+                    await profiler.detach();
+                    fs.writeFileSync(path.join(evidence, build + '-' + width + '.cpuprofile'), JSON.stringify(profile));
+                }
                 if (state === 'cold') {
                     if (zh) await page.getByRole('button', { name: '清单', exact: true }).click();
                     await inbox.click();
@@ -113,6 +125,10 @@ async function exercise(browser, url, zh) {
         assert.deepEqual(external, []);
         fs.writeFileSync(path.join(evidence, build + '-' + width + '.json'), JSON.stringify(samples, null, 2) + '\n');
         console.log('PASS', build, width, expected.length, 'days,', actual.flat().length, 'rows,', JSON.stringify(samples));
+    } catch (error) {
+        await page.screenshot({ path: path.join(evidence, build + '-' + width + '-failure.png') }).catch(() => {});
+        console.error('History entry diagnostics', build, width, errors);
+        throw error;
     } finally {
         await context.close();
     }
@@ -128,7 +144,7 @@ async function main() {
     const browser = await launch('chromium');
     try {
         await exercise(browser, url, false);
-        if (!baseline) await exercise(browser, url, true);
+        if (!baseline && !profileReturn) await exercise(browser, url, true);
     } finally {
         await browser.close();
         server.close();

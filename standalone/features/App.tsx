@@ -562,7 +562,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
               <div className="legacy-sort-menu" role="menu" aria-label={text.sort}>{sortOptions(project).map(option=><button key={option.value} type="button" role="menuitemradio" aria-checked={number(project.orderingRule)===option.value} onClick={()=>{setSortOpen(false);void run(()=>services.business.command({type:'updateProject',id:project.id,changes:{orderingRule:option.value},expected:expected(project,['orderingRule'])}))}}><span>{option.label}</span>{number(project.orderingRule)===option.value&&<i className="legacy-sort-check" />}</button>)}</div>
             </>}
           </div>}</div>
-          {!searching && <div className="workspace-summary" data-trash-summary={trashView||undefined}>
+          {!searching && !completedView && <div className="workspace-summary" data-trash-summary={trashView||undefined}>
             {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length}</span>} label={text.trashTotal}/> : <>
               <TaskSummaryItem value={duration(estimatedSeconds)} label={text.estimatedTime}/>
               <TaskSummaryItem value={<span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span>} label={services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}/>
@@ -630,7 +630,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
           {!completedView&&!visibleActive.length&&!finished.length&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
           {completedSection && <div className="workspace-completed-section"><button className="workspace-completed-toggle" data-task-motion-id="completed-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted(value => !value)}>{showCompleted ? text.hideCompleted : text.showCompleted}</button>
             {completedTaskGroups(finished,services.language.locale).map(group=><section className="workspace-task-group" key={group.id}><h2 data-task-motion-id={'completed-heading:'+group.id}>{group.title}</h2><ul className="workspace-tasks" aria-label={text.completed+': '+group.title}>{group.rows.map(task=>taskRow(task,group.rows,'completed'))}</ul></section>)}</div>}
-          {completedView&&<History openTask={openHistoryTask}/>}
+          {(completedView||project?.id==='id-deadline-today')&&<History active={completedView} openTask={openHistoryTask}/>}
         </div> : view.kind === 'settings' ? <Settings/> : view.kind==='reports'?<Reports openTask={openTask}/>:view.kind==='forest'?<Forest/>:project?.type===7001?<Calendar startTask={(id,child)=>{void startTask(id,child)}} openTask={openTask}/>:null}
               {selectedTask && isTasks && <TaskDetails key={selectedTask.id} task={selectedTask} projects={projects} subtasks={snapshot.subtasks} close={closeTaskDetails} onStart={() => navigate({ kind: 'timer' })} />}
       </main>

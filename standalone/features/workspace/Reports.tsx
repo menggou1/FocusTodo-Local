@@ -1,6 +1,6 @@
 import { FocusReportExport, type ExportKind } from './FocusReportExport';
 import { completionStacks, focusStacks } from '../../domain/reports.mjs';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Activity, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Entity } from '../../services/core.mjs';
 import { useWorkspace } from './Context';
 import { range, shift, stampFormatter, type Period } from './Dates';
@@ -22,10 +22,33 @@ function PeriodTabs({value,onChange,label}:{value:Period;onChange(value:Period):
 function PeriodDate({date,period,onChange,label}:{date:number;period:Period;onChange(value:number):void;label:string}){const{services}=useWorkspace(),bounds=range(date,period),formatted=period==='year'?String(new Date(date).getFullYear()):period==='month'?formatMonth(date,services.language.locale):period==='week'?formatTaskDate(bounds.start,services.language.locale)+'-'+formatTaskDate(bounds.end-1,services.language.locale):formatTaskDate(date,services.language.locale);return <div className="legacy-report-date"><button aria-label={label+' previous'} onClick={()=>onChange(shift(date,-1,period))}>‹</button><label><span>{formatted}</span><input type="date" aria-label={label} value={dateInput(date)} onChange={e=>{if(e.target.value)onChange(+new Date(e.target.value+'T12:00'))}}/></label><button aria-label={label+' next'} disabled={range(date,period).start>=range(Date.now(),period).start} onClick={()=>onChange(shift(date,1,period))}>›</button></div>}
 
 
-export function History({taskId,openTask}:{taskId?:string;openTask(id:string):void}) {
+const historyReturnWindow = 30_000;
+
+export function History({active,openTask}:{active:boolean;openTask(id:string):void}) {
+ const [retained,setRetained]=useState(active);
+ const [editor,setEditor]=useState<{row?:Entity}|null>(null);
+ // Remember the visit before mounting rows, avoiding a second cold render.
+ if(active&&!retained)setRetained(true);
+ useEffect(()=>{
+  if(active)return;
+  setEditor(null);
+  if(!retained)return;
+  const expire=setTimeout(()=>setRetained(false),historyReturnWindow);
+  return()=>clearTimeout(expire);
+ },[active,retained]);
+ if(!active&&!retained)return null;
+ return <>
+  <Activity mode={active?'visible':'hidden'}>
+   <HistoryRows openTask={openTask} edit={setEditor}/>
+  </Activity>
+  {active&&editor&&<RecordEditor kind="record" row={editor.row} close={()=>setEditor(null)}/>}
+ </>;
+}
+
+function HistoryRows({openTask,edit}:{openTask(id:string):void;edit(value:{row?:Entity}):void}) {
  const{services,text,run,busy,blocked}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
- const snapshot=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot),[editor,setEditor]=useState<{row?:Entity}|null>(null);
- const records=services.business.history({taskId,start:0,end:Number.MAX_SAFE_INTEGER}),tasks=snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished&&(!taskId||taskId===row.id));
+ const snapshot=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot);
+ const records=services.business.history({start:0,end:Number.MAX_SAFE_INTEGER}),tasks=snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished);
  const rows=[...tasks.map(row=>({kind:'task',at:number(row.finishedDate),row})),...records.map(row=>({kind:'record',at:number(row.endDate),row}))];
  const byDay=new Map<string,typeof rows>();
  for(const item of rows){
@@ -35,7 +58,7 @@ export function History({taskId,openTask}:{taskId?:string;openTask(id:string):vo
   else byDay.set(day,[item]);
  }
  const days=[...byDay.entries()].sort(([a],[b])=>a<b?1:a>b?-1:0);
- return <section data-testid="history-page" className="legacy-history"><button className="legacy-history-add" aria-label={t('手动补记','Add focus record')} title={t('手动补记','Add focus record')} onClick={()=>setEditor({})}><LegacyIcon name="add-pomodoro"/></button>{!rows.length?<p className="legacy-history-empty">{t('无记录','No records')}</p>:days.map(([day,group])=><section className="legacy-history-day" key={day}><h2>{formatTaskDate(+new Date(day+'T12:00'),services.language.locale)}</h2>{group.sort((a,b)=>a.at-b.at).map(({kind,row,at})=>kind==='record'?<div className="domain-history-row" key={row.id} data-record-id={row.id} onClick={()=>setEditor({row})}><span className="legacy-history-pomo"/><button className="legacy-history-record-title"><span>{snapshot.subtasks.find(child=>child.id===row.subtaskId)?.name||snapshot.tasks.find(task=>task.id===row.taskId)?.name||text.noTask}</span><small>{formatSecondsDuration(number(row.interval),services.language.locale)}</small></button><small className="legacy-history-record-time"><span>{formatClock(at-number(row.interval)*1000)}</span><i/><span>{formatClock(at)}</span></small></div>:<div className="workspace-task legacy-history-task" data-testid="task-row" key={row.id} onClick={()=>openTask(row.id)}><input type="checkbox" aria-label={text.undo+': '+row.name} checked disabled={busy||blocked} style={{backgroundImage:`url(${legacyAsset('task_done_no_priority')})`}} onClick={e=>e.stopPropagation()} onChange={()=>{void run(()=>services.business.command({type:'uncompleteTask',id:row.id,expected:row}))}}/><div className="legacy-history-task-content"><button className="workspace-task-name" data-finished>{row.name}</button><TimerTaskPomodoros task={row} state="initial"/></div><small>{formatClock(at)}</small></div>)}</section>)}{editor&&<RecordEditor kind="record" row={editor.row} taskId={taskId} close={()=>setEditor(null)}/>}</section>;
+ return <section data-testid="history-page" className="legacy-history"><button className="legacy-history-add" aria-label={t('手动补记','Add focus record')} title={t('手动补记','Add focus record')} onClick={()=>edit({})}><LegacyIcon name="add-pomodoro"/></button>{!rows.length?<p className="legacy-history-empty">{t('无记录','No records')}</p>:days.map(([day,group])=><section className="legacy-history-day" key={day}><h2>{formatTaskDate(+new Date(day+'T12:00'),services.language.locale)}</h2>{group.sort((a,b)=>a.at-b.at).map(({kind,row,at})=>kind==='record'?<div className="domain-history-row" key={row.id} data-record-id={row.id} onClick={()=>edit({row})}><span className="legacy-history-pomo"/><button className="legacy-history-record-title"><span>{snapshot.subtasks.find(child=>child.id===row.subtaskId)?.name||snapshot.tasks.find(task=>task.id===row.taskId)?.name||text.noTask}</span><small>{formatSecondsDuration(number(row.interval),services.language.locale)}</small></button><small className="legacy-history-record-time"><span>{formatClock(at-number(row.interval)*1000)}</span><i/><span>{formatClock(at)}</span></small></div>:<div className="workspace-task legacy-history-task" data-testid="task-row" key={row.id} onClick={()=>openTask(row.id)}><input type="checkbox" aria-label={text.undo+': '+row.name} checked disabled={busy||blocked} style={{backgroundImage:`url(${legacyAsset('task_done_no_priority')})`}} onClick={e=>e.stopPropagation()} onChange={()=>{void run(()=>services.business.command({type:'uncompleteTask',id:row.id,expected:row}))}}/><div className="legacy-history-task-content"><button className="workspace-task-name" data-finished>{row.name}</button><TimerTaskPomodoros task={row} state="initial"/></div><small>{formatClock(at)}</small></div>)}</section>)}</section>;
 }
 
 /** Geometry and axes are committed with the chart, before its first paint. */
