@@ -22,10 +22,23 @@ export function focusExportRange({mode, year, month, first, last}) {
 const totals = () => ({seconds:0, equivalents:0, unknownEquivalents:false, completed:0});
 const projectOf = task => task?.projectId || null;
 
-// Take both outputs from the same immutable business publication and calendar bounds.
-export function focusExportStats(records, tasks, {start,end}, listId = null) {
-    const result = totals(), daily = new Map();
+// All report exports select records using the same overlap and current-list rules.
+function* matchingFocusRecords(records, tasks, {start,end}, listId) {
     const projects = new Map(tasks.map(task=>[task.id,projectOf(task)]));
+    for (const record of records) {
+        if (!visibleRecord(record) || listId !== null && projects.get(record.taskId) !== listId) continue;
+        const seconds = reportOverlap(record,start,end);
+        if (seconds > 0) yield {record,seconds};
+    }
+}
+
+// The V1 backup's indexedDB.Pomodoro value is an array of unmodified rows.
+export function focusExportRecords(records, tasks, range, listId = null) {
+    return Array.from(matchingFocusRecords(records,tasks,range,listId),({record})=>record);
+}
+
+export function focusExportStats(records, tasks, range, listId = null) {
+    const {start,end}=range, result=totals(), daily=new Map();
     const dayAt = at => {
         const {start,end}=calendarRange(at);
         if (!daily.has(start)) daily.set(start,{start,end,...totals()});
@@ -36,10 +49,7 @@ export function focusExportStats(records, tasks, {start,end}, listId = null) {
         if (equivalent === null) target.unknownEquivalents = true;
         else target.equivalents += equivalent;
     };
-    for (const record of records) {
-        if (!visibleRecord(record) || listId !== null && projects.get(record.taskId) !== listId) continue;
-        const seconds = reportOverlap(record,start,end);
-        if (!seconds) continue;
+    for (const {record,seconds} of matchingFocusRecords(records,tasks,range,listId)) {
         const known = Number.isFinite(record.pomodoroInterval) && record.pomodoroInterval > 0;
         const equivalent = known ? reportEquivalent(record, seconds) : null;
         add(result,seconds,equivalent);

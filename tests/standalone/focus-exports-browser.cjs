@@ -1,6 +1,10 @@
 /* Actual download and preview from the production on-device report entry. */
 const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
+const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const standalone=process.env.FOCUS_EXPORTS_STANDALONE==='1';
+const prefix=standalone?'FocusTodoStandalone.data.':'';
+const databaseName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
 const nickname='很长的本地昵称 Private nickname '.repeat(17);
 const listName='=SUM(1,2) "计划"\nNext line';
 const now=new Date('2026-03-08T20:00:00-04:00');
@@ -14,14 +18,14 @@ function csvRows(text) {
 }
 
 async function seed(page, fixture) {
-    return page.evaluate(async ({nickname,listName,dark})=>{
+    return page.evaluate(async ({nickname,listName,dark,prefix,databaseName})=>{
         const canvas=document.createElement('canvas');canvas.width=24;canvas.height=24;
         const ctx=canvas.getContext('2d');ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,24,24);
         const avatar=canvas.toDataURL();
-        localStorage.setItem('Portrait',avatar);
-        localStorage.setItem('cookie.NAME',btoa(unescape(encodeURIComponent(nickname))));
-        localStorage.setItem('DarkMode',String(dark));
-        const open=indexedDB.open('PomodoroDB6');
+        localStorage.setItem(prefix+'Portrait',avatar);
+        localStorage.setItem(prefix+'cookie.NAME',btoa(unescape(encodeURIComponent(nickname))));
+        localStorage.setItem(prefix+'DarkMode',String(dark));
+        const open=indexedDB.open(databaseName);
         const db=await new Promise((resolve,reject)=>{open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error)});
         const tx=db.transaction(['Project','Task','Pomodoro'],'readwrite');
         for(const [id,name] of [['projection',listName],['other','Other list']])
@@ -35,15 +39,15 @@ async function seed(page, fixture) {
             ['p-feb','task-a','2026-02-10T04:00:00-05:00',600,0],
             ['p-other','task-b','2026-03-08T04:00:00-04:00',600,0],
             ['p-deleted','task-a','2026-03-08T23:00:00-04:00',1800,-1],
-        ])tx.objectStore('Pomodoro').put({id,taskId,projectId:'other',endDate:Date.parse(when),interval,state,pomodoroInterval:1800,isManual:true});
+        ])tx.objectStore('Pomodoro').put({id,objType:'POMODORO',taskId,subtaskId:'',name:'原记录 '+id,projectId:'other',endDate:Date.parse(when),creationDate:Date.parse(when),interval,state,pomodoroInterval:1800,isManual:id!=='p2',sync:0});
         await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});db.close();
         return avatar;
-    },fixture);
+    },{...fixture,prefix,databaseName});
 }
 
 async function persisted(page) {
-    return page.evaluate(async ()=>{
-        const open=indexedDB.open('PomodoroDB6');
+    return page.evaluate(async databaseName=>{
+        const open=indexedDB.open(databaseName);
         const db=await new Promise((resolve,reject)=>{open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error)});
         const names=[...db.objectStoreNames],tx=db.transaction(names);
         const rows=await Promise.all(names.map(name=>new Promise((resolve,reject)=>{
@@ -51,12 +55,13 @@ async function persisted(page) {
         })));
         db.close();
         return {rows:Object.fromEntries(names.map((name,i)=>[name,rows[i]])),settings:{...localStorage}};
-    });
+    },databaseName);
 }
 
-async function download(page,button) {
+async function download(page,button,expectedName) {
     const [saved]=await Promise.all([page.waitForEvent('download'),button.click()]);
     assert.equal(await saved.failure(),null);
+    if(expectedName)assert.equal(saved.suggestedFilename(),expectedName);
     return fs.readFileSync(await saved.path());
 }
 function pngSize(bytes,width,height) {
@@ -67,7 +72,7 @@ function pngSize(bytes,width,height) {
 }
 
 (async()=>{
-    const server=createAppServer();
+    const server=standalone?createStandaloneServer():createAppServer();
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
     const browser=await launch('chromium');
@@ -81,11 +86,11 @@ function pngSize(bytes,width,height) {
             const avatar=await seed(page,{nickname,listName,dark:mode==='dark'});
             await page.reload();await page.getByTestId('app-shell').waitFor();
             // The app reconciles focus, check-ins and achievements on startup independently of reports.
-            await page.waitForFunction(()=>{
-                const forest=JSON.parse(localStorage.getItem('FocusTodo.forestState')||'{}');
+            await page.waitForFunction(prefix=>{
+                const forest=JSON.parse(localStorage.getItem(prefix+'FocusTodo.forestState')||'{}');
                 return forest.calendar?.['2026-03-08']==='real'&&
                     Object.hasOwn(forest.focus||{},'id:p1')&&forest.achievements?.['focus-1']&&forest.achievements?.['task-1'];
-            });
+            },prefix);
             const before=await persisted(page);
             await page.locator('[data-view=reports]').click();
             const reports=page.getByTestId('reports-page');
@@ -205,6 +210,81 @@ function pngSize(bytes,width,height) {
             let cancelledDownloads=0;page.on('download',()=>cancelledDownloads++);
             await page.keyboard.press('Escape');await csv.waitFor({state:'detached'});
             assert.equal(cancelledDownloads,0);
+
+            const jsonName=t('Export focus records JSON','导出专注记录 JSON');
+            const openJson=reports.getByRole('button',{name:jsonName,exact:true});
+            const actions=reports.locator('.focus-report-actions button');
+            assert.equal(await actions.count(),3);
+            for(const action of await actions.all()){
+                const box=await action.boundingBox();
+                assert(box&&box.x>=0&&box.x+box.width<=375,JSON.stringify(box));
+            }
+            await openJson.click();
+            const json=page.getByRole('dialog',{name:jsonName,exact:true});
+            const jsonButton=json.getByRole('button',{name:t('Download JSON','下载 JSON'),exact:true});
+            await json.getByRole('combobox',{name:t('Period','日期范围'),exact:true}).selectOption('custom');
+            await setDates(json,'2026-03-08','2026-03-08');
+            await list(json).selectOption('list:projection');
+            const {createBackupCodec}=await import('../../standalone/services/backup-codec.mjs');
+            const v1=await createBackupCodec().encode({
+                meta:{app:'FocusTodo',exportVersion:1,dbVersion:2},localStorage:{},
+                indexedDB:Object.fromEntries(Object.entries(before.rows).filter(([name])=>!['LocalMeta','TimerSession'].includes(name))),
+            },{format:'json'});
+            const v1Records=JSON.parse(Buffer.from(v1.bytes).toString('utf8')).indexedDB.Pomodoro;
+            const expected=v1Records.filter(row=>['p1','p2','p-edge'].includes(row.id));
+            const fileName='FocusTodo-focus-records.json';
+            const bytes=await download(page,jsonButton,fileName);
+            assert.deepEqual(JSON.parse(bytes.toString('utf8')),expected);
+            assert.equal(bytes.toString('utf8'),JSON.stringify(expected));
+            fs.writeFileSync(path.join(evidence,'records-'+mode+'.json'),bytes);
+            await page.screenshot({path:path.join(evidence,'json-'+mode+'-375.png')});
+            const jsonBox=await json.boundingBox();
+            assert(jsonBox.x>=0&&jsonBox.x+jsonBox.width<=375&&jsonBox.y+jsonBox.height<=720);
+            assert(await json.locator('header .legacy-dialog-tile').isVisible());
+            assert(await json.evaluate(el=>{
+                const heading=el.querySelector('header h2').getBoundingClientRect();
+                const tile=el.querySelector('header .legacy-dialog-tile').getBoundingClientRect();
+                const body=el.querySelector('.focus-export-scroll').getBoundingClientRect();
+                const footer=el.querySelector('footer').getBoundingClientRect();
+                return tile.right<=heading.left&&heading.bottom<=body.top&&body.bottom<=footer.top;
+            }));
+            assert(await json.locator('.focus-export-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+            await page.setViewportSize({width:1280,height:900});
+            await list(json).selectOption('all');
+            assert.deepEqual(JSON.parse((await download(page,jsonButton,fileName)).toString('utf8')),
+                v1Records.filter(row=>['p1','p2','p-edge','p-other'].includes(row.id)));
+            await page.screenshot({path:path.join(evidence,'json-'+mode+'-1280.png')});
+            const jsonPeriod=json.getByRole('combobox',{name:t('Period','日期范围'),exact:true});
+            await jsonPeriod.selectOption('year');
+            assert.deepEqual(JSON.parse((await download(page,jsonButton,fileName)).toString('utf8')),
+                v1Records.filter(row=>row.state!==-1));
+            await jsonPeriod.selectOption('month');
+            await json.getByRole('combobox',{name:t('Month','月份'),exact:true}).selectOption('3');
+            assert.deepEqual(JSON.parse((await download(page,jsonButton,fileName)).toString('utf8')),
+                v1Records.filter(row=>!['p-feb','p-deleted'].includes(row.id)));
+            await jsonPeriod.selectOption('custom');
+            await setDates(json,'2026-03-09','2026-03-07');
+            assert(await jsonButton.isDisabled());
+            await setDates(json,'2025-01-01','2025-01-02');
+            await json.getByText(t(/empty array/,/空数组/)).waitFor();
+            assert.equal((await download(page,jsonButton,fileName)).toString('utf8'),'[]');
+
+            await page.evaluate(()=>{
+                const create=URL.createObjectURL;
+                URL.createObjectURL=function(value){
+                    if(value.type.startsWith('application/json'))throw Error('synthetic download failure');
+                    return create.call(this,value);
+                };
+                window.restoreJsonDownload=()=>{URL.createObjectURL=create};
+            });
+            const countBeforeFailure=cancelledDownloads;
+            await jsonButton.click();
+            await json.getByRole('alert').getByText(t(/Could not create or start the download/,/无法生成或发起下载/)).waitFor();
+            assert.equal(cancelledDownloads,countBeforeFailure);
+            await page.evaluate(()=>window.restoreJsonDownload());
+            assert.equal((await download(page,jsonButton,fileName)).toString('utf8'),'[]');
+            await page.keyboard.press('Escape');await json.waitFor({state:'detached'});
+            assert(await openJson.evaluate(el=>el===document.activeElement));
             assert.equal(await reports.getByTestId('report-total').count(),1);
             const after=await persisted(page);
             const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])]
@@ -213,7 +293,7 @@ function pngSize(bytes,width,height) {
             assert.deepEqual(changed(before.rows,after.rows),[],'Changed IndexedDB stores');
             assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
             await context.close();
-            console.log('PASS production focus exports '+locale+' '+mode+': real PNGs, independent privacy, keyboard, local DST CSV and no writes');
+            console.log('PASS '+(standalone?'standalone':'production')+' focus exports '+locale+' '+mode+': real PNGs, privacy, keyboard, DST CSV, V1 JSON rows, failures and no writes');
         }
     } finally {await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});

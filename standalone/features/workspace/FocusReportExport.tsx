@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore} from 'react';
 import type {BusinessSnapshot} from '../../services/core.mjs';
-import {focusExportRange,focusExportStats,focusStatsCsv,localDateKey} from '../../domain/focus-exports.mjs';
+import {focusExportRange,focusExportRecords,focusExportStats,focusStatsCsv,localDateKey} from '../../domain/focus-exports.mjs';
 import {localAvatar,drawFocusCard,focusCardPng,startFocusDownload,type CardLayout} from './FocusCardCanvas';
 import {SettingsSelect} from './SoundSettings';
 import {Dialog} from './Dialog';
@@ -8,7 +8,7 @@ import {useWorkspace} from './Context';
 import {projectName} from './model';
 
 type Mode='year'|'month'|'custom';
-export type ExportKind='card'|'csv';
+export type ExportKind='card'|'csv'|'json';
 
 export function FocusReportExport({kind,snapshot,date,close}:{kind:ExportKind;snapshot:BusinessSnapshot;date:number;close:()=>void}) {
   const {services,text}=useWorkspace(), locale=services.language.locale;
@@ -29,11 +29,15 @@ export function FocusReportExport({kind,snapshot,date,close}:{kind:ExportKind;sn
   const project=lists.find(row=>'list:'+row.id===list), allLists=t('所有清单','All lists');
   const listName=project?projectName(project,text):allLists;
   const range=useMemo(()=>focusExportRange({mode,year,month,first,last}),[mode,year,month,first,last]);
-  const stats=useMemo(()=>range&&(list==='all'||project)?focusExportStats(snapshot.records,snapshot.tasks,range,project?.id):null,
-    [snapshot,range,project,list]);
+  const stats=useMemo(()=>kind!=='json'&&range&&(list==='all'||project)?focusExportStats(snapshot.records,snapshot.tasks,range,project?.id):null,
+    [kind,snapshot,range,project,list]);
+  const records=useMemo(()=>kind==='json'&&range&&(list==='all'||project)?focusExportRecords(snapshot.records,snapshot.tasks,range,project?.id):null,
+    [kind,snapshot,range,project,list]);
   const zone=Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const title=kind==='card'?t('专注纪念卡片','Focus keepsake card'):t('导出专注统计 CSV','Export focus statistics CSV');
-  const valid=stats!==null, noData=!!stats&&!stats.days.length;
+  const title=kind==='card'?t('专注纪念卡片','Focus keepsake card'):
+    kind==='csv'?t('导出专注统计 CSV','Export focus statistics CSV'):t('导出专注记录 JSON','Export focus records JSON');
+  const valid=kind==='json'?records!==null:stats!==null;
+  const noData=kind==='json'?records?.length===0:!!stats&&!stats.days.length;
   const interval=range?localDateKey(range.start)+' – '+localDateKey(range.end-1):'';
   const duration=stats?new Intl.NumberFormat(locale,{maximumFractionDigits:3}).format(stats.seconds)+' '+t('秒','s'):'';
   const equivalents=stats?(stats.unknownEquivalents?'—':new Intl.NumberFormat(locale,{maximumFractionDigits:2}).format(stats.equivalents)):'';
@@ -59,17 +63,20 @@ export function FocusReportExport({kind,snapshot,date,close}:{kind:ExportKind;sn
   const readyPng=ready?.artwork===artwork&&!ready.error;
   const working=download==='working';
   async function save() {
-    if(!stats||working||kind==='card'&&(!readyPng||!canvas.current))return;
+    if(!valid||working||kind==='card'&&(!readyPng||!canvas.current))return;
     setDownload('working');
     try {
-      const output=kind==='card'?await focusCardPng(canvas.current!):new Blob([focusStatsCsv(stats,zone,listName)],{type:'text/csv;charset=utf-8'});
+      const output=kind==='card'?await focusCardPng(canvas.current!):
+        kind==='json'?new Blob([JSON.stringify(records)],{type:'application/json;charset=utf-8'}):
+        new Blob([focusStatsCsv(stats!,zone,listName)],{type:'text/csv;charset=utf-8'});
       if(!alive.current)return;
-      startFocusDownload(output,kind==='card'?'FocusTodo-focus-card.png':'FocusTodo-focus-statistics.csv');
+      startFocusDownload(output,kind==='card'?'FocusTodo-focus-card.png':
+        kind==='json'?'FocusTodo-focus-records.json':'FocusTodo-focus-statistics.csv');
       setDownload('started');
     } catch {if(alive.current)setDownload('failed')}
   }
   const months=Array.from({length:12},(_,n)=>new Intl.DateTimeFormat(locale,{month:'long'}).format(new Date(2020,n,1)));
-  return <Dialog className="legacy-backup-dialog local-data-check focus-export-dialog" title={title} close={close}>{dismiss=><>
+  return <Dialog appTile className="legacy-backup-dialog local-data-check focus-export-dialog" title={title} close={close}>{dismiss=><>
     <div className="focus-export-scroll" tabIndex={0} role="region" aria-label={t('导出设置与预览','Export settings and preview')}
       onChange={()=>{if(!working)setDownload('idle')}}>
       <div className="focus-export-fields">
@@ -117,21 +124,28 @@ export function FocusReportExport({kind,snapshot,date,close}:{kind:ExportKind;sn
             :t('正在渲染卡片…','Rendering card…')}</p>}
           {readyPng&&noData&&<figcaption className="workspace-sr">{artwork.empty}</figcaption>}
         </figure>}
+      </>:kind==='json'?<>
+        <p>{t('UTF-8 JSON 数组，与 V1 备份的 indexedDB.Pomodoro 部分一致，保留原始记录字段和类型。此文件仅供分析，不能恢复应用数据。','UTF-8 JSON array matching the V1 backup indexedDB.Pomodoro section, with original record fields and types. This file is for analysis and cannot restore app data.')}</p>
+        {records&&<dl className="focus-export-totals"><div><dt>{t('专注记录数','Focus records')}</dt><dd>{records.length}</dd></div></dl>}
+        {noData&&<p role="status">{t('该区间没有专注记录。下载文件为一个空数组。','No focus records for this period. The download is an empty array.')}</p>}
       </>:<>
         <p>{t('UTF-8 统计表，专注时长以秒为单位。CSV 仅供分析，不能恢复应用数据。','UTF-8 statistics, with focus time in seconds. A CSV is for analysis and cannot restore app data.')}</p>
         {valid&&<dl className="focus-export-totals"><div><dt>{focusLabel}</dt><dd>{duration}</dd></div>
           <div><dt>{pomoLabel}</dt><dd>{equivalents}</dd></div><div><dt>{completedLabel}</dt><dd>{completed}</dd></div></dl>}
         {noData&&<p role="status">{t('该区间没有记录。下载文件仅含表头。','No records for this period. The download contains headers only.')}</p>}
       </>}
-      <p>{t('按浏览器本地日期（含起止日）统计，跨日时长按实际经过的时间分配。','Dates are inclusive in the browser time zone. Focus time crossing midnight is split by elapsed time.')} {zone}</p>
-      <p>{t('清单归属以任务现有清单为准。完成数来自仍标记为完成且有完成日期的任务。','List attribution follows the task’s current list. Completions count tasks still marked complete with a completion date.')}</p>
+      <p>{kind==='json'?
+        t('按浏览器本地日期（含起止日）筛选。有实际时长重叠的未删除专注记录完整导出，即使跨越所选区间或午夜。','Dates are inclusive in the browser time zone. Undeleted focus records with time overlapping the range are exported in full, even across the range boundary or midnight.'):
+        t('按浏览器本地日期（含起止日）统计，跨日时长按实际经过的时间分配。','Dates are inclusive in the browser time zone. Focus time crossing midnight is split by elapsed time.')} {zone}</p>
+      <p>{kind==='json'?t('清单归属以任务现有清单为准。','List attribution follows the task’s current list.'):
+        t('清单归属以任务现有清单为准。完成数来自仍标记为完成且有完成日期的任务。','List attribution follows the task’s current list. Completions count tasks still marked complete with a completion date.')}</p>
       {stats?.unknownEquivalents&&<p>{t('部分记录缺少有效的番茄时长，相关当量留空。','Some records lack a valid Pomodoro duration. Affected equivalents are left blank.')}</p>}
       {download==='failed'&&<p role="alert">{t('无法生成或发起下载，请重试。','Could not create or start the download. Please retry.')}</p>}
       {download==='started'&&<p role="status">{t('已发起下载，请在浏览器中确认保存。','Download started. Check your browser to confirm it was saved.')}</p>}
     </div>
     <footer><button type="button" onClick={dismiss}>{text.close}</button>
       <button className="primary" type="button" disabled={working||!valid||kind==='card'&&!readyPng} onClick={()=>void save()}>
-        {kind==='card'?t('下载 PNG','Download PNG'):t('下载 CSV','Download CSV')}
+        {kind==='card'?t('下载 PNG','Download PNG'):kind==='json'?t('下载 JSON','Download JSON'):t('下载 CSV','Download CSV')}
       </button>
     </footer>
   </>}</Dialog>;

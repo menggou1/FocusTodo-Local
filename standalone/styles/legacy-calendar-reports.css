@@ -445,6 +445,7 @@
 /* The report’s existing top margin gives the export actions room without moving charts. */
 .focus-report-actions{position:absolute;top:2px;left:max(24px,calc((100vw - 1152px)/2));display:flex;gap:8px;max-width:calc(100vw - 48px)}
 .focus-report-actions button{padding:3px 10px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);font-size:13px;line-height:18px;white-space:nowrap}
+@media(max-width:420px){.focus-report-actions{gap:4px;overflow-x:auto;scrollbar-width:thin}.focus-report-actions button{flex:none;padding-inline:6px}}
 .focus-export-dialog footer button{padding:7px 14px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
 .focus-export-dialog[open]{width:760px;display:flex;flex-direction:column;overflow:hidden}
 .focus-export-dialog>header,.focus-export-dialog>footer{flex:none}

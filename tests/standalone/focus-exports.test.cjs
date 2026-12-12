@@ -57,3 +57,32 @@ test('CSV does not interpret formula-like labels and escapes embedded quotes and
     assert(csv.includes('"清单, ""quoted""\nnext"'));
     assert.equal(focusStatsCsv(focusExportStats([],[],range),'UTC','All').split('\r\n').length,2);
 });
+
+test('JSON selects whole V1 rows with positive local overlap and current list attribution',async()=>{
+    const {focusExportRange,focusExportRecords,focusExportStats}=await import('../../standalone/domain/focus-exports.mjs');
+    const {createBackupCodec}=await import('../../standalone/services/backup-codec.mjs');
+    const range=focusExportRange(start('2026-03-08','2026-03-08'));
+    const records=[
+        row('end-start','a','2026-03-08T00:00:00-05:00',1200),
+        {...row('left','a','2026-03-08T00:10:00-05:00',1200),
+            projectId:'other',name:'原始\n记录',sync:0,isManual:false,subtaskId:'',creationDate:1234},
+        row('right','a','2026-03-09T00:10:00-04:00',1200),
+        row('start-end','a','2026-03-09T00:20:00-04:00',1200),
+        row('deleted','a','2026-03-08T06:00:00-04:00',60,1800,-1),
+        row('other','b','2026-03-08T06:00:00-04:00',60),
+        row('unassigned','','2026-03-08T06:00:00-04:00',60),
+    ];
+    const tasks=[{id:'a',projectId:'chosen'},{id:'b',projectId:'other'}];
+    const selected=focusExportRecords(records,tasks,range,'chosen');
+    assert.deepEqual(selected,[records[1],records[2]]);
+    assert.equal(selected[0],records[1]);
+    assert.equal(focusExportStats(records,tasks,range,'chosen').seconds,1200);
+    assert.equal(selected.reduce((seconds,item)=>seconds+item.interval,0),2400);
+    assert.deepEqual(focusExportRecords(records,tasks,range),[records[1],records[2],records[5],records[6]]);
+    assert.deepEqual(focusExportRecords(records,tasks,range,'empty'),[]);
+    const v1=await createBackupCodec().encode({
+        meta:{app:'FocusTodo',exportVersion:1,dbVersion:2},localStorage:{},indexedDB:{Pomodoro:records},
+    },{format:'json'});
+    const reference=JSON.parse(Buffer.from(v1.bytes).toString('utf8')).indexedDB.Pomodoro;
+    assert.equal(JSON.stringify(selected),JSON.stringify(reference.filter(item=>['left','right'].includes(item.id))));
+});
