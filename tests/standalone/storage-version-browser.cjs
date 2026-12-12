@@ -64,7 +64,33 @@ async function exerciseStorageVersion(browser, origin, url, databaseName, mode) 
         const peer=await context.newPage();
         await Promise.all([start(page),start(peer)]);
         assert.deepEqual(await marker(page),record(key,version));
-        await page.reload();await shell(page).waitFor();
+        assert.deepEqual(await marker(peer),record(key,version));
+        await page.reload();await shell(page).or(blocked(page)).waitFor({timeout:22000});
+        assert(await shell(page).isVisible(),await page.locator('#prototype-details').textContent());
+        assert.deepEqual(await marker(page),record(key,version));
+    });
+    await run('zero catalog versions resolve against committed databases','en','light',desktop,async({page,context})=>{
+        await start(page);
+        // Recreate the transient catalog result observed in Firefox, while
+        // exercising the actual native opens, schema checks and marker reads.
+        await context.addInitScript(name=>{
+            window.pendingCatalog=[];
+            const databases=IDBFactory.prototype.databases;
+            IDBFactory.prototype.databases=async function(...args){
+                const entries=await databases.apply(this,args);
+                return entries.map(entry=>{
+                    if(entry.name!==name&&entry.name!==name+'-maintenance-lock')return entry;
+                    window.pendingCatalog.push([entry.name,entry.version]);
+                    return {...entry,version:0};
+                });
+            };
+        },databaseName);
+        await page.reload({waitUntil:'domcontentloaded'});
+        await shell(page).or(blocked(page)).waitFor({timeout:22000});
+        assert(await shell(page).isVisible(),await page.locator('#prototype-details').textContent());
+        const catalog=await page.evaluate(()=>window.pendingCatalog);
+        assert(catalog.some(([name,version])=>name===databaseName&&version===3));
+        assert(catalog.some(([name,version])=>name===databaseName+'-maintenance-lock'&&version===1));
         assert.deepEqual(await marker(page),record(key,version));
     });
     for(const [reason,value,locale,scheme,size] of [

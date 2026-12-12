@@ -32,20 +32,11 @@ function checkSchema(db, tx) {
     }
 }
 
-// Never create or upgrade a database during preflight. If another client
-// deletes it after enumeration, abort the would-be creation as well.
-export async function checkDataVersion(indexedDB, databaseName, storageVersion, signal) {
+// Open without requesting a version, and abort if the catalog entry vanished
+// or its initial creation was rolled back. Preflight cannot create databases.
+function inspectExistingDatabase(indexedDB, databaseName, signal, inspect) {
     signal?.throwIfAborted();
-    let catalog;
-    try { catalog = await indexedDB.databases(); }
-    catch { throw versionError('unverified'); }
-    signal?.throwIfAborted();
-    const existing = catalog.find(row => row.name === databaseName);
-    const lock = catalog.find(row => row.name === databaseName + '-maintenance-lock');
-    if (lock && lock.version !== 1) throw versionError('unsupported');
-    if (!existing) return;
-    if (![1, 2, DB_VERSION].includes(existing.version)) throw versionError('unsupported');
-    await new Promise((resolve, reject) => {
+    return new Promise((resolve, reject) => {
         const request = indexedDB.open(databaseName);
         let db, settled = false;
         const finish = error => {
@@ -63,24 +54,49 @@ export async function checkDataVersion(indexedDB, databaseName, storageVersion, 
         request.onsuccess = () => {
             db = request.result;
             if (settled) { db.close(); return; }
-            try {
-                if (db.version !== existing.version) throw versionError('busy');
-                if (!db.objectStoreNames.length) { checkSchema(db); finish(); return; }
-                const tx = db.transaction(Array.from(db.objectStoreNames), 'readonly');
-                tx.onabort = () => finish(versionError('unverified'));
-                tx.oncomplete = () => finish();
-                checkSchema(db, tx);
-                if (db.objectStoreNames.contains('LocalMeta')) {
-                    readVersionRecords(tx.objectStore('LocalMeta'), (protocol, site) => {
-                        try {
-                            checkStoredVersion(protocol, storageVersion, db.version);
-                            checkStoredVersion(site, storageVersion, db.version);
-                        }
-                        catch (error) { finish(error); }
-                    });
-                }
-            } catch (error) { finish(error); }
+            try { inspect(db, finish); }
+            catch (error) { finish(error); }
         };
+    });
+}
+
+export async function checkDataVersion(indexedDB, databaseName, storageVersion, signal) {
+    signal?.throwIfAborted();
+    let catalog;
+    try { catalog = await indexedDB.databases(); }
+    catch { throw versionError('unverified'); }
+    signal?.throwIfAborted();
+    const existing = catalog.find(row => row.name === databaseName);
+    const lock = catalog.find(row => row.name === databaseName + '-maintenance-lock');
+    // Firefox can report version 0 while another tab commits the first
+    // creation. Wait for the actual database; zero is not a supported schema.
+    if (lock && lock.version !== 1) {
+        if (lock.version !== 0) throw versionError('unsupported');
+        await inspectExistingDatabase(indexedDB, lock.name, signal, (db, finish) => {
+            if (db.version !== 1) throw versionError('unsupported');
+            finish();
+        });
+    }
+    if (!existing) return;
+    const supported = [1, 2, DB_VERSION];
+    if (existing.version !== 0 && !supported.includes(existing.version)) throw versionError('unsupported');
+    await inspectExistingDatabase(indexedDB, databaseName, signal, (db, finish) => {
+        if (!supported.includes(db.version)) throw versionError('unsupported');
+        if (existing.version !== 0 && db.version !== existing.version) throw versionError('busy');
+        if (!db.objectStoreNames.length) { checkSchema(db); finish(); return; }
+        const tx = db.transaction(Array.from(db.objectStoreNames), 'readonly');
+        tx.onabort = () => finish(versionError('unverified'));
+        tx.oncomplete = () => finish();
+        checkSchema(db, tx);
+        if (db.objectStoreNames.contains('LocalMeta')) {
+            readVersionRecords(tx.objectStore('LocalMeta'), (protocol, site) => {
+                try {
+                    checkStoredVersion(protocol, storageVersion, db.version);
+                    checkStoredVersion(site, storageVersion, db.version);
+                }
+                catch (error) { finish(error); }
+            });
+        }
     });
 }
 

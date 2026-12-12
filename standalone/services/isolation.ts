@@ -25,9 +25,11 @@ export async function verifyIsolation(signal: AbortSignal, scope: PersistenceSco
   // If storage cannot be inspected, we cannot establish the isolation contract.
   if (!indexedDB.databases) throw new IsolationError('This browser cannot verify the database namespace.');
   const databases = await indexedDB.databases();
+  // Version zero can describe a concurrent first creation. The following
+  // checkDataVersion preflight opens it read-only and checks the committed schema.
   if (databases.some(database =>
-    (database.name === scope.databaseName && ![1, 2, 3].includes(database.version ?? 0)) ||
-    (database.name === scope.databaseName + '-maintenance-lock' && database.version !== 1))) {
+    (database.name === scope.databaseName && ![0, 1, 2, 3].includes(database.version ?? -1)) ||
+    (database.name === scope.databaseName + '-maintenance-lock' && ![0, 1].includes(database.version ?? -1)))) {
     throw new IsolationError('An existing preview database or maintenance database has an incompatible schema version.');
   }
 }
