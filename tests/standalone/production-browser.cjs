@@ -2,7 +2,7 @@
 const http=require('node:http');
 const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
-const {assert,fs,path,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
+const {readV3Archive,assert,fs,path,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
 const {exerciseStorageVersion}=require('./storage-version-browser.cjs');
 const release=require('../../release.json');
 (async()=>{
@@ -47,7 +47,7 @@ const release=require('../../release.json');
   await v3.waitFor({state:'detached'});
   assert.deepEqual(await p.evaluate(()=>({...localStorage})),legacyKeysBeforeV3);
   const bytes=fs.readFileSync(await v3Download.path());
-  assert(!JSON.stringify(JSON.parse(bytes.subarray(10,-32))).includes('storage-version'));
+  assert(!JSON.stringify(await readV3Archive(bytes)).includes('storage-version'));
   const readLedger=()=>p.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')));
   const ledger=await readLedger();
   assert.equal(ledger.version,2);assert.equal(ledger.badges,2);assert(ledger.pending.length>=2);assert(ledger.lifetime>=700000);

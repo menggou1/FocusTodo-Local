@@ -1,7 +1,7 @@
 const {installV3ExportProbe}=require('./v3-export-probe.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
-const {assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
+const {readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
@@ -1759,9 +1759,13 @@ function snapshot(page){return page.evaluate(async()=>{
     return fs.readFileSync(await result.path());
    };
    await page.screenshot({path:path.join(evidence,engine+'-v3-export-light-375.png')});
+   const compression=exporter.getByRole('checkbox',{name:'Compress records (smaller file)'});
+   assert(await compression.isChecked());
+   assert.equal(await compression.evaluate(el=>getComputedStyle(el).appearance),'none');
+   await compression.uncheck();
    const archive=await download();
    assert.equal(archive.subarray(0,8).toString(),'FTBACKUP');
-   assert.equal(archive[8],3);assert.equal(archive[9],2);
+   assert.equal(archive[8],3);assert.equal(archive[9],3);
    await exporter.getByRole('button',{name:'Close',exact:true}).click();await exporter.waitFor({state:'detached'});
    assert.deepEqual(await snapshot(page),before);
 
@@ -1780,7 +1784,7 @@ function snapshot(page){return page.evaluate(async()=>{
    assert.equal(closedDownloads,0);
    assert.deepEqual(await snapshot(page),before);
 
-   const payload=JSON.parse(archive.subarray(10,-32));
+   const payload=await readV3Archive(archive);
    assert.equal(payload.indexedDB.Task.length,1);assert.equal(payload.indexedDB.Task[0].name,'Synthetic v3 task');
    assert.equal(payload.localStorage.Portrait,fixture.original);
    assert.equal(payload.localStorage['FocusTodo.forestState'],before.settings[prefix+'FocusTodo.forestState']);
@@ -1833,8 +1837,44 @@ function snapshot(page){return page.evaluate(async()=>{
     await p.screenshot({path:path.join(evidence,engine+'-v3-inspect-dark-375.png')});
     await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'detached'});
     assert.deepEqual(await snapshot(p),near);
+    // Restore the actual uncompressed download after the read-only checks.
+    await p.getByRole('button',{name:title,exact:true}).click();
+    await pick(archive);await check();
+    await summary.getByRole('row',{name:'Tasks 1'}).waitFor();
+    const [safety]=await Promise.all([p.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).click()]);
+    assert.equal(fs.readFileSync(await safety.path())[9],2);
+    await p.locator('.legacy-task-delete button.primary').click();
+    await dialog.waitFor({state:'detached'});await p.reload();await ready(p);
+    assert.equal((await store(p,'Task'))[0].name,'Synthetic v3 task');
+    const restored=await p.evaluate(prefix=>({portrait:localStorage.getItem(prefix+'Portrait'),themes:JSON.parse(localStorage.getItem(prefix+'lexible-custom-themes'))}),prefix);
+    assert.equal(restored.portrait,fixture.original);
+    assert.deepEqual(restored.themes.custom_test,{dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original});
     assert.deepEqual(fresh.external,[]);assert.deepEqual(fresh.errors,[]);
    }finally{await fresh.context.close()}
+  });
+  await run(browser,engine,'V3 export gzip unavailable falls back explicitly',async({page,context})=>{
+   await context.addInitScript(()=>{window.Worker=undefined;window.CompressionStream=undefined});
+   await page.reload();await ready(page);
+   await page.waitForFunction(()=>!!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'));
+   await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
+   const before=await snapshot(page);
+   const title='Download full V3 backup';
+   await page.getByRole('button',{name:title,exact:true}).click();
+   const dialog=page.getByRole('dialog',{name:title,exact:true});
+   assert(await dialog.getByRole('checkbox',{name:'Compress records (smaller file)'}).isChecked());
+   const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup'}).click()]);
+   const bytes=fs.readFileSync(await file.path());
+   assert.equal(bytes[9],3);
+   for(let offset=10;offset<bytes.length-32;offset+=44+bytes.readUInt32BE(offset+4))assert.equal(bytes[offset+1],0);
+   await dialog.getByText('Gzip is unavailable in this browser. The backup contains uncompressed records.').waitFor();
+   await dialog.getByRole('button',{name:'Close',exact:true}).click();await dialog.waitFor({state:'detached'});
+   await page.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+   const inspect=page.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
+   await inspect.getByLabel('V3 file',{exact:true}).setInputFiles({name:'fallback.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
+   await inspect.getByRole('button',{name:'Inspect file'}).click();
+   await inspect.getByRole('region',{name:'Backup summary'}).waitFor();
+   await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
+   assert.deepEqual(await snapshot(page),before);
   });
   for(const [locale,colorScheme,width] of [['en','light',1280],['zh-CN','dark',375]]){
    await run(browser,engine,'V3 explicit backup save confirmation '+locale,async({page,context})=>{
@@ -1919,7 +1959,7 @@ function snapshot(page){return page.evaluate(async()=>{
      assert.match(first,/^\d{4}-\d{2}-\d{2}T/);
      assert.match(await status(peer).innerText(),/V3/);
      const archive=await download();await close();
-     const archiveData=JSON.parse(archive.subarray(10,-32));
+     const archiveData=await readV3Archive(archive);
      assert(!JSON.stringify(archiveData).includes('confirmed-backup-save'));
      assert.equal(await status(page).locator('time').getAttribute('datetime'),first);
      await page.reload();await ready(page);await openAccount(page);

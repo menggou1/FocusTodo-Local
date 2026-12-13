@@ -1,6 +1,6 @@
 const {v3ExportAcceptance}=require('./v3-export-browser.cjs');
 const {forestUI}=require('./forest-ui.cjs');
-const {readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
@@ -123,7 +123,8 @@ async function read(page) {
         ]);
         const bytes = fs.readFileSync(await archive.path());
         assert.equal(bytes.subarray(0, 8).toString(), 'FTBACKUP');
-        assert(bytes.includes(Buffer.from('Synthetic linked task')));
+        assert.equal(bytes[9],3);
+        assert((await readV3Archive(bytes)).indexedDB.Task.some(row=>row.name==='Synthetic linked task'));
 
         await recipient.locator('.workspace-add-task input').fill('Preserve until confirmation');
         await recipient.locator('.workspace-add-task input').press('Enter');
@@ -245,6 +246,7 @@ async function read(page) {
             const [download] = await Promise.all([recipient.waitForEvent('download'), deletion.press('Enter')]);
             assert.match(download.suggestedFilename(), /^FocusTodo-pre-reset-backup-.*\.ftbackup$/);
             const file=fs.readFileSync(await download.path());
+            assert.equal(file[9],2,'Staged safety writer remains marker 2');
             assert.deepEqual(await read(recipient).then(value=>value.rows.Task),beforeDelete.rows.Task);
             await confirm.locator(accept?'button.primary':'button:not(.primary)').click();
             await confirm.waitFor({state:'detached'});

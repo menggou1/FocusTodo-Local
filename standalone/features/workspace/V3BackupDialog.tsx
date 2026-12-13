@@ -16,6 +16,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   const [cancelled,setCancelled]=useState(false);
   const result=preview?.summary;
   const [error,setError]=useState(''),[download,setDownload]=useState<'idle'|'started'|'confirmed'>('idle');
+  const [compressRecords,setCompressRecords]=useState(true),[compressionFallback,setCompressionFallback]=useState(false);
   const [confirming,setConfirming]=useState(false);
   const input=useRef<HTMLInputElement>(null),submitButton=useRef<HTMLButtonElement>(null);
   const live=useRef(true),working=useRef(false),inspection=useRef<AbortController|null>(null);
@@ -69,6 +70,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     setError('');
     setCancelled(false);
     setDownload('idle');
+    setCompressionFallback(false);
     setBusy(true);
     if(!exporting&&file){
       const controller=new AbortController();
@@ -95,11 +97,12 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     exportJob.current=controller;
     const current=()=>live.current&&exportJob.current===controller;
     try {
-      const data=await backup.export(controller.signal,value=>{
+      const data=await backup.exportChunked(compressRecords,controller.signal,value=>{
         if(current())setPhase(value);
       });
       if(!current())return;
-      downloadV3(data);
+      downloadV3(data.file);
+      setCompressionFallback(data.fallback);
       setDownload('started');
     } catch(failure) {
       if(current())setError((failure as {code?:string})?.code||'failed');
@@ -151,7 +154,9 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
   }
 
   const errors:Record<string,string>={
-    'v3-size':t('文件超过 32 MiB 大小限制。','The file exceeds the 32 MiB limit.'),
+    'v3-size':t('文件或解码后的数据超过 32 MiB 大小限制。','The file or decoded data exceeds the 32 MiB limit.'),
+    'v3-chunks':t('备份超出支持的区块数量限制（4096）。','The backup exceeds the supported block count (4096).'),
+    'v3-gzip-unavailable':t('当前环境无法解压 gzip 记录。请使用支持 gzip 的浏览器检查此备份。','This browser cannot decompress gzip records. Inspect this backup in a browser with gzip support.'),
     'v3-format':t('文件不完整，或其 V3 版本不受支持。','The file is truncated or uses an unsupported V3 format.'),
     'v3-checksum':t('校验和不匹配。文件可能已损坏或被修改。','Checksum mismatch. The file may be damaged or changed.'),
     'v3-content':t('数据含有此预览不支持的字段或引用。请保留 V1/V2 备份。','The data contains fields or references this preview does not support. Keep a V1/V2 backup.'),
@@ -172,6 +177,8 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
             t('请选择完整的 V3 .ftbackup 文件进行只读检查。历史 V1 JSON 和 V2 Gzip 文件请使用「导入数据」。','Choose a complete V3 .ftbackup file for read-only inspection. Use Import data for historical V1 JSON and V2 Gzip files.')}</p>
           <p>{t('备份未加密，含本地数据和图片，请妥善保管。校验和可检测损坏，无法验证来源或防止故意改写。','This unencrypted backup contains local data and images. Keep it secure. The checksum detects corruption and provides no proof of origin or protection from deliberate changes.')}</p>
           {!backup.supported&&<p role="alert">{t('当前环境不可使用 Web Crypto。','Web Crypto is unavailable in this context.')}</p>}
+          {exporting&&<label className="domain-setting"><span>{t('压缩记录（文件更小）','Compress records (smaller file)')}</span><input className="legacy-switch" type="checkbox" checked={compressRecords} disabled={busy||confirming} onChange={event=>setCompressRecords(event.currentTarget.checked)}/></label>}
+          {compressionFallback&&<p>{t('当前浏览器不支持 gzip，已生成未压缩记录的备份。','Gzip is unavailable in this browser. The backup contains uncompressed records.')}</p>}
           {!exporting&&<>
             <button type="button" disabled={restoring} onClick={()=>{cancelCheck();input.current?.click()}}>{t('选择 V3 文件','Choose V3 file')}</button>
             <input type="file" hidden ref={input} accept=".ftbackup,application/octet-stream" aria-label={t('V3 文件','V3 file')} onChange={event=>{
@@ -187,7 +194,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
           </>}
           {busy&&restoring&&<p role="status">{t('正在处理备份…','Processing backup…')}</p>}
           {busy&&exporting&&<p role="status" data-v3-phase={phase}>{phase==='encoding'?t('正在编码备份…','Encoding backup…'):
-            phase==='validating'?t('正在验证备份数据和引用…','Validating backup data and references…'):
+            phase==='validating'?t('正在验证并打包备份数据…','Validating and packing backup data…'):
             phase==='checksumming'?t('正在计算备份校验和…','Computing the backup checksum…'):
             t('正在读取本地数据快照…','Reading a snapshot of local data…')}</p>}
           {busy&&!exporting&&!restoring&&<p role="status" data-v3-phase={phase}>{phase==='reading'?t('正在读取文件…','Reading file…'):

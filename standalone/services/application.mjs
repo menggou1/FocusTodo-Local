@@ -273,8 +273,18 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 phase?.('snapshot');
                 const snapshot = await data.snapshotForInspection(signal);
                 signal?.throwIfAborted();
-                if (exportV3InWorker) return exportV3InWorker(snapshot, signal, phase);
                 return v3.encode(snapshot, signal, phase && (async value => {
+                    phase(value);
+                    await yieldTurn();
+                }));
+            },
+            async exportChunked(compressRecords, signal, phase) {
+                signal?.throwIfAborted();
+                phase?.('snapshot');
+                const snapshot = await data.snapshotForInspection(signal);
+                signal?.throwIfAborted();
+                if (exportV3InWorker) return exportV3InWorker(snapshot, compressRecords, signal, phase);
+                return v3.encodeChunked(snapshot, compressRecords, signal, phase && (async value => {
                     phase(value);
                     await yieldTurn();
                 }));

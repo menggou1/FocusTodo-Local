@@ -74,7 +74,7 @@ async function importBackup(page, format, bytes, { profile }) {
         await dialog.getByRole('region', { name: 'Backup summary' }).waitFor();
     }
     const safetyBackup = await download(page, replace);
-    const previous = readV3Archive(safetyBackup);
+    const previous = await readV3Archive(safetyBackup);
     assert.equal(previous.localStorage.ForestScene, 'rainforest-valley');
     assert.equal(previous.localStorage.ForestStage, '4');
     await page.locator('.legacy-task-delete button.primary').click();

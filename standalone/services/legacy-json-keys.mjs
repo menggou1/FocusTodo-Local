@@ -41,7 +41,7 @@ function fieldEvidence(path, value) {
     return false;
 }
 
-export function readLegacyJson(text, { strict = false } = {}) {
+export function readLegacyJson(text, { strict = false, initialDepth = 0 } = {}) {
     let i = 0;
     const details = [];
     let total = 0, conflicts = 0, uncertainLedger = false;
@@ -145,7 +145,7 @@ export function readLegacyJson(text, { strict = false } = {}) {
         }
         return Object.fromEntries(result);
     }
-    const data = read([], 0);
+    const data = read([], initialDepth);
     skip();
     if (i !== text.length) invalid();
     return { data, report: { details, total, conflicts, uncertainLedger } };

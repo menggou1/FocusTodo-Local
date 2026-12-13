@@ -30,6 +30,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             const title=t('Download full V3 backup','下载完整 V3 备份');
             const launcher=page.getByRole('button',{name:title,exact:true});
             const dialog=page.getByRole('dialog',{name:title,exact:true});
+            const compression=dialog.getByRole('checkbox',{name:t('Compress records (smaller file)','压缩记录（文件更小）')});
             const submit=dialog.getByRole('button',{name:t('Download backup','下载备份'),exact:true});
             const cancel=dialog.getByRole('button',{name:t('Cancel','取消'),exact:true});
             const status=dialog.getByRole('status');
@@ -39,13 +40,20 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             const arm=()=>page.evaluate(()=>{window.v3ExportProbe.hold=true});
             const hold=async count=>{
                 await submit.click();
-                await page.waitForFunction(n=>window.v3ExportProbe.held.length===n,count);
+                try { await page.waitForFunction(n=>window.v3ExportProbe.held.length===n,count); }
+                catch(error){
+                    const probe=await page.evaluate(()=>({held:window.v3ExportProbe.held.length,jobs:window.v3ExportProbe.jobs,
+                        dialogs:[...document.querySelectorAll('dialog[open]')].map(el=>el.innerText)}));
+                    await dialog.screenshot({path:path.join(evidence,'ordinary-export-failed-'+width+'.png')}).catch(()=>{});
+                    throw new Error('Export did not reach held result '+count+': '+JSON.stringify(probe),{cause:error});
+                }
                 await status.getByText(t('Computing the backup checksum…','正在计算备份校验和…')).waitFor();
             };
             const release=()=>page.evaluate(()=>window.v3ExportProbe.held.shift()());
             const initial=await read(page);
             await launcher.click();
             assert.equal(await dialog.locator('.legacy-dialog-tile').count(),1);
+            assert(await compression.isChecked());
             const initialFooter=await dialog.locator('footer').boundingBox();
             if(!zh){
                 await page.evaluate(()=>new Promise(resolve=>{
@@ -103,6 +111,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             await error.waitFor();
             assert.equal(downloads,0);
             assert.deepEqual(await read(page),initial);
+            if(!zh)await compression.uncheck();
             await arm();
             await hold(1);
             let after=initial;
@@ -120,7 +129,8 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             const [result]=await Promise.all([page.waitForEvent('download'),release()]);
             assert.match(result.suggestedFilename(),/\.ftbackup$/);
             const bytes=fs.readFileSync(await result.path());
-            const payload=readV3Archive(bytes);
+            assert.equal(bytes[9],3);
+            const payload=await readV3Archive(bytes);
             assert.equal(payload.indexedDB.Task.length,initial.rows.Task.length,'The archive is from the earlier snapshot');
             if(!zh)assert(bytes.length>=9*1024*1024&&bytes.length<11*1024*1024);
             const job=await page.evaluate(()=>window.v3ExportProbe.jobs.at(-1));

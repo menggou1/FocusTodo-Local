@@ -192,3 +192,86 @@ test('V3 aborts a pending fallback read and discarding a preview prevents restor
     await assert.rejects(preview.restore(),{code:'conflict'});
     assert.equal(recipient.backups.length,0);
 });
+
+test('marker 3 records, typed settings, raw deduplicated image bytes, gzip and strict bounds', async t => {
+    const h = await createHarness(); t.after(h.dispose);
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const codec=createV3Backup({crypto:webcrypto,validate:h.data.validate});
+    const snapshot=await h.data.snapshotForInspection();
+    const png='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/Z1sAAAAASUVORK5CYII=';
+    snapshot.localStorage={...snapshot.localStorage,NewTskOnTop:'false',RtnVol:'0',Widgets:'',DefaultDeadline:'123.5',Unknown:'leave locally',
+        Portrait:png, Theme:'custom_fixture','lexible-active-custom-theme':'custom_fixture',
+        'lexible-custom-themes':JSON.stringify({custom_fixture:{dataUrl:png,originalDataUrl:png,thumbnail:png}})};
+    delete snapshot.localStorage.AutoWork;
+    const {data:expected}=await codec.open(await codec.encode(snapshot));
+    function blocks(bytes){
+        const result=[];let offset=10;
+        while(offset<bytes.length-32){
+            const size=bytes.readUInt32BE(offset+4);
+            result.push({offset,type:bytes[offset],flags:bytes[offset+1],data:bytes.subarray(offset+44,offset+44+size)});
+            offset+=44+size;
+        }
+        assert.equal(offset,bytes.length-32);return result;
+    }
+    const seal=body=>new Blob([body,createHash('sha256').update(body).digest()]);
+    const noGzip=createV3Backup({crypto:webcrypto,validate:h.data.validate,compression:{
+        get CompressionStream(){assert.fail('disabled gzip may not be accessed')},
+    }});
+    const plain=await noGzip.encodeChunked(snapshot,false),zip=await codec.encodeChunked(snapshot,true);
+    assert.equal(plain.compressed,false);assert.equal(plain.fallback,false);assert.equal(zip.compressed,true);
+    const bytes=Buffer.from(await plain.file.arrayBuffer());
+    assert.equal(bytes[9],3);
+    const chunks=blocks(bytes),resources=chunks.filter(block=>block.type===4);
+    assert.equal(resources.length,1);
+    assert.deepEqual(resources[0].data,Buffer.from(png.split(',')[1],'base64'));
+    assert(chunks.filter(block=>block.type>=16).every(block=>block.flags===0));
+    const settingRows=new Map(),settingBytes=chunks.find(block=>block.type===2).data;
+    for(let offset=0;offset<settingBytes.length;){
+        const nameLength=settingBytes.readUInt16BE(offset),tag=settingBytes[offset+2],size=settingBytes.readUInt32BE(offset+3);
+        const name=settingBytes.subarray(offset+7,offset+7+nameLength).toString();
+        settingRows.set(name,{tag,value:settingBytes.subarray(offset+7+nameLength,offset+7+nameLength+size)});
+        offset+=7+nameLength+size;
+    }
+    assert.equal(settingRows.get('NewTskOnTop').tag,1);
+    assert.equal(settingRows.get('NewTskOnTop').value[0],0);
+    assert.equal(settingRows.get('RtnVol').tag,2);
+    assert.equal(settingRows.get('RtnVol').value.readBigInt64BE(),0n);
+    assert.equal(settingRows.get('Widgets').tag,0);
+    assert.equal(settingRows.get('Widgets').value.toString(),'""');
+    assert.equal(settingRows.get('Portrait').tag,4);
+    assert.equal(settingRows.get('DefaultDeadline').tag,3);
+    assert.equal(settingRows.get('DefaultDeadline').value.readDoubleBE(),123.5);
+    assert.equal(settingRows.has('AutoWork'),false);
+    assert.equal(settingRows.has('Unknown'),false);
+
+    assert(blocks(Buffer.from(await zip.file.arrayBuffer())).filter(block=>block.type>=16).every(block=>block.flags===2));
+    for(const file of [plain.file,zip.file])assert.deepEqual((await codec.open(file)).data,expected);
+    const missing=createV3Backup({crypto:webcrypto,validate:h.data.validate,compression:{}});
+    const fallback=await missing.encodeChunked(snapshot,true);
+    assert.equal(fallback.fallback,true);assert.equal(fallback.compressed,false);
+    assert.deepEqual((await missing.open(fallback.file)).data,expected);
+    await assert.rejects(missing.open(zip.file),{code:'v3-gzip-unavailable'});
+    const body=bytes.subarray(0,-32),resigned=mutate=>{const copy=Buffer.from(body);mutate(copy);return seal(copy)};
+    await assert.rejects(codec.open(new Blob([bytes.subarray(0,-1)])),{code:'v3-checksum'});
+    await assert.rejects(codec.open(resigned(b=>b[resources[0].offset+44]^=1)),{code:'v3-checksum'});
+    const index=chunks.find(block=>block.type===3);
+    await assert.rejects(codec.open(resigned(b=>{
+        const data=b.subarray(index.offset+44,index.offset+44+index.data.length);
+        const pos=data.indexOf(Buffer.from(createHash('sha256').update(resources[0].data).digest('hex')));
+        assert(pos>=0);data[pos]=data[pos]===48?49:48;
+        createHash('sha256').update(data).digest().copy(b,index.offset+12);
+    })),{code:'v3-content'});
+
+    await assert.rejects(codec.open(resigned(b=>b.writeUInt32BE(0xffffffff,10+4))),{code:'v3-content'});
+    const first=chunks[0],firstSize=44+first.data.length;
+    const extra=Buffer.from(body.subarray(first.offset,first.offset+firstSize));extra[0]=240;
+    await assert.rejects(codec.open(seal(Buffer.concat([body,extra]))),{code:'v3-format'});
+    extra[1]=1;
+    assert.deepEqual((await codec.open(seal(Buffer.concat([body,extra])))).data,expected);
+    await assert.rejects(codec.open(seal(Buffer.concat([body,body.subarray(first.offset,first.offset+firstSize)]))),{code:'v3-content'});
+    const zipped=Buffer.from(await zip.file.arrayBuffer()),recordBlock=blocks(zipped).find(block=>block.flags===2);
+    zipped.writeUInt32BE(32*1024*1024+1,recordBlock.offset+8);
+    await assert.rejects(codec.open(seal(zipped.subarray(0,-32))),{code:'v3-size'});
+    zipped.writeUInt32BE(1,recordBlock.offset+8);
+    await assert.rejects(codec.open(seal(zipped.subarray(0,-32))),{code:'v3-size'});
+});

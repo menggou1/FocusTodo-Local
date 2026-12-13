@@ -88,7 +88,7 @@ async function benchmark(browser,origin,label) {
             await page.evaluate(()=>{const probe=window.v3Timings;probe.marks=[];probe.long=[];probe.start=performance.now()});
             await fileInput(dialog).setInputFiles(path.join(evidence,size+'-MiB.ftbackup'));
             if(size===50){
-                await dialog.getByRole('alert').getByText('The file exceeds the 32 MiB limit.').waitFor();
+                await dialog.getByRole('alert').getByText('The file or decoded data exceeds the 32 MiB limit.').waitFor();
             }else{
 
                 await page.evaluate(()=>{window.v3Timings.start=performance.now()});
@@ -283,7 +283,7 @@ async function interaction(browser,origin,zh) {
         await assertTitleTile(dialog);
         const openedBefore=await page.evaluate(()=>window.v3Race.started);
         await choose('50-MiB.ftbackup');
-        await dialog.getByRole('alert').getByText(t('The file exceeds the 32 MiB limit.','文件超过 32 MiB 大小限制。')).waitFor();
+        await dialog.getByRole('alert').getByText(t('The file or decoded data exceeds the 32 MiB limit.','文件或解码后的数据超过 32 MiB 大小限制。')).waitFor();
         assert.equal(await page.evaluate(()=>window.v3Race.started),openedBefore);
         assert.equal(await summary.count(),0);
 

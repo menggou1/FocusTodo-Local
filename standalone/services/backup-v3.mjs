@@ -1,3 +1,4 @@
+import { chunkEncoding, encodeChunked, decodeChunked } from './backup-v3-chunks.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { avatarSourceType } from './avatar-source.mjs';
 import { readLegacyJson } from './legacy-json-keys.mjs';
@@ -150,7 +151,7 @@ function inspectContent(payload, validate) {
         forest: Object.freeze(forest) }) };
 }
 
-export function createV3Backup({ crypto, validate }) {
+export function createV3Backup({ crypto, validate, compression = globalThis }) {
     const supported = typeof crypto?.subtle?.digest === 'function';
     const encoder = new TextEncoder();
     const checksum = async bytes => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
@@ -163,7 +164,7 @@ export function createV3Backup({ crypto, validate }) {
         phase('reading');
         const bytes = new Uint8Array(await file.arrayBuffer());
         signal?.throwIfAborted();
-        if (bytes.length !== file.size || !header.every((byte, index) => byte === bytes[index])) fail('v3-format');
+        if (bytes.length !== file.size || !header.subarray(0,9).every((byte, index) => byte === bytes[index]) || ![2,chunkEncoding].includes(bytes[9])) fail('v3-format');
         const end = bytes.length - checksumSize;
         phase('checksumming');
         const expected = await checksum(bytes.subarray(0, end));
@@ -171,9 +172,21 @@ export function createV3Backup({ crypto, validate }) {
         if (!expected.every((byte, index) => byte === bytes[end + index])) fail('v3-checksum');
         phase('validating');
         try {
+            if (bytes[9] === chunkEncoding) {
+                const payload = await decodeChunked(bytes.subarray(header.length, end), {
+                    tables, checksum, maxBytes, allowed: key => settings.has(key), compression, signal,
+                });
+                signal?.throwIfAborted();
+                if (encoder.encode(JSON.stringify(payload)).length + header.length + checksumSize > maxBytes) fail('v3-size');
+                return inspectContent(payload, validate);
+            }
             const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(header.length, end));
             return inspectContent(parseBackupObject(json), validate);
-        } catch { fail('v3-content'); }
+        } catch (error) {
+            if (signal?.aborted) signal.throwIfAborted();
+            if (bytes[9] === chunkEncoding && ['v3-size','v3-chunks','v3-format','v3-checksum','v3-gzip-unavailable'].includes(error?.code)) throw error;
+            fail('v3-content');
+        }
     }
 
     return Object.freeze({ supported, maxBytes,
@@ -198,6 +211,30 @@ export function createV3Backup({ crypto, validate }) {
             const digest = await checksum(bytes);
             signal?.throwIfAborted();
             return new Blob([bytes, digest], { type: 'application/octet-stream' });
+        },
+        async encodeChunked(snapshot, compress = true, signal, phase) {
+            signal?.throwIfAborted();
+            if (!supported) fail('v3-unavailable');
+            if (phase) await phase('encoding');
+            const payload = { schema: snapshot.meta.dbVersion, created: snapshot.meta.exportDate,
+                indexedDB: snapshot.indexedDB,
+                localStorage: Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name))) };
+            // Retain the existing logical-size guard in addition to the new
+            // stored-file and decompressed-block budgets.
+            if (encoder.encode(JSON.stringify(payload)).length + header.length + checksumSize > maxBytes) fail('v3-size');
+            if (phase) await phase('validating');
+            signal?.throwIfAborted();
+            inspectContent(payload, validate);
+            const result = await encodeChunked(payload, { tables, checksum, maxBytes, compress, compression, signal });
+            const bytes = new Uint8Array(header.length + result.bytes.length);
+            bytes.set(header); bytes[9] = chunkEncoding;
+            bytes.set(result.bytes, header.length);
+            if (phase) await phase('checksumming');
+            signal?.throwIfAborted();
+            const digest = await checksum(bytes);
+            signal?.throwIfAborted();
+            return { file: new Blob([bytes, digest], { type: 'application/octet-stream' }),
+                compressed: result.compressed, fallback: result.fallback };
         },
         open,
         async inspect(file) { return (await open(file)).summary; },

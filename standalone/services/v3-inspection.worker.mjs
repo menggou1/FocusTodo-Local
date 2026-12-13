@@ -16,8 +16,8 @@ self.onmessage = async ({data}) => {
     } else if (data.type==='export' && !started) {
         started=true;
         try {
-            const file=await backup.encode(data.snapshot,undefined,phase=>self.postMessage({type:'phase',phase}));
-            self.postMessage({type:'exported',file});
+            const result=await backup.encodeChunked(data.snapshot,data.compressRecords,undefined,phase=>self.postMessage({type:'phase',phase}));
+            self.postMessage({type:'exported',...result});
         } catch(error) {
             self.postMessage({type:'error',code:error?.code||'failed'});
         } finally {

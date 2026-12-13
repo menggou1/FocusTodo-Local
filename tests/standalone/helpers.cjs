@@ -124,13 +124,24 @@ async function downloadCompatibility(page) {
     return fs.readFileSync(await file.path());
 }
 
-function readV3Archive(bytes) {
-    assert.deepEqual(bytes.subarray(0,10), Buffer.from('FTBACKUP\x03\x02'));
+async function readV3Archive(bytes) {
+    assert.deepEqual(bytes.subarray(0,9), Buffer.from('FTBACKUP\x03'));
+    assert([2,3].includes(bytes[9]));
     const content = bytes.subarray(0,-32);
     assert.deepEqual(bytes.subarray(-32), createHash('sha256').update(content).digest());
-    const payload = JSON.parse(content.subarray(10));
-    assert.equal(payload.schema,3);
-    return payload;
+    if(bytes[9]===2){
+        const payload=JSON.parse(content.subarray(10));
+        assert.equal(payload.schema,3);
+        return payload;
+    }
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const {createTimerCore}=await import('../../standalone/domain/timer-core.mjs');
+    const {createBackupCodec}=await import('../../standalone/services/backup-codec.mjs');
+    const {validateBackup}=await import('../../standalone/services/backup-validation.mjs');
+    const timerCore=createTimerCore(),{validateScope}=createBackupCodec();
+    const {data}=await createV3Backup({crypto:require('node:crypto').webcrypto,
+        validate:input=>validateBackup(input,{timerCore,validateScope})}).open(new Blob([bytes]));
+    return {schema:data.meta.dbVersion,created:data.meta.exportDate,indexedDB:data.indexedDB,localStorage:data.localStorage};
 }
 async function readV3Download(file) {
     assert.match(file.suggestedFilename(), /\.ftbackup$/);

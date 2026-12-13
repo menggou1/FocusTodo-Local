@@ -14,8 +14,8 @@
 .legacy-settings select,.task-trash-restore .legacy-settings-select>select,.legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){background-color:var(--workspace-panel);color:var(--workspace-text);border:1px solid #e5e5e5;border-radius:5px;height:30px;width:200px;max-width:200px;line-height:28px;padding:0 10px;font:14px/28px var(--workspace-font)}
 :root[data-theme=dark] .legacy-settings select,:root[data-theme=dark] .legacy-settings input:not([type=checkbox]):not([type=range]):not([type=file]){border-color:var(--workspace-line)}
 .legacy-settings .domain-setting select{background-image:url('../../public/img/setting-select-icon.png');background-size:18px;background-repeat:no-repeat;background-position:right 8px center;appearance:none;padding-right:30px}
-.legacy-settings .legacy-switch{appearance:none;width:36px;height:18px;min-width:36px;padding:0;border:0;border-radius:10px;background:#d5d5d5;position:relative;cursor:pointer;margin:0}
-.legacy-switch:after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}.legacy-settings .legacy-switch:checked{background:#ff5155}.legacy-switch:checked:after{left:20px}
+:is(.legacy-settings,.v3-backup-dialog) .legacy-switch{appearance:none;width:36px;height:18px;min-width:36px;padding:0;border:0;border-radius:10px;background:#d5d5d5;position:relative;cursor:pointer;margin:0}
+.legacy-switch:after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#fff}:is(.legacy-settings,.v3-backup-dialog) .legacy-switch:checked{background:#ff5155}.legacy-switch:checked:after{left:20px}
 .legacy-settings hr{border:0;border-top:1px solid var(--workspace-line);margin:30px 0}.legacy-settings h3{font-size:14px;font-weight:700;margin:14px 0}.legacy-settings h4{font-size:14px;margin:16px 0 4px;font-weight:500}
 .legacy-settings[data-tab=pomodoro] hr{margin:30px 0}.legacy-settings[data-tab=pomodoro] .legacy-inline-dialog>footer{display:none}
 .legacy-settings .legacy-notification-action{border:1px solid var(--legacy-setting-border);background:var(--workspace-panel);border-radius:5px;height:30px;padding:0 12px;font-size:12px}
@@ -57,7 +57,7 @@
 .legacy-settings-content::-webkit-scrollbar{display:none}
 .legacy-settings select,.workspace-shell .legacy-settings-select>select,.task-trash-restore .legacy-settings-select>select{flex:none;max-width:200px!important;border-radius:6px;padding:0 32px 0 8px;font:14px/28px var(--workspace-font);background-image:url('../../public/img/dropdown-indicator.png');background-size:20px;background-repeat:no-repeat;background-position:right 8px center;appearance:none}
 .legacy-settings .domain-setting select{padding:0 32px 0 8px;background-image:url('../../public/img/dropdown-indicator.png');background-size:20px}
-.legacy-settings .legacy-switch{background:#d2d2d2;transform:translateY(2.5px)}.legacy-settings .legacy-switch:checked{background:#fd5553}
+:is(.legacy-settings,.v3-backup-dialog) .legacy-switch{background:#d2d2d2;transform:translateY(2.5px)}:is(.legacy-settings,.v3-backup-dialog) .legacy-switch:checked{background:#fd5553}
 .legacy-settings .legacy-settings-category{height:40px;min-height:40px;font:600 14px/20px var(--workspace-font);margin:0!important;padding:12px 0 8px}
 .legacy-settings[data-tab=appearance] .legacy-theme-title{font:500 14px/20px var(--workspace-font);height:32px;padding:0 8px 12px 0;margin:0!important}
 .legacy-settings .domain-theme-grid{width:calc(100% + 28px);grid-template-columns:repeat(2,minmax(270px,1fr));gap:0;margin:0}
@@ -129,10 +129,10 @@
 .legacy-settings-notice{position:fixed;z-index:100000;bottom:88px;left:50%;transform:translateX(-50%);box-sizing:border-box;max-width:min(580px,calc(100vw - 32px));padding:12px 18px;background:var(--workspace-panel);color:var(--workspace-text);border:1px solid var(--legacy-setting-border);border-radius:12px;box-shadow:0 8px 28px #0003;font:14px/1.5 var(--workspace-font);overflow-wrap:anywhere}:root[data-theme=dark] .legacy-settings-notice{background:#2d2d37}
 
 /* D-V settings: the legacy switch animates its track and handle for 250ms. */
-.legacy-settings .legacy-switch{transition:background .25s,opacity .25s}
-.legacy-settings .legacy-switch:after{left:0;transform:translateX(2px);transition:background-color .25s,transform .25s,box-shadow .15s}
-.legacy-settings .legacy-switch:checked:after{left:0;transform:translateX(20px)}
-:root[data-theme=dark] .legacy-settings .legacy-switch:not(:checked){background:#717175}
+:is(.legacy-settings,.v3-backup-dialog) .legacy-switch{transition:background .25s,opacity .25s}
+:is(.legacy-settings,.v3-backup-dialog) .legacy-switch:after{left:0;transform:translateX(2px);transition:background-color .25s,transform .25s,box-shadow .15s}
+:is(.legacy-settings,.v3-backup-dialog) .legacy-switch:checked:after{left:0;transform:translateX(20px)}
+:root[data-theme=dark] :is(.legacy-settings,.v3-backup-dialog) .legacy-switch:not(:checked){background:#717175}
 .legacy-settings .legacy-upload>span{display:block;width:250px;height:170px;margin:0;background:transparent;border:1px solid transparent;border-radius:10px;padding:4px}
 .legacy-upload-placeholder{display:flex;flex-direction:column;align-items:center;justify-content:center;width:240px;height:160px;border:2px dashed var(--legacy-setting-border);border-radius:8px;background:var(--workspace-selected);font-size:14px}
 .legacy-upload-placeholder b{font-size:36px;line-height:1;margin-bottom:6px}
@@ -175,7 +175,7 @@
 .legacy-settings .legacy-settings-project-visibility{background-image:url('../../public/img/task-unfinished.png')}
 .legacy-settings .legacy-settings-project-visibility[data-hidden=true]{background-image:url('../../public/img/task-finished.png')}
 .legacy-settings .legacy-settings-project-delete{width:28px;background-position:right center;background-image:url('../../public/img/project-delete.png')}
-@media(prefers-reduced-motion:reduce){.legacy-settings .legacy-switch,.legacy-settings .legacy-switch:after{transition:none}}
+@media(prefers-reduced-motion:reduce){:is(.legacy-settings,.v3-backup-dialog) .legacy-switch,:is(.legacy-settings,.v3-backup-dialog) .legacy-switch:after{transition:none}}
 
 .legacy-settings .legacy-settings-project-handle{flex:none;transform:translateY(4.203125px)}
 .legacy-settings-project-toggle>.legacy-switch{transform:translateY(-1px)}
