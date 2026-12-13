@@ -52,6 +52,7 @@ export interface V3BackupSummary {
     forest: Readonly<{entries: number; pending: number}>;
 }
 export type V3ChunkedExport = {file: Blob; compressed: boolean; fallback: boolean};
+export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number};
 export type V3ExportPhase = 'snapshot'|'encoding'|'validating'|'checksumming';
 export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
 export interface V3Inspection { readonly summary: V3BackupSummary; take(): Promise<BackupSnapshot>; discard(): void }
@@ -250,6 +251,11 @@ export interface CoreServices {
         identify(value: string): {kind: 'legacy-local' | 'independent'; version: string; parts: readonly number[]} | null };
     refresh(): Promise<void>; suspend(): void; resume(): void;
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
+    readonly emergencyList: {
+        readonly supported: boolean; readonly maxBytes: number;
+        exportList(projectId: string, signal?: AbortSignal): Promise<{file: Blob; summary: EmergencyListSummary}>;
+        prepare(file: Blob, signal?: AbortSignal): Promise<{summary: EmergencyListSummary; restore(): Promise<EmergencyListSummary>}>;
+    };
     readonly backupV3: {
         readonly supported: boolean; readonly maxBytes: number;
         readonly confirmedSave: {

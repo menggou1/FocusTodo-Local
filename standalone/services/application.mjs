@@ -3,6 +3,7 @@ import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
+import { createEmergencyListService } from './emergency-list.mjs';
 import { createV3Backup, unrecognizedBackupSetting, v3Version } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { prepareLegacyRecovery } from './legacy-recovery.mjs';
@@ -285,6 +286,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return timer.command({ type: timer.getSnapshot()?.taskId === taskId && timer.getSnapshot()?.subtaskId === subtaskId ? 'start' : 'switchTask', taskId, subtaskId, mode,
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
+        emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
             confirmedSave: Object.freeze({
                 getSnapshot: confirmedSave.getSnapshot,
