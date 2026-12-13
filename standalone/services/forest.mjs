@@ -57,7 +57,7 @@ export function createForestService({ data, storage, now }) {
             let room=rules.pendingLimit-state.pending.reduce((n,r)=>n+(r.itemType===0?r.powerValue:0),0);
             for(const row of records.Pomodoro.sort((a,b)=>a.endDate-b.endDate||(a.id<b.id?-1:a.id>b.id?1:0))){
                 const id='id:'+row.id;
-                if(Object.hasOwn(state.focus,id)||row.state===-1||!(row.interval>0)||!Number.isFinite(row.endDate))continue;
+                if(row.emergencyHistory===true||Object.hasOwn(state.focus,id)||row.state===-1||!(row.interval>0)||!Number.isFinite(row.endDate))continue;
                 if(!migrating&&row.endDate>time)continue;
                 const excluded=migrating&&!validLegacyDate(row.endDate);
                 const grams=excluded||claimed.has(row.id)?0:Math.min(room,rules.singleLimit,Math.max(1,Math.floor(row.interval/60)));

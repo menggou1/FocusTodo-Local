@@ -14,7 +14,7 @@ export const achievementCatalog=[
 export function achievementMetrics(data){
         let seconds=0;const days=new Set();
         for(const row of data.Pomodoro){
-            if((row.state!=null&&row.state!==0)||!Number.isFinite(row.interval)||row.interval<=0||!Number.isFinite(row.endDate)||row.endDate<=0)continue;
+            if(row.emergencyHistory===true||(row.state!=null&&row.state!==0)||!Number.isFinite(row.interval)||row.interval<=0||!Number.isFinite(row.endDate)||row.endDate<=0)continue;
             const date=new Date(row.endDate);if(!Number.isFinite(date.getTime()))continue;
             seconds+=row.interval;days.add([date.getFullYear(),date.getMonth()+1,date.getDate()].join('-'));
         }

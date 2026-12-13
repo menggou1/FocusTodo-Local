@@ -693,15 +693,22 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         return exclusive(async () => {
             if (maintenance) throw new Error(translate('数据维护中，无法保存专注记录。'));
             const db = await open();
-            await transaction(db, ['Pomodoro', 'Task', 'Subtask', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
+            const stored=await transaction(db, ['Pomodoro', 'Task', 'Subtask', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
                 const marker = tx.objectStore('LocalMeta').get('maintenance'), journal = tx.objectStore('LocalMeta').get('settings-journal');
                 journal.onsuccess = () => {
                     if (marker.result || journal.result) { fail(new Error(translate('存在进行中或待恢复的数据导入，请刷新页面。'))); return; }
-                    writeOutsideTrash(tx,record,()=>{tx.objectStore('Pomodoro').put(record);done(record)},fail);
+                    writeOutsideTrash(tx,record,()=>{
+                        const store=tx.objectStore('Pomodoro'),previous=store.get(record.id);
+                        previous.onsuccess=()=>{
+                            const next=previous.result?.emergencyHistory===true?{...record,emergencyHistory:true}:record;
+                            if(Object.hasOwn(next,'emergencyHistory')&&next.emergencyHistory!==true){fail(new Error('Invalid emergency history flag'));return}
+                            store.put(next);done(next);
+                        };
+                    },fail);
                 };
             });
             calendarChanged();
-            return record;
+            return stored;
         });
     }
     function calendarChanged() {

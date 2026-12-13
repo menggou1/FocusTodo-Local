@@ -52,6 +52,7 @@ export interface V3BackupSummary {
     forest: Readonly<{entries: number; pending: number}>;
 }
 export type V3ChunkedExport = {file: Blob; compressed: boolean; fallback: boolean};
+export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
 export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number};
 export type V3ExportPhase = 'snapshot'|'encoding'|'validating'|'checksumming';
 export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
@@ -251,6 +252,11 @@ export interface CoreServices {
         identify(value: string): {kind: 'legacy-local' | 'independent'; version: string; parts: readonly number[]} | null };
     refresh(): Promise<void>; suspend(): void; resume(): void;
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
+    readonly emergencyFocus: {
+        readonly supported:boolean; readonly maxBytes:number;
+        exportRange(first:string,last:string,signal?:AbortSignal):Promise<{file:Blob;summary:EmergencyFocusSummary}>;
+        prepare(file:Blob,signal?:AbortSignal):Promise<{summary:EmergencyFocusSummary;restore():Promise<EmergencyFocusSummary>}>;
+    };
     readonly emergencyList: {
         readonly supported: boolean; readonly maxBytes: number;
         exportList(projectId: string, signal?: AbortSignal): Promise<{file: Blob; summary: EmergencyListSummary}>;
@@ -298,7 +304,7 @@ export interface CoreCapabilities {
     visible?(): boolean; focus?(): void;
     setTimeout?(callback: () => void, delay: number): unknown; clearTimeout?(handle: unknown): void;
     observe?(handlers: {refresh(): void; suspend(): void; resume(): void; visibility(): void}): () => void;
-    backupCrypto?: Crypto;
+    backupCrypto?: Crypto; keyRange?: typeof IDBKeyRange;
     compression?: { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
     locks?: LockManager | null; channel?: BroadcastChannel | null;
     saveBackup?(file: Blob, prefix: string, compressionFallback: boolean): Promise<void>;

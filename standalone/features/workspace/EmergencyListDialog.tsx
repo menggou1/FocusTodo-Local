@@ -1,20 +1,25 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import type {Entity,EmergencyListSummary,CoreServices} from '../../services/core.mjs';
+import type {Entity,EmergencyListSummary,EmergencyFocusSummary,CoreServices} from '../../services/core.mjs';
 import {Dialog,useWindowClose} from './Dialog';
 import {SettingsSelect} from './SoundSettings';
 import {useWorkspace} from './Context';
+import {localDateKey} from '../../domain/focus-exports.mjs';
 
 export const emergencyExportLabel=['应急导出清单','Emergency list export'] as const;
 export const emergencyRestoreLabel=['恢复应急清单','Restore emergency list'] as const;
+export const emergencyFocusExportLabel=['应急导出专注历史','Emergency focus history export'] as const;
+export const emergencyFocusRestoreLabel=['恢复应急专注历史','Restore emergency focus history'] as const;
 
-export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restore';projects:readonly Entity[];close():void}) {
-  const {services,text,run,busy,blocked}=useWorkspace(), api=services.emergencyList;
+export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'export'|'restore';projects:readonly Entity[];close():void;kind?:'list'|'focus'}) {
+  const {services,text,run,busy,blocked}=useWorkspace(), focus=kind==='focus',api=focus?services.emergencyFocus:services.emergencyList;
   const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
   const closing=useWindowClose(close), live=useRef(true), revision=useRef(0), job=useRef<AbortController|null>(null);
+  const [first,setFirst]=useState(localDateKey(Date.now())),[last,setLast]=useState(localDateKey(Date.now()));
   const [list,setList]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState('');
-  const [result,setResult]=useState<EmergencyListSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>>();
+  const [result,setResult]=useState<EmergencyListSummary|EmergencyFocusSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepare']>>>();
   const [restored,setRestored]=useState(false);
   const lists=projects.filter(row=>row.type===1000&&row.state===0&&row.parentId===''&&row.isDefault===false);
+  const validRange=!!first&&!!last&&first<=last;
   const exporting=mode==='export', input=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   useEffect(()=>{live.current=true;return()=>{live.current=false;revision.current++;job.current?.abort()}},[]);
   // Reveal the result in the one internal scroll surface; keep the tile
@@ -24,9 +29,14 @@ export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restor
   function dismiss(){if(busy)return;live.current=false;revision.current++;job.current?.abort();closing.close()}
   const errors:Record<string,string>={
     'rescue-scope':t('清单或记录不在本次支持范围内。未生成或写入部分数据，请尝试其他清单。','The list or a record is outside the supported scope. No partial batch was exported or written. Try another list.'),
-    'rescue-empty':t('该清单没有可恢复的任务。','This list has no recoverable tasks.'),
-    'rescue-size':t('超过 1 MiB、50 个任务或 100 个子任务的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks or 100 subtasks.'),
-    'rescue-format':t('不是受支持的应急清单文件。','This is not a supported emergency list file.'),
+    'rescue-empty':focus?t('该区间没有可恢复的专注记录。','This range has no recoverable focus records.'):t('该清单没有可恢复的任务。','This list has no recoverable tasks.'),
+    'rescue-size':focus?t('超过 1 MiB 或 200 条索引记录的应急批次上限，请缩短日期区间。','The batch exceeds 1 MiB or 200 indexed records. Choose a shorter date range.'):t('超过 1 MiB、50 个任务或 100 个子任务的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks or 100 subtasks.'),
+    'rescue-range':t('日期区间无效或超过 31 个当地自然日。','Invalid range or more than 31 local calendar days.'),
+    'rescue-focus-scope':t('区间内存在不支持或尚未结束的记录，整批未处理。请缩短区间。','The range contains an unsupported or unfinished record. The entire batch was rejected. Choose a shorter range.'),
+    'rescue-reference':t('必要的任务、子任务或清单引用缺失或不可用，未处理整批。','A required task, subtask or list reference is missing or unavailable. The entire batch was rejected.'),
+    'rescue-reference-conflict':t('目标任务或子任务身份与备份不一致，整批未写入。','The destination task or subtask identity conflicts with the backup. Nothing was written.'),
+    'rescue-focus-session':t('批次记录仍关联当前计时会话，整批未处理。','A record belongs to the current timer session. The entire batch was rejected.'),
+    'rescue-format':t('不是此入口支持的应急批次文件。','This is not an emergency batch supported by this entry.'),
     'rescue-incomplete':t('批次或记录数不完整；本版只接受独立的 1/1 批次。','Batch or record counts are incomplete. This version accepts only self-contained 1/1 batches.'),
     'rescue-checksum':t('校验和不匹配，文件可能损坏。未写入数据。','Checksum mismatch. The file may be damaged. No data was written.'),
     'rescue-duplicate':t('此批次的全部原始记录已存在，未重复写入。','All original records in this batch already exist. Nothing was added twice.'),
@@ -38,13 +48,13 @@ export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restor
   };
   function failure(value:unknown){setError((value as {code?:string})?.code||'failed')}
   async function save(){
-    if(working||!lists.some(row=>row.id===list)||!api.supported)return;
+    if(working||!(focus?validRange:lists.some(row=>row.id===list))||!api.supported)return;
     const key=++revision.current,controller=new AbortController();job.current=controller;setWorking(true);setError('');setResult(undefined);
     try {
-      const output=await api.exportList(list,controller.signal);
+      const output=focus?await services.emergencyFocus.exportRange(first,last,controller.signal):await services.emergencyList.exportList(list,controller.signal);
       if(!live.current||revision.current!==key)return;
       const url=URL.createObjectURL(output.file),link=document.createElement('a');
-      try {link.href=url;link.download='FocusTodo-emergency-list-'+new Date().toISOString().replace(/[:.]/g,'-')+'.ftrescue';document.body.append(link);link.click()}
+      try {link.href=url;link.download='FocusTodo-emergency-'+kind+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.ftrescue';document.body.append(link);link.click()}
       finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),30000)}
       setResult(output.summary);
     }catch(value){if(live.current&&revision.current===key)failure(value)}
@@ -63,13 +73,20 @@ export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restor
     if(success&&live.current)setRestored(true);
   }
   const info=exporting?result:preview?.summary;
-  return <Dialog appTile className="legacy-backup-dialog local-data-check v3-backup-dialog emergency-list-dialog" title={exporting?t(...emergencyExportLabel):t(...emergencyRestoreLabel)} motion={closing.motion} close={dismiss}>
+  return <Dialog appTile className="legacy-backup-dialog local-data-check v3-backup-dialog emergency-list-dialog" title={focus?(exporting?t(...emergencyFocusExportLabel):t(...emergencyFocusRestoreLabel)):(exporting?t(...emergencyExportLabel):t(...emergencyRestoreLabel))} motion={closing.motion} close={dismiss}>
     <form onSubmit={event=>{event.preventDefault();void (exporting?save():restore())}}>
       <div className="v3-backup-scroll"><div className="v3-backup-body" ref={body} data-local-scroll tabIndex={0}>
-        <p>{t('普通完整备份失败时，可单独救出一个符合条件的根级自定义清单。应急文件不是完整 V3，不能用于覆盖或清空原库。未加密，请妥善保管。','If the full backup fails, rescue one eligible root custom list. An emergency file is not a complete V3 backup and cannot authorize replacement or deletion. It is unencrypted; keep it safe.')}</p>
-        <p>{t('每个文件是独立的 1/1 批次，最多 50 个未完成普通任务、100 个未完成子任务，1 MiB。整批必须无标签、重复、提醒、回收站、专注、日程或计时关联；不含其他清单、历史、设置、图片和阳光。无法完整救出该清单则拒绝整批，不静默省略记录。','Each file is a self-contained 1/1 batch: at most 50 unfinished ordinary tasks, 100 unfinished subtasks, and 1 MiB. No tags, repetition, reminders, Trash, focus, schedule or timer links. Other lists, history, settings, images and sunlight are excluded. An unsupported list is rejected as a whole, not silently shortened.')}</p>
+        <p>{focus?t('普通完整备份失败时，可独立救出按结束日期选取的专注历史。应急档不是完整 V3，不能作为覆盖或清空凭据。未加密，请妥善保管。','If the full backup fails, rescue focus history by its end date. This unencrypted emergency file is not a full V3 backup and cannot authorize replacement or deletion.'):
+          t('普通完整备份失败时，可单独救出一个符合条件的根级自定义清单。应急文件不是完整 V3，不能用于覆盖或清空原库。未加密，请妥善保管。','If the full backup fails, rescue one eligible root custom list. An emergency file is not a complete V3 backup and cannot authorize replacement or deletion. It is unencrypted; keep it safe.')}</p>
+        {exporting&&focus&&<div className="emergency-focus-range">
+          <label>{t('开始日期','Start date')}<input type="date" aria-label={t('开始日期','Start date')} value={first} disabled={working} onChange={e=>{setFirst(e.target.value);setResult(undefined);setError('')}}/></label>
+          <label>{t('结束日期（含当天）','End date (inclusive)')}<input type="date" aria-label={t('结束日期（含当天）','End date (inclusive)')} value={last} disabled={working} onChange={e=>{setLast(e.target.value);setResult(undefined);setError('')}}/></label>
+          <p className="legacy-meta">{t('当地时区','Local time zone')}：{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
+        </div>}
+        {focus?<><p>{t('独立 1/1 批次，最多 31 个当地自然日、200 条索引记录、1 MiB。按结束日期选择整条记录，不拆分跨午夜记录；已删除记录计数排除。其他区间、无有效结束日期索引的记录、任务正文、日程、设置和森林账本不包含。','Self-contained 1/1 batch: up to 31 local days, 200 indexed records and 1 MiB. Whole records are selected by end date, not split at midnight. Deleted rows are counted and excluded. Other dates, unindexed rows, task content, schedules, settings and forest accounts are excluded.')}</p>
+          <p>{t('恢复只新增原始标识；任务与子任务引用必须在目标库存在且身份一致。恢复的历史计入统计，但永久不再产生阳光或专注成就奖励；完整 V3 保留此标记，有损 V2 不包含这些记录。','Restore adds original IDs only. Referenced tasks and subtasks must already exist and match in the destination. Restored history counts in reports but never earns sunlight or focus achievement rewards. Full V3 preserves this flag; lossy V2 omits these records.')}</p></>:<p>{t('每个文件是独立的 1/1 批次，最多 50 个未完成普通任务、100 个未完成子任务，1 MiB。整批必须无标签、重复、提醒、回收站、专注、日程或计时关联；不含其他清单、历史、设置、图片和阳光。无法完整救出该清单则拒绝整批，不静默省略记录。','Each file is a self-contained 1/1 batch: at most 50 unfinished ordinary tasks, 100 unfinished subtasks, and 1 MiB. No tags, repetition, reminders, Trash, focus, schedule or timer links. Other lists, history, settings, images and sunlight are excluded. An unsupported list is rejected as a whole, not silently shortened.')}</p>}
         {!api.supported&&<p role="alert">{errors['rescue-unavailable']}</p>}
-        {exporting?<><div className="domain-setting"><span>{t('选择清单','Choose list')}</span><SettingsSelect fitDialog searchable={false} aria-label={t('选择清单','Choose list')} value={list} disabled={working} onChange={event=>{setList(event.target.value);setResult(undefined);setError('')}}>
+        {exporting?focus?null:<><div className="domain-setting"><span>{t('选择清单','Choose list')}</span><SettingsSelect fitDialog searchable={false} aria-label={t('选择清单','Choose list')} value={list} disabled={working} onChange={event=>{setList(event.target.value);setResult(undefined);setError('')}}>
           <option value="">{t('请选择','Select a list')}</option>{lists.map(row=><option key={row.id} value={row.id}>{String(row.name)}</option>)}</SettingsSelect></div>
           {!lists.length&&<p>{t('没有可选择的根级自定义清单。','No eligible root custom lists are available.')}</p>}
         </>:<>
@@ -79,7 +96,10 @@ export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restor
         </>}
         {working&&<p role="status">{t('正在读取并校验此批次…','Reading and checking this batch…')}</p>}
         {info&&<section aria-label={t('批次摘要','Batch summary')}>
-          <p data-selectable>{info.name}</p><p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p>
+          {'records' in info?<><p data-selectable>{info.first} – {info.last} · {info.zone}</p>
+            <p>{t('批次 1/1 · 专注记录','Batch 1/1 · Focus records')} {info.records} · {t('排除已删除','Deleted excluded')} {info.deleted}</p>
+            <p>{t('任务引用','Task references')} {info.taskRefs} · {t('子任务引用','Subtask references')} {info.subtaskRefs}</p></>:
+            <><p data-selectable>{info.name}</p><p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p></>}
           <p>{exporting?t('已生成 SHA-256 校验和（非认证）','SHA-256 checksum generated (not authentication)'):t('SHA-256 完整性校验通过（非认证）','SHA-256 integrity check passed (not authentication)')}</p>
         </section>}
         {result&&<p role="status">{t('已发起下载，请确认文件已保存。','Download started. Confirm the file was saved.')}</p>}
@@ -87,7 +107,7 @@ export function EmergencyListDialog({mode,projects,close}:{mode:'export'|'restor
         {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
       </div></div>
       <footer><button type="button" disabled={busy} onClick={working?cancel:dismiss}>{working?text.cancel:text.close}</button>
-        <button className="primary" disabled={!api.supported||working||busy||blocked||(exporting?!list:!preview||restored)}>{exporting?t('下载应急批次','Download emergency batch'):t('确认新增批次','Add checked batch')}</button></footer>
+        <button className="primary" disabled={!api.supported||working||busy||blocked||(exporting?!(focus?validRange:list):!preview||restored)}>{exporting?t('下载应急批次','Download emergency batch'):t('确认新增批次','Add checked batch')}</button></footer>
     </form>
   </Dialog>;
 }

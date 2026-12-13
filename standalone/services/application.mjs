@@ -3,6 +3,7 @@ import { createPresetService } from './preset-service.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
+import { createEmergencyFocusService } from './emergency-focus.mjs';
 import { createEmergencyListService } from './emergency-list.mjs';
 import { createV3Backup, unrecognizedBackupSetting, v3Version } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
@@ -29,7 +30,7 @@ import releaseConfig from '../../release.json' with { type: 'json' };
 /** Frozen C contracts; browser resources/lifecycle are injected at the edge. */
 export async function createCoreServices({ storage: physicalStorage, indexedDB, now, randomUUID, random,
     appVersion, storageVersion, startupSignal, databaseName = dataDatabaseName, storagePrefix = dataStoragePrefix, releaseConfig: metadataSource = releaseConfig, encodeBase64, decodeBase64 = value => decodeURIComponent(escape(atob(value))),
-    compression, backupCrypto, locks, channel, saveBackup, translate, languages = ['en'],
+    compression, backupCrypto, keyRange, locks, channel, saveBackup, translate, languages = ['en'],
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
@@ -287,6 +288,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
+        emergencyFocus: createEmergencyFocusService({data,crypto:backupCrypto,now,keyRange}),
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,
             confirmedSave: Object.freeze({
                 getSnapshot: confirmedSave.getSnapshot,

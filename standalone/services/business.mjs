@@ -370,6 +370,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 return update('Schedule', row, next);
             }
             case 'addRecord': case 'updateRecord': case 'removeRecord': {
+                invariant(!Object.hasOwn(input.values||{},'emergencyHistory')&&!Object.hasOwn(input.changes||{},'emergencyHistory'),
+                    'Emergency history reward exclusion cannot be edited');
                 const row = input.type === 'addRecord' ? { id: randomUUID(), objType: 'POMODORO', creationDate: now(), state: 0,
                     endDate: now(), isManual: true, subtaskId: '', taskId: '', sync: 0, ...input.values } : find('records', input.id);
                 check(row);

@@ -33,6 +33,7 @@ function fieldEvidence(path, value) {
         if (path.length !== 4) return false;
         if (key === 'id' || key === 'messageId' || key === 'groupId') return typeof value === 'string' && !!value.trim();
         if (key === 'name') return typeof value === 'string';
+        if (table==='Pomodoro' && key==='emergencyHistory') return value===true;
         if (key === 'pomodoroInterval' || (table === 'Pomodoro' && key === 'interval')) return span(value);
         if (key === 'endDate' && ['Pomodoro', 'Schedule'].includes(table)) return integer(value, 1, 8.64e15);
         if (key === 'state' && ['Project', 'Task', 'Subtask'].includes(table)) return integer(value, -1, 1);
@@ -90,7 +91,8 @@ export function readLegacyJson(text, { strict = false, initialDepth = 0 } = {}) 
             tell('mergedConflict', path);
             return { value: Object.fromEntries(kept) };
         }
-        if ((path.length === 1 && path[0] === 'localStorage') || (path[0] === 'localStorage' && ledger.has(path[1]))) uncertainLedger = true;
+        if ((path.length === 1 && path[0] === 'localStorage') || (path[0] === 'localStorage' && ledger.has(path[1])) ||
+            (path[0]==='indexedDB'&&path[1]==='Pomodoro'&&path.at(-1)==='emergencyHistory')) uncertainLedger = true;
         tell('omittedConflict', path);
         return undefined;
     }

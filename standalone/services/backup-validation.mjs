@@ -34,6 +34,8 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
             if (hasName && record.name != null && typeof record.name !== 'string') {
                 throw new ServiceError('validation', name + translate(' 名称必须是文本：') + record[key]);
             }
+            if (name === 'Pomodoro' && Object.hasOwn(record,'emergencyHistory') && record.emergencyHistory!==true)
+                throw new ServiceError('validation',translate('备份包含无效的应急历史标记。'));
             if (name === 'Pomodoro' && (!validDate(record.endDate) || !validDate(record.endDate - record.interval * 1000) || !Number.isFinite(record.interval) ||
                 record.interval <= 0 || record.interval > 28800 || !Number.isFinite(record.pomodoroInterval) || record.pomodoroInterval <= 0 || record.pomodoroInterval > 28800)) {
                 throw new Error(translate('专注记录包含无效时长或日期：') + record[key]);

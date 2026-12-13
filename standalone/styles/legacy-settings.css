@@ -383,3 +383,6 @@
 
 .emergency-list-dialog .domain-setting{flex-wrap:wrap;gap:8px}
 .emergency-list-dialog .domain-setting .legacy-settings-select{min-width:0;max-width:100%}
+
+.emergency-focus-range>label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:10px 0;color:var(--workspace-text)}
+.emergency-focus-range input[type=date]{font:14px/28px var(--workspace-font);color:var(--workspace-text);background:var(--workspace-panel);border:1px solid var(--legacy-setting-border);border-radius:6px;height:30px;padding:0 8px;max-width:100%;min-width:0}

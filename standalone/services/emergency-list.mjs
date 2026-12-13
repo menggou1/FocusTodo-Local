@@ -47,6 +47,7 @@ function subtaskRow(value,taskIds,source) {
     return s;
 }
 function validate(payload) {
+    if(obj(payload)&&payload.kind==='focus-range')fail('rescue-format');
     if(!exact(payload,['kind','part','parts','created','excluded','counts','project','tasks','subtasks']) ||
         payload.kind!=='root-list' || payload.part!==1 || payload.parts!==1 || !sameValue(payload.excluded,excluded) ||
         !exact(payload.counts,['lists','tasks','subtasks']) || payload.counts.lists!==1 ||

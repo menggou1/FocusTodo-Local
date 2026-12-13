@@ -74,6 +74,9 @@ function portableRows(source, table, summary) {
     for (const row of rows) {
         // The current Trash navigation row is deliberately excluded from 2.2.1.
         if (table==='Project' && row?.id===trashProjectId && row.type===trashProjectType) continue;
+        // The published 2.2.1 cannot preserve reward exclusion. Omit these
+        // records, counted in the existing lossy summary, instead of stripping it.
+        if(table==='Pomodoro'&&row?.emergencyHistory===true){summary.omitted[table]++;continue}
         const valid = record(row) && text(row.id) && row.id.trim() && counts.get(row.id) === 1 && state(row.state) &&
             (table !== 'Project' || projectTypes.has(row.type)) &&
             (!['Task', 'Subtask'].includes(table) || row.isFinished === undefined || flag(row.isFinished)) &&
