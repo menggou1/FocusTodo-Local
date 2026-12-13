@@ -138,7 +138,9 @@ test('defaults require a safety backup and rollback restores earlier settings an
     const safety = [];
     const h = await createApplication({ application: { saveBackup: async data => {
         if (denyBackup) throw new Error('backup disk unavailable');
-        safety.push(JSON.parse(Buffer.from(await data.arrayBuffer()).subarray(10, -32)));
+        assert.equal(new Uint8Array(await data.arrayBuffer())[9],3);
+        const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+        safety.push((await createV3Backup({crypto:webcrypto,validate:h.data.validate}).open(data)).data);
     } } });
     t.after(h.dispose);
     await h.app.business.command({ type: 'addTask', values: { name: 'Keep task' } });

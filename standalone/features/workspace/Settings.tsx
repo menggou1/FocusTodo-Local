@@ -206,7 +206,11 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     else if(modal==='restore'&&file&&inspection){
       try { await services.backup.restoreImport(file) }
       catch(error) {
-        if((error as {code?:string}).code==='backup-setting-conflict')
+        const code=(error as {code?:string}).code;
+        if(code==='v3-size'||code==='v3-chunks')
+          setBackupError(code==='v3-size'?t('当前数据的完整安全备份超过 32 MiB 限制，未覆盖任何数据。','The current data exceeds the 32 MiB full safety backup limit. No data was replaced.'):
+            t('当前数据的完整安全备份超过区块数量限制，未覆盖任何数据。','The current data exceeds the full safety backup block limit. No data was replaced.'));
+        else if(code==='backup-setting-conflict')
           setBackupError(t('旧备份中的未知设置与本地冲突，当前数据已保留。','An unrecognized legacy setting conflicts with local data. Current data was kept.'));
         throw error;
       }
@@ -214,7 +218,11 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     else if(modal==='reset'){
       try { await services.backup.reset() }
       catch(error) {
-        if((error as {code?:string}).code!=='cancelled')setBackupError(t('删除操作未完成。请检查备份和下载后重试。','Deletion did not complete. Check the backup and browser downloads before retrying.'));
+        const code=(error as {code?:string}).code;
+        if(code==='v3-size'||code==='v3-chunks')
+          setBackupError(code==='v3-size'?t('当前数据的完整安全备份超过 32 MiB 限制，未删除任何数据。','The current data exceeds the 32 MiB full safety backup limit. No data was deleted.'):
+            t('当前数据的完整安全备份超过区块数量限制，未删除任何数据。','The current data exceeds the full safety backup block limit. No data was deleted.'));
+        else if(code!=='cancelled')setBackupError(t('删除操作未完成。请检查备份和下载后重试。','Deletion did not complete. Check the backup and browser downloads before retrying.'));
         throw error;
       }
     }

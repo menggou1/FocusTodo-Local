@@ -57,11 +57,18 @@ module.exports = { MemoryStorage, createHarness, rows, seed };
 module.exports.createApplication = async options => {
     const harness = await createHarness(options);
     const { createCoreServices } = await import('../../standalone/services/core.mjs');
+    const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
+    const codec=createV3Backup({crypto:globalThis.crypto,validate:harness.data.validate});
     // Replay the 1.9.3 baseline without release entries added after that version.
     const app = await createCoreServices({ indexedDB: harness.indexedDB, storage: harness.physicalStorage,
         now: () => harness.clock.value, randomUUID, random: () => 0.5, encodeBase64: value => Buffer.from(value).toString('base64'),
         decodeBase64: value => Buffer.from(value, 'base64').toString('utf8'), compression: globalThis, backupCrypto: globalThis.crypto,
-        appVersion: '7.1.1-local.1.9.3', releaseConfig: {...require('../../release.json'), localVersion:'1.9.3', date:'2026-11-07', updates:require('../../release.json').updates.slice(require('../../release.json').updates.findIndex(row => row.version === '7.1.1-local.1.9.3'))}, saveBackup: async file => harness.backups.push(JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(10, -32))),
+        appVersion: '7.1.1-local.1.9.3', releaseConfig: {...require('../../release.json'), localVersion:'1.9.3', date:'2026-11-07', updates:require('../../release.json').updates.slice(require('../../release.json').updates.findIndex(row => row.version === '7.1.1-local.1.9.3'))}, saveBackup: async file => {
+            const bytes = new Uint8Array(await file.arrayBuffer());
+            require('node:assert/strict').equal(bytes[9],3,'All application safety backups must use marker 3');
+            const {data}=await codec.open(new Blob([bytes]));
+            harness.backups.push(data);
+        },
         ...options?.application });
     return { ...harness, app, dispose() { app.dispose(); harness.dispose(); } };
 };

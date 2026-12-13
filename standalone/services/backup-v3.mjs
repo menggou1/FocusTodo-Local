@@ -190,6 +190,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
     }
 
     return Object.freeze({ supported, maxBytes,
+        // Retained solely to generate marker 2 compatibility fixtures. All application writers use encodeChunked.
         async encode(snapshot, signal, phase) {
             signal?.throwIfAborted();
             if (!supported) fail('v3-unavailable');

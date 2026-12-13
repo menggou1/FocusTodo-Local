@@ -91,7 +91,10 @@ test('v1/v2 imports preserve historical compatibility records and unsupported fo
         for(const table of ['Group','GroupUser','Message'])assert.deepEqual(after.indexedDB[table],input.indexedDB[table]);assert.equal(after.localStorage.Unknown,'preserve');
     }
     const full=await h.app.backupV3.export();
-    assert(!Object.hasOwn(JSON.parse(Buffer.from(await full.arrayBuffer()).subarray(10,-32)).localStorage,'Unknown'));
+    assert.equal(new Uint8Array(await full.arrayBuffer())[9],3);
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const {data}=await createV3Backup({crypto:globalThis.crypto,validate:h.data.validate}).open(full);
+    assert(!Object.hasOwn(data.localStorage,'Unknown'));
     const before=await h.app.backup.export({format:'json'}),bad=clone(before.data);bad.meta.dbVersion=4;
     const conflict=clone(before.data);conflict.localStorage.Unknown='would replace';
     await assert.rejects(h.app.backup.restore(JSON.stringify(conflict)),{code:'backup-setting-conflict'});

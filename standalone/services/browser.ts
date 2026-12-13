@@ -102,11 +102,15 @@ export function createBrowserServices(scope: PersistenceScope, startupSignal?: A
         image: createImageConverter({ createImage: () => new Image(), createCanvas: () => document.createElement('canvas'),
             createObjectURL: blob => URL.createObjectURL(blob), revokeObjectURL: url => URL.revokeObjectURL(url),
             setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: handle => window.clearTimeout(handle as number) }),
-        async saveBackup(file, prefix) {
+        async saveBackup(file, prefix, compressionFallback) {
             downloadV3(file, prefix);
-            if (!await confirmInApp('FocusTodo', document.documentElement.lang.startsWith('zh') ?
+            const zh = document.documentElement.lang.startsWith('zh');
+            const fallback = compressionFallback ? (zh
+                ? '当前浏览器不支持 gzip，备份中的记录未压缩。'
+                : ' Gzip is unavailable in this browser. The backup contains uncompressed records.') : '';
+            if (!await confirmInApp('FocusTodo', (zh ?
                 '已发起完整 V3 安全备份下载。请确认文件已保存且可读取，再继续操作。取消将保留当前数据。' :
-                'The complete V3 safety backup download has started. Confirm the file is saved and readable before continuing. Cancel to preserve current data.')) {
+                'The complete V3 safety backup download has started. Confirm the file is saved and readable before continuing. Cancel to preserve current data.') + fallback)) {
                 throw Object.assign(new Error('Backup confirmation cancelled'), {code:'cancelled'});
             }
         },

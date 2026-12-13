@@ -275,3 +275,47 @@ test('marker 3 records, typed settings, raw deduplicated image bytes, gzip and s
     zipped.writeUInt32BE(1,recordBlock.offset+8);
     await assert.rejects(codec.open(seal(zipped.subarray(0,-32))),{code:'v3-size'});
 });
+
+test('both maintenance safety downloads use marker 3 without gzip and require a successful handoff', async t => {
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    // An encoder-only environment must not produce a safety copy it cannot read.
+    const compression={CompressionStream:class {constructor(){assert.fail('Safety must not attempt gzip without a decoder')}}}, captured=[];
+    let cancel=true;
+    const h=await createApplication({application:{compression,saveBackup:async(file,prefix,fallback)=>{
+        const bytes=Buffer.from(await file.arrayBuffer());
+        assert.equal(bytes[9],3);
+        assert.equal(fallback,true);
+        for(let offset=10;offset<bytes.length-32;offset+=44+bytes.readUInt32BE(offset+4))
+            assert.equal(bytes[offset+1],0);
+        const {data}=await createV3Backup({crypto:webcrypto,validate:h.data.validate,compression}).open(file);
+        captured.push({prefix,data});
+        if(cancel)throw Object.assign(new Error('Synthetic cancellation'),{code:'cancelled'});
+    }}});
+    t.after(h.dispose);
+    const source=await createApplication();t.after(source.dispose);
+    await source.app.business.command({type:'addTask',values:{name:'Incoming marker 2 task'}});
+    const old=await createV3Backup({crypto:webcrypto,validate:source.data.validate}).encode(await source.data.snapshotForInspection());
+    assert.equal(new Uint8Array(await old.arrayBuffer())[9],2);
+    await h.app.business.command({type:'addTask',values:{name:'Current task'}});
+    await h.app.settings.set('workInterval',1800);
+    await h.app.settings.set('ringtoneVolume',0);
+    const before=await h.data.snapshotForInspection();
+    const preview=await h.app.backupV3.prepareRestore(old);
+    await assert.rejects(preview.restore(),{code:'cancelled'});
+    assert.deepEqual(await h.data.snapshotForInspection(),before);
+    await assert.rejects(h.app.backup.reset(),{code:'cancelled'});
+    assert.deepEqual(await h.data.snapshotForInspection(),before);
+    assert.equal(h.app.repository.maintenance,false);
+    assert.deepEqual(captured.map(row=>row.prefix),['FocusTodo-pre-import-backup','FocusTodo-pre-reset-backup']);
+    for(const {data} of captured){
+        assert.equal(data.indexedDB.Task[0].name,'Current task');
+        assert.equal(data.localStorage.WorkInterval,'1800');
+        assert.equal(data.localStorage.RtnVol,'0');
+    }
+    cancel=false;
+    await preview.restore();
+    assert.equal(h.app.business.getSnapshot().tasks[0].name,'Incoming marker 2 task');
+    await h.app.backup.reset();
+    assert.equal(h.app.business.getSnapshot().tasks.length,0);
+    assert.equal(h.app.repository.maintenance,false);
+});

@@ -78,7 +78,22 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
         now, randomUUID, appVersion: appVersion || releases.version, storageVersion, startupSignal, encodeBase64, locks, channel,
         preserveUnrecognized: unrecognizedBackupSetting,
-        saveBackup: saveBackup && (async (snapshot, prefix) => saveBackup(await v3.encode(snapshot), prefix)), translate, fault,
+        // The maintenance operation owns this exact pre-change snapshot until the
+        // download and confirmation succeed. Never acquire a second snapshot here.
+        saveBackup: saveBackup && (async (snapshot, prefix) => {
+            // A safety copy must also be readable here. If the decoder is
+            // unavailable (even with an encoder present), write raw records.
+            const streams = compression ?? globalThis;
+            let readableGzip = false;
+            if (typeof streams.DecompressionStream === 'function') {
+                try { new streams.DecompressionStream('gzip'); readableGzip = true; }
+                catch (error) {
+                    if (!['TypeError', 'NotSupportedError'].includes(error?.name)) throw error;
+                }
+            }
+            const result = await v3.encodeChunked(snapshot, readableGzip);
+            await saveBackup(result.file, prefix, result.fallback || !readableGzip);
+        }), translate, fault,
         recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
         emit(type, detail) {
             if (['image-stage-changed','maintenance','versionchange','blocked','invalidated'].includes(type)) {
@@ -176,7 +191,18 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     });
     const imageStorageKeys = new Set(['Portrait', presetJournalKey, themeFactory.JOURNAL_KEY, ...Object.values(themeFactory.KEYS)]
         .map(key => storagePrefix + key));
-    const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate });
+    const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate, compression });
+    async function exportChunked(compressRecords, signal, phase) {
+        signal?.throwIfAborted();
+        phase?.('snapshot');
+        const snapshot = await data.snapshotForInspection(signal);
+        signal?.throwIfAborted();
+        if (exportV3InWorker) return exportV3InWorker(snapshot, compressRecords, signal, phase);
+        return v3.encodeChunked(snapshot, compressRecords, signal, phase && (async value => {
+            phase(value);
+            await yieldTurn();
+        }));
+    }
     async function inspectImport(input) {
         const t = (zh, en) => language.locale.startsWith('zh') ? zh : en;
         let decoded;
@@ -268,27 +294,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                     tx.objectStore('LocalMeta').put({ id: confirmationId, confirmedAt: now(), version: v3Version });
                 }, () => data.changed('backup-save')),
             }),
-            async export(signal, phase) {
-                signal?.throwIfAborted();
-                phase?.('snapshot');
-                const snapshot = await data.snapshotForInspection(signal);
-                signal?.throwIfAborted();
-                return v3.encode(snapshot, signal, phase && (async value => {
-                    phase(value);
-                    await yieldTurn();
-                }));
-            },
-            async exportChunked(compressRecords, signal, phase) {
-                signal?.throwIfAborted();
-                phase?.('snapshot');
-                const snapshot = await data.snapshotForInspection(signal);
-                signal?.throwIfAborted();
-                if (exportV3InWorker) return exportV3InWorker(snapshot, compressRecords, signal, phase);
-                return v3.encodeChunked(snapshot, compressRecords, signal, phase && (async value => {
-                    phase(value);
-                    await yieldTurn();
-                }));
-            },
+            async export(signal, phase) { return (await exportChunked(true, signal, phase)).file; },
+            exportChunked,
             inspect: v3.inspect,
             async prepareRestore(file, signal, phase) {
                 const prepared = inspectV3InWorker ? await inspectV3InWorker(file, signal, phase) : null;

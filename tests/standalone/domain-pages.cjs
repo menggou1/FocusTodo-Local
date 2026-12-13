@@ -1842,7 +1842,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await pick(archive);await check();
     await summary.getByRole('row',{name:'Tasks 1'}).waitFor();
     const [safety]=await Promise.all([p.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).click()]);
-    assert.equal(fs.readFileSync(await safety.path())[9],2);
+    assert.equal(fs.readFileSync(await safety.path())[9],3);
     await p.locator('.legacy-task-delete button.primary').click();
     await dialog.waitFor({state:'detached'});await p.reload();await ready(p);
     assert.equal((await store(p,'Task'))[0].name,'Synthetic v3 task');

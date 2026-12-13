@@ -295,7 +295,7 @@ export interface CoreCapabilities {
     backupCrypto?: Crypto;
     compression?: { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
     locks?: LockManager | null; channel?: BroadcastChannel | null;
-    saveBackup?(file: Blob, prefix: string): Promise<void>;
+    saveBackup?(file: Blob, prefix: string, compressionFallback: boolean): Promise<void>;
     translate?(value: string): string;
     onEvent?(type: string, detail?: unknown): void; onError?(error: unknown): void;
     /** Test-only failure injection; never mutate the supplied transaction. */

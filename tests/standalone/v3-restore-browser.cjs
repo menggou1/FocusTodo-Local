@@ -1,3 +1,4 @@
+const {createHash}=require('node:crypto');
 const {v3ExportAcceptance}=require('./v3-export-browser.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 const {readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
@@ -29,6 +30,51 @@ async function read(page) {
             return { rows: Object.fromEntries(entries), settings: { ...localStorage } };
         } finally { db.close(); }
     });
+}
+
+
+// Seed only a synthetic oversized local record. Return its measured length
+// rather than transferring a 33 MiB row through the Playwright connection.
+async function oversizedTask(page, action) {
+    return page.evaluate(action=>new Promise((resolve,reject)=>{
+        const request=indexedDB.open('PomodoroDB6',3);
+        request.onerror=()=>reject(request.error);
+        request.onsuccess=()=>{
+            const db=request.result,tx=db.transaction('Task',action==='read'?'readonly':'readwrite');
+            const store=tx.objectStore('Task'),id='synthetic-safety-over-limit';
+            let length;
+            if(action==='add')store.put({id,name:'Synthetic over-limit task',projectId:'id-task-tasks',state:-1,remark:'x'.repeat(33*1024*1024)});
+            else if(action==='remove')store.delete(id);
+            else {
+                const row=store.get(id);row.onsuccess=()=>{length=row.result?.remark.length};
+            }
+            tx.oncomplete=()=>{db.close();resolve(length)};
+            tx.onabort=()=>{db.close();reject(tx.error)};
+        };
+    }),action);
+}
+function recordFlags(bytes) {
+    const flags=[];
+    assert.equal(bytes[9],3);
+    for(let offset=10;offset<bytes.length-32;offset+=44+bytes.readUInt32BE(offset+4))
+        if(bytes[offset]>=16&&bytes[offset]<=24)flags.push(bytes[offset+1]);
+    assert.equal(flags.length,9);
+    return flags;
+}
+function legacyMarker2(payload) {
+    const content=Buffer.concat([Buffer.from('FTBACKUP'),Buffer.from([3,2]),Buffer.from(JSON.stringify(payload))]);
+    return Buffer.concat([content,createHash('sha256').update(content).digest()]);
+}
+async function failNextSafety(page,kind) {
+    await page.evaluate(kind=>{
+        const proto=kind==='checksum'?SubtleCrypto.prototype:HTMLAnchorElement.prototype;
+        const method=kind==='checksum'?'digest':'click',original=proto[method];
+        proto[method]=function(...args){
+            if(kind==='click'&&!this.download.endsWith('.ftbackup'))return original.apply(this,args);
+            proto[method]=original;
+            throw new Error('Synthetic '+kind+' failure');
+        };
+    },kind);
 }
 
 (async () => {
@@ -124,8 +170,25 @@ async function read(page) {
         const bytes = fs.readFileSync(await archive.path());
         assert.equal(bytes.subarray(0, 8).toString(), 'FTBACKUP');
         assert.equal(bytes[9],3);
-        assert((await readV3Archive(bytes)).indexedDB.Task.some(row=>row.name==='Synthetic linked task'));
+        const payload=await readV3Archive(bytes);
+        assert(payload.indexedDB.Task.some(row=>row.name==='Synthetic linked task'));
+        const oldArchive=legacyMarker2(payload);
+        assert.equal(oldArchive[9],2);
 
+        await recipient.evaluate(()=>{
+            const canvas=document.createElement('canvas');
+            canvas.width=5;canvas.height=5;const ctx=canvas.getContext('2d');
+            ctx.fillStyle='green';ctx.fillRect(0,0,5,5);
+            const png=canvas.toDataURL();
+            localStorage.setItem('Portrait',png);
+            localStorage.setItem('WorkInterval','1800');
+            localStorage.setItem('RtnVol','0');
+            localStorage.setItem('NewTskOnTop','false');
+            localStorage.setItem('Theme','custom_recipient');
+            localStorage.setItem('lexible-active-custom-theme','custom_recipient');
+            localStorage.setItem('lexible-custom-themes',JSON.stringify({custom_recipient:{dataUrl:png,thumbnail:png,originalDataUrl:png}}));
+        });
+        await recipient.reload();await ready(recipient);
         await recipient.locator('.workspace-add-task input').fill('Preserve until confirmation');
         await recipient.locator('.workspace-add-task input').press('Enter');
         await recipient.getByRole('button', { name: 'Preserve until confirmation', exact: true }).waitFor();
@@ -161,21 +224,56 @@ async function read(page) {
         await dialog.waitFor({state:'detached'});
         assert.deepEqual(await read(recipient), before);
 
-        await inspect();
+        // The existing marker 2 file remains fully restorable, not just recognizable.
+        await inspect(oldArchive);
         await restore.scrollIntoViewIfNeeded();
         assert(await dialog.evaluate(el => el.getBoundingClientRect().width <= innerWidth && el.scrollWidth <= el.clientWidth + 1));
         await recipient.screenshot({path:path.join(evidence,'v3-restore-dark-375.png')});
+        let failedDownloads=0;
+        const countFailed=()=>failedDownloads++;
+        recipient.on('download',countFailed);
+        for(const kind of ['checksum','click']){
+            await failNextSafety(recipient,kind);
+            await restore.click();
+            await dialog.getByRole('alert').getByText('The operation could not be completed. Try again.').waitFor();
+            await recipient.waitForFunction(()=>!document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
+            assert.equal(failedDownloads,0);
+            assert.equal(await confirm.count(),0);
+            assert.deepEqual(await read(recipient),before);
+        }
+        await oversizedTask(recipient,'add');
+        await restore.click();
+        await dialog.getByRole('alert').getByText(/32 MiB/).waitFor();
+        await recipient.waitForFunction(()=>!document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
+        assert.equal(failedDownloads,0);
+        assert.equal(await confirm.count(),0);
+        assert.equal(await oversizedTask(recipient,'read'),33*1024*1024);
+        await recipient.screenshot({path:path.join(evidence,'safety-overwrite-size-375.png')});
+        await oversizedTask(recipient,'remove');
+        assert.deepEqual(await read(recipient),before);
+        recipient.off('download',countFailed);
         async function confirmBackup(accept) {
             const [download] = await Promise.all([recipient.waitForEvent('download'), restore.click()]);
             assert.match(download.suggestedFilename(), /^FocusTodo-pre-import-backup-.*\.ftbackup$/);
+            assert(recordFlags(fs.readFileSync(await download.path())).every(flag=>flag===2),'Pre-import records use gzip');
+            await confirm.waitFor();
+            await recipient.screenshot({path:path.join(evidence,'safety-overwrite-confirm-'+recipient.viewportSize().width+'.png')});
             const backup = await readV3Download(download);
             assert(backup.indexedDB.Task.some(row=>row.name==='Preserve until confirmation'));
             assert(!backup.indexedDB.Task.some(row=>row.id==='v3-task'));
+            for(const key of ['Portrait','Theme','WorkInterval','RtnVol','NewTskOnTop','lexible-custom-themes','lexible-active-custom-theme'])
+                assert.equal(backup.localStorage[key],before.settings[key],key);
             assert.deepEqual((await read(recipient)).rows.Task, before.rows.Task);
             await confirm.locator(accept ? 'button.primary' : 'button:not(.primary)').click();
             await confirm.waitFor({state:'detached'});
         }
+        await recipient.setViewportSize({width:1280,height:850});
+        await recipient.emulateMedia({colorScheme:'light'});
+        await recipient.waitForFunction(()=>document.documentElement.dataset.theme==='light');
         await confirmBackup(false);
+        await recipient.setViewportSize({width:375,height:720});
+        await recipient.emulateMedia({colorScheme:'dark'});
+        await recipient.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
         await restore.waitFor();
         await recipient.waitForFunction(() => !document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
         assert.deepEqual(await read(recipient), before);
@@ -224,16 +322,7 @@ async function read(page) {
         let downloadCount=0;
         recipient.on('download',()=>downloadCount++);
         for(const kind of ['checksum','click']){
-            await recipient.evaluate(kind=>{
-                const proto=kind==='checksum'?SubtleCrypto.prototype:HTMLAnchorElement.prototype;
-                const method=kind==='checksum'?'digest':'click';
-                const original=proto[method];
-                proto[method]=function(...args){
-                    if(kind==='click'&&!this.download.endsWith('.ftbackup'))return original.apply(this,args);
-                    proto[method]=original;
-                    throw new Error('Synthetic '+kind+' failure');
-                };
-            },kind);
+            await failNextSafety(recipient,kind);
             await deletion.press('Enter');
             await reset.getByRole('alert').filter({hasText:'Deletion did not complete'}).waitFor();
             await recipient.waitForFunction(()=>!document.querySelector('.legacy-backup-reset footer .primary')?.disabled);
@@ -242,11 +331,28 @@ async function read(page) {
             assert.deepEqual(await read(recipient),beforeDelete);
         }
 
-        async function deleteWithBackup(accept) {
+        await oversizedTask(recipient,'add');
+        await deletion.press('Enter');
+        await reset.getByRole('alert').getByText(/32 MiB/).waitFor();
+        await recipient.waitForFunction(()=>!document.querySelector('.legacy-backup-reset footer .primary')?.disabled);
+        assert.equal(downloadCount,0);
+        assert.equal(await confirm.count(),0);
+        assert.equal(await oversizedTask(recipient,'read'),33*1024*1024);
+        await recipient.screenshot({path:path.join(evidence,'safety-reset-size-375.png')});
+        await oversizedTask(recipient,'remove');
+        assert.deepEqual(await read(recipient),beforeDelete);
+        async function deleteWithBackup(accept, fallback=false) {
             const [download] = await Promise.all([recipient.waitForEvent('download'), deletion.press('Enter')]);
             assert.match(download.suggestedFilename(), /^FocusTodo-pre-reset-backup-.*\.ftbackup$/);
             const file=fs.readFileSync(await download.path());
-            assert.equal(file[9],2,'Staged safety writer remains marker 2');
+            assert(recordFlags(file).every(flag=>flag===(fallback?0:2)));
+            const backup=await readV3Archive(file);
+            for(const table of ['Task','Subtask','Pomodoro'])assert.deepEqual(backup.indexedDB[table],beforeDelete.rows[table]);
+            for(const key of ['Portrait','WorkInterval','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.settingPresets','FocusTodo.forestState'])
+                assert.equal(backup.localStorage[key],beforeDelete.settings[key],key);
+            await confirm.waitFor();
+            if(fallback)await confirm.getByText(/Gzip is unavailable/).waitFor();
+            await recipient.screenshot({path:path.join(evidence,'safety-reset-'+(fallback?'fallback':'gzip')+'-375.png')});
             assert.deepEqual(await read(recipient).then(value=>value.rows.Task),beforeDelete.rows.Task);
             await confirm.locator(accept?'button.primary':'button:not(.primary)').click();
             await confirm.waitFor({state:'detached'});
@@ -254,14 +360,19 @@ async function read(page) {
         }
         await deleteWithBackup(false);
         assert.deepEqual(await read(recipient),beforeDelete);
-        const deletionBackup=await deleteWithBackup(true);
+        await recipient.evaluate(()=>{window.DecompressionStream=undefined});
+        const deletionBackup=await deleteWithBackup(true,true);
         await reset.waitFor({state:'detached'});
         await recipient.reload();await ready(recipient);
         assert.equal((await read(recipient)).rows.Task.length,0);
         await profile(recipient);
         await inspect(deletionBackup);
+        await recipient.evaluate(()=>{window.CompressionStream=undefined;window.DecompressionStream=undefined});
         const [preRestore]=await Promise.all([recipient.waitForEvent('download'),restore.click()]);
         assert.match(preRestore.suggestedFilename(),/^FocusTodo-pre-import-backup-.*\.ftbackup$/);
+        assert(recordFlags(fs.readFileSync(await preRestore.path())).every(flag=>flag===0));
+        await confirm.getByText(/Gzip is unavailable/).waitFor();
+        await recipient.screenshot({path:path.join(evidence,'safety-overwrite-fallback-375.png')});
         await confirm.locator('button.primary').click();
         await dialog.waitFor({state:'detached'});
         await recipient.reload();await ready(recipient);
@@ -269,11 +380,11 @@ async function read(page) {
         for(const table of ['Task','Subtask','Pomodoro'])assert.deepEqual(afterDeleteRestore.rows[table],beforeDelete.rows[table],table);
         for(const key of ['Portrait','WorkInterval','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.settingPresets','FocusTodo.forestState'])
             assert.equal(afterDeleteRestore.settings[key],beforeDelete.settings[key],key);
-        console.log('PASS production delete countdown, encoding and download failures, cancel, complete V3 safety file and restored reload');
+        console.log('PASS production marker 3 safety reset: gzip/plain, oversize, digest/download failure, cancel, confirmed reset and restored reload');
 
         assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
         assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
-        console.log('PASS production V3 download, isolated preview, cancellation, confirmed rollback and restore, byte-preserving reload');
+        console.log('PASS production marker 2 read/restore and marker 3 overwrite: gzip/plain safety backups, oversize, digest/download failure, cancel, rollback and byte-preserving reload');
         await forestBackupPreferences(browser, origin, url, { clock, profile });
         await v3ExportAcceptance(browser, origin, url, { clock, profile, read });
     } catch (error) {
