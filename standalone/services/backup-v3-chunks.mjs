@@ -119,7 +119,7 @@ async function streamBytes(bytes,Transform,limit,signal) {
 
 // Each chunk: type u8, flags u8, reserved u16, stored length u32,
 // decoded length u32, SHA-256(stored payload) 32 bytes, stored payload.
-export async function encodeChunked(payload,{tables,checksum,maxBytes,compress,compression,signal}) {
+export async function encodeChunked(payload,{prefix,tables,checksum,maxBytes,compress,compression,signal}) {
     let useGzip=false;
     if(compress&&typeof compression.CompressionStream==='function'){
         try {
@@ -164,7 +164,7 @@ export async function encodeChunked(payload,{tables,checksum,maxBytes,compress,c
         const header=new Uint8Array(chunkHeaderSize),view=new DataView(header.buffer);
         view.setUint8(0,type);view.setUint8(1,compressed?gzip:0);view.setUint32(4,data.length);view.setUint32(8,plain.length);
         storedSize+=header.length+data.length;
-        if(storedSize+10+32>maxBytes)fail('v3-size');
+        if(storedSize+prefix.length+32>maxBytes)fail('v3-size');
         signal?.throwIfAborted();
         header.set(await checksum(data),12);chunks.push(header,data);
     }
@@ -173,7 +173,11 @@ export async function encodeChunked(payload,{tables,checksum,maxBytes,compress,c
     await add(types.index,json(index));
     for(const bytes of resources)await add(types.resource,bytes);
     for(const [i,table] of tables.entries())await add(types.recordStart+i,json(payload.indexedDB[table]),useGzip);
-    return {bytes:concat(chunks),compressed:useGzip,fallback:compress&&!useGzip};
+    // SHA-256 requires the complete signed envelope. Copy each block directly
+    // into that one buffer, including the file header; do not first allocate a
+    // concatenated block body and then copy the entire body into a second array.
+    signal?.throwIfAborted();
+    return {signed:concat([prefix,...chunks]),compressed:useGzip,fallback:compress&&!useGzip};
 }
 
 export async function decodeChunked(bytes,{tables,checksum,maxBytes,allowed,compression,signal}) {

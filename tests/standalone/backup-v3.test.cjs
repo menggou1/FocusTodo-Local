@@ -319,3 +319,27 @@ test('both maintenance safety downloads use marker 3 without gzip and require a 
     assert.equal(h.app.business.getSnapshot().tasks.length,0);
     assert.equal(h.app.repository.maintenance,false);
 });
+
+test('marker 3 assembles a single complete signed envelope without a second full-size body buffer', async t => {
+    const h=await createApplication();t.after(h.dispose);
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const snapshot=await h.data.snapshotForInspection();
+    snapshot.indexedDB.Task.push({id:'copy-regression',projectId:'id-task-tasks',state:-1,name:'Synthetic',remark:'x'.repeat(2*1024*1024)});
+    const codec=createV3Backup({crypto:webcrypto,validate:h.data.validate});
+    const allocations=[],NativeArray=globalThis.Uint8Array;
+    // Track explicit JS-owned buffers; encoded record bytes and native Blob
+    // storage are separate, and this is not a GC/heap measurement.
+    globalThis.Uint8Array=new Proxy(NativeArray,{construct(target,args,newTarget){
+        const value=Reflect.construct(target,args,newTarget);
+        if(typeof args[0]==='number'&&value.byteLength>=1024*1024)allocations.push(value.byteLength);
+        return value;
+    }});
+    let result;
+    try{result=await codec.encodeChunked(snapshot,false)}
+    finally{globalThis.Uint8Array=NativeArray}
+    const bytes=Buffer.from(await result.file.arrayBuffer());
+    assert.deepEqual(allocations.filter(size=>size>=bytes.length-42&&size<=bytes.length),[bytes.length-32]);
+    assert.deepEqual(bytes.subarray(0,10),Buffer.from([70,84,66,65,67,75,85,80,3,3]));
+    assert.deepEqual(bytes.subarray(-32),createHash('sha256').update(bytes.subarray(0,-32)).digest());
+    assert.equal((await codec.open(result.file)).data.indexedDB.Task[0].remark,snapshot.indexedDB.Task[0].remark);
+});

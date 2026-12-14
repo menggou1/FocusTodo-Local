@@ -1,0 +1,156 @@
+/* Synthetic near-limit marker 3 export and actual restore. Allocation probe
+ * records explicit large typed-array and TextEncoder allocations in the real
+ * worker, not GC reachability, native Blob storage or whole-browser peak RSS. */
+const {assert,fs,path,root,evidence,launch,contextFor,readV3Archive}=require('./helpers.cjs');
+const {createAppServer}=require('../../scripts/app-server.cjs');
+const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const standalone=process.argv.includes('--standalone'),measureOnly=process.argv.includes('--measure-only');
+const label=standalone?'standalone':'formal',stage=process.env.FOCUS_NEAR_STAGE||'candidate';
+const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'';
+const clock=new Date('2026-12-14T00:00:00Z'),MiB=1024*1024,count=305,remarkLength=104000;
+const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
+function t(zh,en,cn){return zh?cn:en}
+const photo=(p,name)=>p.screenshot({path:path.join(evidence,stage+'-'+label+'-'+name+'.png'),animations:'disabled'});
+async function seed(p){
+    return p.evaluate(async({dbName,prefix,count,remarkLength})=>{
+        function image(width,height,seed){
+            const c=document.createElement('canvas');c.width=width;c.height=height;const ctx=c.getContext('2d'),data=ctx.createImageData(width,height);
+            for(let i=0;i<data.data.length;i+=4){for(let j=0;j<3;j++){seed=(1664525*seed+1013904223)>>>0;data.data[i+j]=seed>>>24}data.data[i+3]=255}
+            ctx.putImageData(data,0,0);return c.toDataURL();
+        }
+        const images={Portrait:image(64,64,12),'lexible-custom-themes':JSON.stringify({custom_fixture:{
+            dataUrl:image(320,180,4),thumbnail:image(80,45,5),originalDataUrl:image(640,360,6)
+        }})};
+        for(const [key,value]of Object.entries(images))localStorage.setItem(prefix+key,value);
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction(['Task','Pomodoro'],'readwrite'),tasks=tx.objectStore('Task');
+            for(let i=0;i<count;i++)tasks.put({id:'near-'+String(i).padStart(3,'0'),name:'Synthetic '+i+' 中文',projectId:'id-task-tasks',state:-1,remark:'x'.repeat(remarkLength-8)+'尾部'+String(i).padStart(6,'0')});
+            tx.objectStore('Pomodoro').put({id:'near-focus',taskId:'',subtaskId:'',state:0,creationDate:Date.now()-86400000,endDate:Date.now()-86400000,interval:60,pomodoroInterval:60,isManual:true,objType:'POMODORO',sync:0,emergencyHistory:true});
+            tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+        });db.close();
+        return images;
+    },{dbName,prefix,count,remarkLength});
+}
+async function fingerprint(p,full=false){
+    return p.evaluate(async({dbName,prefix,full})=>{
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        const tables=full?[...db.objectStoreNames]:['Task','Pomodoro'],tx=db.transaction(tables,'readonly');
+        const rows=await Promise.all(tables.map(table=>new Promise((resolve,reject)=>{const r=tx.objectStore(table).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})));db.close();
+        const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+        return {rows:await Promise.all(rows.map(r=>hash(JSON.stringify(r)))),counts:rows.map(r=>r.length),
+            images:await Promise.all(['Portrait','lexible-custom-themes'].map(k=>hash(localStorage.getItem(prefix+k)||''))),
+            ...(full?{storage:await hash(JSON.stringify(Object.entries(localStorage).sort(([a],[b])=>a.localeCompare(b))))}:{})};
+    },{dbName,prefix,full});
+}
+const workerProbe=`
+const nearAlloc=[],nearPhases=[],nearStart=performance.now();
+let nearPhase='start';
+const NearArray=Uint8Array, nearEncode=TextEncoder.prototype.encode, nearPost=self.postMessage;
+globalThis.Uint8Array=new Proxy(NearArray,{construct(target,args,newTarget){
+    const value=Reflect.construct(target,args,newTarget);
+    if(typeof args[0]==='number'&&value.byteLength>=1048576)nearAlloc.push({kind:'array',size:value.byteLength,phase:nearPhase});
+    return value;
+}});
+TextEncoder.prototype.encode=function(...args){
+    const result=nearEncode.apply(this,args);
+    if(result.byteLength>=1048576)nearAlloc.push({kind:'utf8',size:result.byteLength,phase:nearPhase});
+    return result;
+};
+self.postMessage=function(message,...args){
+    if(message?.type==='phase'){nearPhase=message.phase;nearPhases.push([nearPhase,performance.now()-nearStart])}
+    if(message?.type==='exported')message.nearMetrics={allocations:nearAlloc,phases:nearPhases,workerMs:performance.now()-nearStart};
+    return nearPost.call(this,message,...args)
+};
+`;
+async function instrument(h){
+    await h.context.route(/v3-inspection\.worker-.*\.js(?:\?.*)?$/,async route=>{
+        const response=await route.fetch();await route.fulfill({response,body:workerProbe+'\n'+await response.text()});
+    });
+    await h.page.evaluate(()=>{
+        window.nearJobs=[];window.nearHold=false;window.nearHeld=[];
+        const post=Worker.prototype.postMessage,desc=Object.getOwnPropertyDescriptor(Worker.prototype,'onmessage'),active=new WeakMap();
+        Worker.prototype.postMessage=function(message,...args){if(message?.type==='export'){const job={started:performance.now()};active.set(this,job);window.nearJobs.push(job)}return post.call(this,message,...args)};
+        Object.defineProperty(Worker.prototype,'onmessage',{configurable:true,get:desc.get,set(handler){desc.set.call(this,event=>{
+            const job=active.get(this);if(job&&event.data.type==='exported'){
+                job.metrics=event.data.nearMetrics;if(window.nearHold){window.nearHeld.push(()=>handler.call(this,event));return}
+            }
+            handler.call(this,event)
+        })}});
+    });
+}
+(async()=>{
+ fs.mkdirSync(evidence,{recursive:true});
+ const server=standalone?createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({basePath:'/FocusTodo-Local/'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
+ const zh=standalone,tr=(en,cn)=>t(zh,en,cn);
+ const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
+ const target=await contextFor(browser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
+ try{
+    const p=source.page,q=target.page;await ready(p,url);const images=await seed(p);await profile(p);
+    const before=await fingerprint(p),fullBefore=measureOnly?null:await fingerprint(p,true);await instrument(source);
+    const title=tr('Download full V3 backup','下载完整 V3 备份'),dialog=p.getByRole('dialog',{name:title});
+    await p.getByRole('button',{name:title,exact:true}).click();
+    const submit=dialog.getByRole('button',{name:tr('Download backup','下载备份'),exact:true}),check=dialog.getByRole('checkbox',{name:tr('Compress records (smaller file)','压缩记录（文件更小）')});
+    const status=dialog.getByRole('status'),metrics=[],files={};
+    let downloads=0;p.on('download',()=>downloads++);
+    if(!measureOnly){
+        await p.evaluate(()=>{window.nearHold=true});
+        await submit.click();await p.waitForFunction(()=>window.nearHeld.length===1,{},{timeout:60000});
+        await dialog.getByRole('button',{name:tr('Cancel','取消'),exact:true}).click();
+        await status.getByText(tr(/Backup generation cancelled/,/已取消生成备份/)).waitFor();
+        await p.evaluate(()=>{window.nearHeld.shift()();window.nearHold=false});assert.equal(downloads,0);
+        await p.evaluate(()=>{const old=URL.createObjectURL;URL.createObjectURL=function(blob){if(blob.type==='application/octet-stream'){URL.createObjectURL=old;throw Error('Synthetic download launch failure')}return old.call(this,blob)}});
+        await submit.click();await dialog.getByRole('alert').getByText(tr(/could not be completed/,/操作未完成/)).waitFor({timeout:60000});
+        assert.equal(downloads,0);assert.deepEqual(await fingerprint(p,true),fullBefore);
+    }
+    for(const compression of [false,true]){
+        await check.setChecked(compression);
+        const start=performance.now();
+        const [download]=await Promise.all([p.waitForEvent('download',{timeout:60000}),submit.click()]);
+        const bytes=fs.readFileSync(await download.path()),ms=performance.now()-start;
+        const job=await p.evaluate(()=>window.nearJobs.at(-1).metrics);assert(job,'real worker allocation probe');
+        assert.equal(bytes[9],3);
+        const fullAllocations=job.allocations.filter(a=>a.kind==='array'&&a.size>=bytes.length-42&&a.size<=bytes.length);
+        if(stage!=='baseline')assert.deepEqual(fullAllocations.map(a=>a.size),[bytes.length-32],'one signed-envelope allocation, no full block-body intermediate');
+        if(!compression)assert(bytes.length>=30*MiB&&bytes.length<32*MiB,'legal near-limit stored file '+bytes.length);
+        const flags=[];for(let offset=10;offset<bytes.length-32;offset+=44+bytes.readUInt32BE(offset+4)){if(bytes[offset]>=16)flags.push(bytes[offset+1])}
+        assert.equal(flags.length,9);assert(flags.every(f=>f===(compression?2:0)));
+        const payload=await readV3Archive(bytes);
+        assert.equal(payload.indexedDB.Task.length,count);assert.equal(payload.indexedDB.Pomodoro.length,1);
+        assert.deepEqual(payload.indexedDB.Task.map(row=>row.remark),Array.from({length:count},(_,i)=>'x'.repeat(remarkLength-8)+'尾部'+String(i).padStart(6,'0')));
+        for(const [key,value]of Object.entries(images))assert.equal(payload.localStorage[key],value,'original image bytes '+key);
+        const logicalBytes=Buffer.byteLength(JSON.stringify(payload))+42;assert(logicalBytes>=30*MiB&&logicalBytes<=32*MiB);
+        metrics.push({compression,fileBytes:bytes.length,logicalBytes,elapsedMs:Math.round(ms),...job});
+        files[compression?'gzip':'plain']=bytes;
+        await status.getByText(tr(/Download started. Confirm the file was saved/,/已发起下载，请在浏览器中确认文件已保存/)).waitFor();
+        await photo(p,compression?'gzip':'plain');
+    }
+    if(measureOnly)assert.deepEqual(await fingerprint(p),before);else assert.deepEqual(await fingerprint(p,true),fullBefore);assert.equal(downloads,2);
+    fs.writeFileSync(path.join(evidence,stage+'-'+label+'-near-metrics.json'),JSON.stringify(metrics,null,2));
+    console.log(label,stage,JSON.stringify(metrics));
+    if(!measureOnly){
+        await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
+        const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
+        async function preview(bytes){
+            await q.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+            await inspect.locator('input[type=file]').setInputFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
+            await inspect.getByRole('button',{name:'Inspect file',exact:true}).click();
+            await inspect.getByRole('region',{name:'Backup summary'}).waitFor({timeout:60000});
+        }
+        await preview(standalone?files.plain:files.gzip);await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
+        assert.deepEqual(await fingerprint(q,true),untouched);
+        await preview(standalone?files.gzip:files.plain);await photo(q,'preview');
+        const safety=q.waitForEvent('download',{timeout:60000});
+        await inspect.getByRole('button',{name:'Replace data and restore V3',exact:true}).click();await safety;
+        const confirm=q.locator('.legacy-task-delete');await confirm.locator('button.primary').click();
+        await inspect.waitFor({state:'hidden',timeout:60000});await q.reload();await q.getByTestId('app-shell').waitFor({timeout:60000});
+        const after=await fingerprint(q);assert.deepEqual(after,before);await photo(q,'restored');
+    }
+    assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
+    console.log('PASS '+label+' '+stage+' near-limit legal image/record V3, two compression modes'+(measureOnly?' measurement-only run':', cancelled/failed download and retry, preview cancel, safety restore and refresh'));
+ }catch(e){await photo(source.page,'failure').catch(()=>{});await photo(target.page,'target-failure').catch(()=>{});throw e}
+ finally{await source.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
+})().catch(e=>{console.error(e.stack);process.exitCode=1});
