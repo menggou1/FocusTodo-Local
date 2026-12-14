@@ -390,3 +390,7 @@
 /* Batch review includes long task names and explanatory status text, not just numeric cells. */
 .task-trash-permanent-batch .legacy-backup-analysis th{width:44%;overflow-wrap:anywhere}
 .task-trash-permanent-batch .legacy-backup-analysis td:last-child{width:56%;white-space:normal;overflow-wrap:anywhere}
+
+/* Small emergency setting previews can wrap their from/to values on narrow screens. */
+.emergency-settings-dialog .legacy-backup-analysis th{width:42%;overflow-wrap:anywhere}
+.emergency-settings-dialog .legacy-backup-analysis td:last-child{width:58%;white-space:normal;overflow-wrap:anywhere}

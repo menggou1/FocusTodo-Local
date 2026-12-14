@@ -7,6 +7,7 @@ import {presetJournalKey} from './preset-journal.mjs';
 import {ServiceError} from './errors.mjs';
 import {createEmergencyListService} from './emergency-list.mjs';
 import {createEmergencyFocusService} from './emergency-focus.mjs';
+import {createEmergencySettingsService} from './emergency-settings.mjs';
 
 const allStores=[...backupBaseTables,'TimerSession','LocalMeta'];
 const fail=code=>new ServiceError(code,code);
@@ -129,7 +130,10 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
         const list=createEmergencyListService({data,crypto,now}),focus=createEmergencyFocusService({data,crypto,now});
         return {list,focus};
     }
+    const settings=createEmergencySettingsService({crypto,now,readSource:(signal,capture)=>
+        read(signal,(_tx,done)=>done(capture(key=>storage.getItem(storagePrefix+key))))});
     return Object.freeze({
+        settings,
         discover:signal=>read(signal,(tx,done,failTx)=>{
             const req=tx.objectStore('Project').index('parentId').openCursor('');
             const projects=[];let scanned=0;

@@ -5,6 +5,7 @@ import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
 import { createEmergencyFocusService } from './emergency-focus.mjs';
 import { createEmergencyListService } from './emergency-list.mjs';
+import { createEmergencySettingsService } from './emergency-settings.mjs';
 import { createV3Backup, unrecognizedBackupSetting, v3Version } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { prepareLegacyRecovery } from './legacy-recovery.mjs';
@@ -297,6 +298,9 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return timer.command({ type: timer.getSnapshot()?.taskId === taskId && timer.getSnapshot()?.subtaskId === subtaskId ? 'start' : 'switchTask', taskId, subtaskId, mode,
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
+        emergencySettings:createEmergencySettingsService({crypto:backupCrypto,now,storage,journal:presetJournal,
+            protect:body=>data.themeStorageOperation(body,{inspect:true,resourcePreparation:true}),
+            onApplied:()=>{try{settings.refresh();data.changed('settings')}catch(error){report(error)}}}),
         emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
         emergencyFocus: createEmergencyFocusService({data,crypto:backupCrypto,now,keyRange}),
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,

@@ -2,6 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DialogTile} from '../features/workspace/Dialog';
 import {EmergencyBatchPanel,emergencyExportLabel,emergencyFocusExportLabel} from '../features/workspace/EmergencyListDialog';
+import {EmergencySettingsPanel,emergencySettingsExportLabel} from '../features/workspace/EmergencySettingsDialog';
 import {createEmergencyReader} from '../services/emergency-reader.mjs';
 import {storageClientVersion} from '../services/storage-version.mjs';
 import {dataDatabaseName,dataStoragePrefix} from '../services/scoped-storage.mjs';
@@ -25,7 +26,7 @@ function explanation(error:unknown){
 function Rescue(){
   const reader=useRef<ReturnType<typeof createEmergencyReader>|null>(null), job=useRef<AbortController|null>(null);
   const [status,setStatus]=useState<'checking'|'ready'|'stopped'>('checking'),[error,setError]=useState('');
-  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|null>(null);
+  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'settings'|null>(null);
   const choices=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{boot.finishRescue()},[]);
   async function check(){
@@ -52,7 +53,7 @@ function Rescue(){
     return()=>document.removeEventListener('keydown',escape);
   },[kind]);
   return <main className="rescue-startup" data-testid="startup-rescue">
-    {kind&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
+    {kind==='settings'&&reader.current?<EmergencySettingsPanel source={reader.current.settings} locale={locale} close={()=>setKind(null)}/>:kind&&kind!=='settings'&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
       close={()=>setKind(null)} listAccess={reader.current.list} focusAccess={reader.current.focus}
       locale={locale} text={{cancel:t('取消','Cancel'),close:t('关闭','Close')}}/>:
     <section className="workspace-dialog legacy-backup-dialog v3-backup-dialog rescue-card" aria-labelledby="rescue-heading">
@@ -63,10 +64,11 @@ function Rescue(){
         {status==='checking'&&<p role="status">{t('正在只读检查资料库…','Checking the library read-only…')}</p>}
         {status==='ready'&&<><p role="status">{t('已核实兼容的资料库；每次导出都会重新核验。','Compatible library verified; each export checks it again.')}</p>
           {limited&&<p role="alert">{t('清单发现达到上限（扫描500条或100个候选）；只显示已发现的清单。不是全库清单。','List discovery reached its limit (500 scanned or 100 candidates). Only discovered lists are shown; this is not a complete inventory.')}</p>}
-          {!projects.length&&<p>{t('未发现符合条件的清单；仍可尝试专注历史。','No eligible lists found; focus history can still be attempted.')}</p>}
+          {!projects.length&&<p>{t('未发现符合条件的清单；仍可尝试专注历史和基础计时设置。','No eligible lists found; focus history and timer defaults can still be attempted.')}</p>}
           <div className="rescue-choices">
             <button ref={choices} type="button" disabled={!projects.length} onClick={()=>setKind('list')}>{t(...emergencyExportLabel)}</button>
             <button type="button" onClick={()=>setKind('focus')}>{t(...emergencyFocusExportLabel)}</button>
+            <button type="button" onClick={()=>setKind('settings')}>{t(...emergencySettingsExportLabel)}</button>
           </div></>}
         {status==='stopped'&&<p role="alert" className="legacy-backup-error">{error}</p>}
       </div>
