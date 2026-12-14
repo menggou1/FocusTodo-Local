@@ -736,8 +736,8 @@ async function deletionInspection(browser,origin,url,locale,colorScheme,width){
         await count(t('Group subtasks','组内子任务'),1);
         await count(t('Linked focus records','关联专注记录'),0);
         await count(t('Linked schedules','关联日程'),0);
-        assert(await dialog.getByText(t('Read-only check. Permanent deletion is unavailable.','此处仅供查看，暂不能永久删除。'),{exact:true}).isVisible());
-        assert.deepEqual(await dialog.locator('form > footer button').allTextContents(),[t('Close','关闭')]);
+        assert(await dialog.getByText(t('No linked focus or unclaimed legacy task rewards will be removed. The forest balance, history and settlement markers are unchanged.','未删除关联专注记录或未领取旧任务奖励。森林余额、历史和结算标记不变。'),{exact:true}).isVisible());
+        assert.deepEqual(await dialog.locator('form > footer button').allTextContents(),[t('Close','关闭'),t('Permanently delete…','永久删除…')]);
         assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.getBoundingClientRect().right<=innerWidth));
         await page.screenshot({path:path.join(evidence,'trash-deletion-inspection-'+colorScheme+'-'+width+'.png')});
         await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'});

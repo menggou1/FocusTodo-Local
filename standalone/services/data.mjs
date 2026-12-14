@@ -1,5 +1,5 @@
 import { checkProtocol, checkStoredVersion, protocolKey, readVersionRecords, siteVersionKey, versionError, versionRecord } from './storage-version.mjs';
-import { trashProjectId, trashProjectType } from '../domain/task-trash.mjs';
+import { trashProjectId, trashProjectType, isPermanentTrashMarker } from '../domain/task-trash.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { preferenceDefinitions } from './preferences.mjs';
@@ -693,12 +693,12 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     function writeOutsideTrash(tx, record, write, fail) {
         const references = [['Task','taskId','trash'],['Subtask','subtaskId','trashGroup']]
             .filter(([,key])=>typeof record[key]==='string'&&record[key]);
-        if (record.state===-1 || !references.length) { write(); return; }
+        if (!references.length) { write(); return; }
         let pending=references.length;
         for (const [table,key,marker] of references) {
             const request=tx.objectStore(table).get(record[key]);
             request.onsuccess=()=>{
-                if (request.result && Object.hasOwn(request.result,marker)) {
+                if (request.result && Object.hasOwn(request.result,marker) && (record.state!==-1||isPermanentTrashMarker(request.result[marker]))) {
                     fail(new ServiceError('trash-unavailable','Cannot add a reference to a task in Trash'));
                 } else if (!--pending) write();
             };
@@ -749,6 +749,33 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             onCommit();
             return result;
         });
+    }
+    // A permanent task erasure is narrower than ordinary business writes:
+    // version/maintenance and the read-only ledger review must be held together.
+    async function writePermanentTrash(stores,body){
+        let committed=false,result;
+        try{
+            await exclusive(()=>maintenanceLock(async lease=>{
+                if(maintenance||invalidated)throw new ServiceError('conflict','Data maintenance is pending');
+                const db=await open();
+                result=await transaction(db,[...new Set([...stores,'LocalMeta'])],'readwrite',(tx,done,fail)=>{
+                    const meta=tx.objectStore('LocalMeta'),maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
+                    readVersionRecords(meta,(protocol,site)=>{
+                        try{
+                            lease.assert();
+                            if(!storageVersion||!versionPublished||[protocol,site].some(row=>
+                                row?.appVersion!==storageVersion||row.schemaVersion!==DB_VERSION)||
+                                maintenance.result!==undefined||journal.result!==undefined||
+                                localStorage.getItem('FocusTodo.themeJournal')!==null||localStorage.getItem(presetJournalKey)!==null)
+                                throw new ServiceError('conflict','Current protected data version or maintenance state changed');
+                            body(tx,value=>{lease.assert();done(value)},fail);
+                        }catch(error){fail(error)}
+                    });
+                });
+                committed=true;
+            }));
+        }catch(error){if(!committed)throw error}
+        calendarChanged();return result;
     }
     function createCalendarTask(input) {
         const name = String(input.name || '').trim(), count = Number(input.count), interval = Number(input.interval);
@@ -880,7 +907,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         changed(type) { emit(type + '-changed'); broadcast(type); },
         // Only domain services receive this repository capability. All writes
         // include the maintenance/journal check in their committing transaction.
-        read: initialized(read), write: initialized(calendarWrite),
+        read: initialized(read), write: initialized(calendarWrite), writePermanentTrash: initialized(writePermanentTrash),
         timerAction: initialized(timerAction), session: initialized(session),
         replace: initialized(replace), reset: initialized(reset), defaultBackup, putPomodoro: initialized(putPomodoro),
         createCalendarTask: initialized(createCalendarTask), putSchedule: initialized(putSchedule),

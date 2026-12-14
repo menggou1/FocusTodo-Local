@@ -74,6 +74,9 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         (has(meta, 'dbVersion') && !integer(Number(meta.dbVersion), 0, 3)) ||
         (has(meta, 'scope') && !['full', 'without-wallpapers'].includes(meta.scope))) fail('format');
 
+    if((Array.isArray(indexedDB.Task)&&indexedDB.Task.some(row=>row?.trash?.version===2))||
+        (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2)))
+        throw new Error(translate('永久删除标记需要完整 V3 备份。','Permanent deletion markers require a complete V3 backup.'));
     const knownTables = Object.keys(indexedDB).filter(key => tables.includes(key));
     if (!knownTables.length && !(meta.app === 'FocusTodo' && [1, 2].includes(meta.exportVersion))) fail('format');
     const repairs = { defaulted: 0, linked: 0, removedInvalid: 0, missingTables: [], omitted: {}, ignoredSettings: 0,

@@ -1,4 +1,4 @@
-import { activeTaskTags, inspectTrashGroups, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
+import { activeTaskTags, inspectTrashGroups, permanentTaskFence, permanentChildFence, permanentTrashMarker, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { immutable, invariant, sameValue, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
 import { aggregateRecords, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
@@ -109,7 +109,52 @@ function trashDeletionInspection(values, id) {
     };
 }
 
-export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {} }) {
+const ordinaryTaskFields=new Set(['id','objType','creationDate','name','state','estimatePomoNum','actualPomoNum','pomodoroInterval',
+    'projectId','deadline','isFinished','finishedDate','reminderDate','rCycle','rFirstDeadline','rUnit','rValue','rId','rStartDate',
+    'rEndDate','reminders','remark','order','hasSubtask','isExpanded','priority','tags','sync','trash']);
+const ordinaryChildFields=new Set(['id','objType','creationDate','name','state','estimatedPomoNum','taskId','isFinished','finishedDate','order','sync','trashGroup']);
+function knownBody(row,fields,marker){
+    return typeof row.id==='string'&&row.id.length>0&&row.id.length<=160&&Object.entries(row).every(([key,value])=>
+        fields.has(key)&&(key===marker||value==null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value)));
+}
+function pendingPurgeReward(readLedger,ids,recordIds){
+    try{
+        const raw=readLedger?.();
+        if(typeof raw!=='string'||raw.length>4*1024*1024)return null;
+        const ledger=JSON.parse(raw);
+        // Current v2 never allocates new legacy task rewards. Do not initiate
+        // ledger migration or a cross-store update from a task deletion.
+        if(ledger?.version!==2||!ledger.fields||!Array.isArray(ledger.pending)||ledger.pending.length>10000||
+            !ledger.focus||typeof ledger.focus!=='object'||Array.isArray(ledger.focus))return null;
+        if(ledger.pending.some(row=>!row||![0,1,2,3].includes(row.itemType)||typeof row.id!=='string'||
+            !Number.isSafeInteger(row.powerValue)||row.powerValue<0))return null;
+        if([...ids].some(id=>!recordIds.has(id)&&Object.hasOwn(ledger.focus,'id:'+id)))return null;
+        const matching=ledger.pending.filter(row=>row.itemType===1&&ids.has(row.id)||
+            row.itemType===0&&(recordIds.has(row.id)||ids.has(row.id)));
+        const grams=matching.reduce((sum,row)=>sum+row.powerValue,0);
+        return Number.isSafeInteger(grams)?{count:matching.length,grams}:null;
+    }catch{return null}
+}
+function permanentDeletionReview(values,id,readLedger){
+    const summary=trashDeletionInspection(values,id);
+    const task=values.tasks.find(row=>row.id===id),children=values.subtasks.filter(row=>row.taskId===id);
+    const ids=new Set([id,...children.map(row=>row.id),...task.trash.children]);
+    const linked=row=>ids.has(row.taskId)||ids.has(row.subtaskId);
+    const records=values.records.filter(linked),schedules=values.schedules.filter(linked),sessions=values.sessions.filter(linked);
+    summary.focus=records.length;summary.schedules=schedules.length;summary.timers=sessions.length;
+    const rewards=pendingPurgeReward(readLedger,ids,new Set(records.map(row=>row.id)));
+    const projects=values.projects.filter(row=>row.id===task.projectId||taskTagIds(task).includes(row.id));
+    const reason=summary.groupChildren===null||summary.olderChildren||summary.focus||summary.schedules||summary.timers||summary.repeating
+        ?'relations':taskTagIds(task).length||Number(task.actualPomoNum||0)||Number(task.finishedDate||0)||
+        task.objType!=='TASK'||typeof task.name!=='string'||!task.name.trim()||task.isFinished!==false||task.actualPomoNum!==0||task.finishedDate!==0||
+        !knownBody(task,ordinaryTaskFields,'trash')||children.some(row=>!knownBody(row,ordinaryChildFields,'trashGroup')||row.objType!=='SUBTASK'||
+            typeof row.name!=='string'||!row.name.trim()||row.isFinished!==false||row.finishedDate!==0)||
+        values.tasks.some(row=>row.id!==id&&ids.has(row.rId))?'unsupported':
+        rewards===null?'unverified-rewards':rewards.count?'pending-rewards':null;
+    return {summary,task,children,projects,records,schedules,sessions,rewards,reason};
+}
+
+export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {}, readPurgeLedger }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
     const reportCache = new Map();
@@ -143,7 +188,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
-        const result = await data.write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
+        const write=request.type==='confirmPermanentTaskDeletion'?data.writePermanentTrash:data.write;
+        const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
             const update = (table, row, changes) => put(table, { ...row, ...changes, id: row.id, sync: 0 });
@@ -275,6 +321,19 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row);
                 return removeTask(row);
             }
+            case 'confirmPermanentTaskDeletion': {
+                const review=permanentDeletionReview(values,input.id,readPurgeLedger);
+                invariant(sameValue(review,input.review),'Task, related data or reward state changed; review permanent deletion again','conflict');
+                invariant(!review.reason,'Permanent deletion is unavailable for this group','trash-unavailable');
+                for(const child of review.children){
+                    const fence={id:child.id,state:-1,taskId:review.task.id,trashGroup:permanentTrashMarker()};
+                    invariant(permanentChildFence(fence),'Invalid permanent subtask fence');
+                    put('Subtask',fence);
+                }
+                const fence={id:review.task.id,state:-1,trash:permanentTrashMarker()};
+                invariant(permanentTaskFence(fence),'Invalid permanent task fence');
+                return put('Task',fence);
+            }
             case 'restoreTask': {
                 const task = values.tasks.find(row => row.id === input.id && row.state === -1);
                 invariant(task && validTrashMarker(task.trash), 'No verified deletion group', 'conflict');
@@ -353,6 +412,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 const changes = input.type === 'toggleSubtask' ? { isFinished: !row.isFinished, finishedDate: row.isFinished ? 0 : now() }
                     : input.type === 'removeSubtask' ? { state: -1 } : input.changes || {};
                 if ('name' in changes) title(changes);
+                if(Object.hasOwn(changes,'taskId'))find('tasks',changes.taskId);
                 if (input.type === 'removeSubtask' || changes.isFinished === true) detach(session => session.subtaskId === row.id);
                 return update('Subtask', row, changes);
             }
@@ -403,6 +463,16 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         async inspectTrashDeletion(id) {
             return immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>trashDeletionInspection(values,id))));
         },
+        async preparePermanentDeletion(id) {
+            const review=immutable(await data.themeStorageOperation(async guard=>{
+                const result=await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>permanentDeletionReview(values,id,readPurgeLedger)));
+                guard();return result;
+            },{inspect:true,resourcePreparation:true}));
+            const original=review.projects.find(row=>row.id===review.task.projectId);
+            return Object.freeze({...review.summary,originalList:original??null,reason:review.reason,
+                pendingSunlight:review.rewards?.grams??null,
+                ...(!review.reason?{confirm:()=>command({type:'confirmPermanentTaskDeletion',id,review})}:{})});
+        },
         async prepareTrashRestore(selection) {
             invariant(selection.length && new Set(selection).size === selection.length &&
                 selection.every(id => typeof id === 'string' && id), 'Invalid restore selection');
@@ -444,7 +514,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         },
         tasksInView(view, finished = false) {
             const snapshot = state.getSnapshot();
-            if (view.type === trashProjectType) return snapshot.tasks.filter(row => row.state === -1).sort((a,b)=>
+            if (view.type === trashProjectType) return snapshot.tasks.filter(row => row.state === -1&&!permanentTaskFence(row)).sort((a,b)=>
                 (b.trash?.deletedAt ?? 0)-(a.trash?.deletedAt ?? 0)||a.id.localeCompare(b.id));
             // Folders aggregate their visible direct lists in the legacy workspace.
             const folderLists = view.type === 2000 ? new Set(folderProjects(snapshot.projects, view.id).map(project => project.id)) : undefined;
