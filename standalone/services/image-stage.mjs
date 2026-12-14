@@ -58,10 +58,22 @@ async function openStage(indexedDB, name, signal, create) {
     });
 }
 
+// A saved manifest is never trusted as readiness. Compare its exact bounded
+// structure to the newly computed plan without serializing arbitrary old data.
+function samePlan(a,b){
+    const row=(value,expected)=>value&&typeof value==='object'&&!Array.isArray(value)&&
+        Object.keys(value).length===Object.keys(expected).length&&Object.keys(expected).every(key=>value[key]===expected[key]);
+    if(!a||typeof a!=='object'||Array.isArray(a)||Object.keys(a).length!==Object.keys(b).length)return false;
+    return Object.entries(b).every(([key,value])=>Array.isArray(value)?
+        Array.isArray(a[key])&&a[key].length===value.length&&value.every((expected,i)=>row(a[key][i],expected)):
+        a[key]===value);
+}
+
 async function sameCopy(existing, expected, contents, signal) {
     if (existing?.version !== 1 || existing.activeTheme !== expected.activeTheme ||
         !Array.isArray(existing.refs) || existing.refs.length !== expected.refs.length ||
         !Array.isArray(existing.resources) || existing.resources.length !== expected.resources.length) return false;
+    if (Object.hasOwn(expected,'importPlan') && !samePlan(existing.importPlan,expected.importPlan)) return false;
     if (!expected.refs.every((ref, i) => Object.keys(ref).every(key => ref[key] === existing.refs[i]?.[key]))) return false;
     const rows = new Map(existing.resources.map(row => [row?.digest, row?.blob]));
     for (const [digest, bytes] of contents) {
@@ -201,34 +213,33 @@ function clearVerified(db, signal) {
     });
 }
 
-export function createImageStage({indexedDB, name, crypto, protectSource, capture, scan}) {
-    async function coordinated(signal, work) {
+export function createImageStage({indexedDB, name, crypto, protectSource, protectImport, resourceVersion, capture, scan}) {
+    async function coordinated(signal, work, protect=protectSource) {
         const budget = AbortSignal.any([signal, AbortSignal.timeout(transactionLimit)]);
         let entered = false;
         try {
-            return await untilAbort(protectSource(async () => {
+            return await untilAbort(protect(async (guard=()=>{}) => {
                 entered = true;
                 budget.throwIfAborted();
-                return work(budget);
+                return work(budget,guard);
             }), budget);
         } catch (error) {
+            if (signal.aborted) throw signal.reason;
+            if(error.code==='resource-version'||error.code==='incompatible-client')throw stageError('resource-version');
             if (!entered || error.name === 'TimeoutError') throw stageError('locked');
             if (error.name === 'QuotaExceededError') throw stageError('quota');
             throw error;
         }
     }
     const readGeneration = (db, signal) => untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(generationKey)), signal);
-    async function prepare(signal) {
-        if (!crypto?.subtle) throw stageError('unavailable');
-        signal.throwIfAborted();
-        let source;
-        try { source = capture(); } catch { throw stageError('source-changed'); }
-        const previous = await openStage(indexedDB, name, signal, false);
-        let generation = 0;
-        if (previous) {
-            try { generation = (await readGeneration(previous, signal)) ?? 0; }
-            finally { previous.close(); }
-        }
+    function captureSource(){
+        try{return capture()}catch{throw stageError('source-changed')}
+    }
+    function checkSource(source){
+        const current=captureSource();
+        if(Object.keys(source).some(key=>source[key]!==current[key]))throw stageError('source-changed');
+    }
+    async function collect(source,signal){
         const contents = new Map(), refs = [];
         const inventory = await scan(source, signal, async ({kind, themeId, bytes, mime}) => {
             if (themeId?.length > 256) return;
@@ -249,21 +260,30 @@ export function createImageStage({indexedDB, name, crypto, protectSource, captur
             skipped, excluded: inventory.excludedEntries + inventory.unscannedEntries + Number(inventory.cachedBing),
             libraryUnknown: inventory.libraryState !== 'readable', missingActive: inventory.activeState === 'missing',
         };
-        function checkSource() {
-            let latest;
-            try { latest = capture(); } catch { throw stageError('source-changed'); }
-            if (Object.keys(source).some(key => source[key] !== latest[key])) throw stageError('source-changed');
+        return {refs,contents,activeTheme,preview,inventory};
+    }
+    async function prepare(signal) {
+        if (!crypto?.subtle) throw stageError('unavailable');
+        signal.throwIfAborted();
+        const source=captureSource();
+        const previous=await openStage(indexedDB,name,signal,false);
+        let generation=0;
+        if(previous){
+            try{generation=(await readGeneration(previous,signal))??0}
+            finally{previous.close()}
         }
+        const {refs,contents,activeTheme,preview}=await collect(source,signal);
+        const assertSource=()=>checkSource(source);
         return {preview, async commit(signal, available) {
             if (!refs.length) throw stageError('empty');
             signal.throwIfAborted();
-            checkSource();
+            assertSource();
             if (available !== null && available < preview.reserve) throw stageError('quota');
             return coordinated(signal, async budget => {
                 const db = await openStage(indexedDB, name, budget, true);
                 try {
                     if (((await readGeneration(db, budget)) ?? 0) !== generation) throw stageError('cleared');
-                    checkSource();
+                    assertSource();
                     const expected = {
                         version: 1, activeTheme, refs,
                         resources: [...contents].map(([digest, bytes]) => ({digest, blob:new Blob([bytes])})),
@@ -271,15 +291,103 @@ export function createImageStage({indexedDB, name, crypto, protectSource, captur
                     const reading = db.transaction(storeName);
                     const old = await untilAbort(requestResult(reading.objectStore(storeName).get(copyKey)), budget);
                     if (await sameCopy(old, expected, contents, budget)) {
-                        checkSource();
+                        assertSource();
                         return 'reused';
                     }
                     budget.throwIfAborted();
-                    checkSource();
-                    await replaceVerified(db, expected, contents, checkSource, budget);
+                    assertSource();
+                    await replaceVerified(db, expected, contents, assertSource, budget);
                     return 'created';
                 } finally { db.close(); }
             });
+        }};
+    }
+    // Preparation is metadata inside the existing verified trial snapshot.
+    // It never changes the authoritative settings, database schema or reader.
+    async function existingStage(signal){
+        if(typeof indexedDB.databases!=='function')throw stageError('unavailable');
+        const listing=await untilAbort(indexedDB.databases(),signal);
+        const row=listing.find(db=>db.name===name);
+        if(!row)return null;
+        if(row.version!==1)throw stageError('verification');
+        const db=await openStage(indexedDB,name,signal,false);
+        if(db&&(db.version!==1||db.objectStoreNames.length!==1||!db.objectStoreNames.contains(storeName))){
+            db.close();throw stageError('verification');
+        }
+        return db;
+    }
+    async function prepareImport(signal){
+        if(!crypto?.subtle)throw stageError('unavailable');
+        if(!resourceVersion?.clientVersion||!protectImport)throw stageError('resource-version');
+        const coordinatedImport=work=>coordinated(signal,work,protectImport);
+        const source=await coordinatedImport(async (budget,guard)=>{budget.throwIfAborted();guard();return captureSource()});
+        const {refs,contents,activeTheme,preview,inventory}=await collect(source,signal);
+        const resources=[...contents].map(([digest,bytes])=>{
+            const related=refs.filter(ref=>ref.digest===digest);
+            if(related.some(ref=>ref.mime!==related[0].mime))throw stageError('verification');
+            return {id:'sha256:'+digest,digest,mime:related[0].mime,bytes:bytes.length};
+        }).sort((a,b)=>a.id.localeCompare(b.id,'en'));
+        const references=refs.map(ref=>{
+            const original=ref.kind==='avatar'?'avatarOriginal/':
+                ['wallpaper','thumbnail'].includes(ref.kind)?'wallpaperOriginal/'+ref.themeId:null;
+            return {id:referenceKey(ref),kind:ref.kind,themeId:ref.themeId,resourceId:'sha256:'+ref.digest,
+                ownerOriginalRef:original&&refs.some(row=>referenceKey(row)===original)?original:null};
+        });
+        const planRows=new Map(references.map(ref=>[ref.id,ref]));
+        if(planRows.size!==references.length)throw stageError('verification');
+        const rows=inventory.references.map(ref=>({...ref,resourceId:planRows.get(referenceKey(ref))?.resourceId??null}));
+        const summary={...preview,clientVersion:resourceVersion.clientVersion,schemaVersion:resourceVersion.schemaVersion,
+            rows,resources:resources.length,cachedBing:inventory.cachedBing};
+        const incomplete=preview.skipped>0||inventory.libraryState!=='readable'||inventory.unscannedEntries>0||
+            inventory.excludedEntries>0||['missing','damaged','unclassified'].includes(inventory.activeState)||
+            preview.bytes>10*1024*1024||Object.values(source).some(value=>typeof value==='string'&&value.length>4*1024*1024)||rows.some(row=>row.state!=='readable'&&row.state!=='absent');
+        if(incomplete){checkSource(source);return {preview:{...summary,state:'blocked'}}}
+        if(!refs.length){checkSource(source);return {preview:{...summary,state:'empty'}}}
+        // Do not hash an unbounded damaged value or store a second copy of the
+        // encoded legacy settings. Only the digest binds this exact capture.
+        const input=new TextEncoder().encode(JSON.stringify(source));
+        const sourceDigest=await digestHex(crypto,input,signal);
+        const plan={version:1,...resourceVersion,sourceDigest,resources,references};
+        const expected={version:1,activeTheme,refs,resources:[...contents.keys()].map(digest=>({digest}))};
+        const matches=(copy,budget)=>sameCopy(copy,expected,contents,budget);
+        const result=await coordinatedImport(async (budget,guard)=>{
+            const db=await existingStage(budget);
+            try{
+                guard();checkSource(source);
+                if(!db)return {state:'needs-stage'};
+                const generation=(await readGeneration(db,budget))??0;
+                const copy=await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)),budget);
+                const matching=await matches(copy,budget);
+                const health=matching?null:await compareStage(copy,inventory,refs.map(ref=>({...ref,bytes:contents.get(ref.digest)})),crypto,budget);
+                guard();checkSource(source);
+                return {state:matching?(samePlan(copy.importPlan,plan)?'prepared':'ready'):'needs-stage',
+                    generation,health};
+            }finally{db?.close()}
+        });
+        const stageStates=new Map(result.health?.state==='checked'?result.health.results.map(ref=>[referenceKey(ref),ref.state]):[]);
+        const reported={...summary,state:result.state,sourceDigest,rows:rows.map(ref=>({...ref,
+            stageState:ref.state!=='readable'?null:result.state==='ready'||result.state==='prepared'?'matching':stageStates.get(referenceKey(ref))??'unknownSource'}))};
+        if(result.state==='needs-stage')return {preview:reported};
+        return {preview:reported,async commit(commitSignal,available){
+            commitSignal.throwIfAborted();checkSource(source);
+            if(available!==null&&available<reserveBytes)throw stageError('quota');
+            return coordinated(commitSignal,async (budget,guard)=>{
+                const db=await existingStage(budget);
+                if(!db)throw stageError('cleared');
+                try{
+                    const assertCurrent=()=>{guard();checkSource(source)};
+                    assertCurrent();
+                    if(((await readGeneration(db,budget))??0)!==result.generation)throw stageError('cleared');
+                    const copy=await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)),budget);
+                    if(!await matches(copy,budget))throw stageError('verification');
+                    assertCurrent();
+                    if(samePlan(copy.importPlan,plan))return 'reused';
+                    // Keep the existing Blob rows, not a new isolated database.
+                    const next={...copy,importPlan:plan};
+                    await replaceVerified(db,next,contents,assertCurrent,budget);
+                    return 'prepared';
+                }finally{db.close()}
+            },protectImport);
         }};
     }
     async function clear(signal) {
@@ -304,5 +412,5 @@ export function createImageStage({indexedDB, name, crypto, protectSource, captur
             return {state:'unavailable'};
         } finally { db?.close(); }
     }
-    return {prepare, clear, inspect};
+    return {prepare, prepareImport, clear, inspect};
 }

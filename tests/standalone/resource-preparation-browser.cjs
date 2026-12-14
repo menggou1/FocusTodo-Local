@@ -1,0 +1,199 @@
+/* Actual two-build storage-health entry. Isolated synthetic source, stage,
+ * deterministic resource manifest, and restore into independent profile. */
+const {assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {createHash}=require('node:crypto');
+const {createAppServer}=require('../../scripts/app-server.cjs');
+const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const standalone=process.argv.includes('--standalone'),label=standalone?'standalone':'formal',zh=standalone;
+const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'',stageName=dbName+'-image-stage';
+const t=(en,cn)=>zh?cn:en,clock=new Date('2026-12-14T05:00:00Z');
+const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-resource-'+name+'.png'),animations:'disabled'});
+const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const bytes=url=>Buffer.from(url.split(',')[1],'base64');
+async function ready(p,url){
+    await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();
+    await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState');
+}
+async function original(p){
+    return p.evaluate(async dbName=>{
+        const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,3);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+        const names=[...db.objectStoreNames],tx=db.transaction(names,'readonly');
+        const rows=await Promise.all(names.map(name=>new Promise((resolve,reject)=>{const q=tx.objectStore(name).getAll();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})));db.close();
+        return {settings:Object.fromEntries(Object.entries(localStorage).sort(([a],[b])=>a.localeCompare(b))),tables:Object.fromEntries(names.map((name,i)=>[name,rows[i]]))};
+    },dbName);
+}
+async function stage(p){
+    return p.evaluate(async name=>{
+        if(!(await indexedDB.databases()).some(db=>db.name===name))return null;
+        const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(name,1);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+        const copy=await new Promise((resolve,reject)=>{const q=db.transaction('snapshots').objectStore('snapshots').get('verified');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});db.close();
+        if(!copy)return {empty:true};
+        return {...copy,resources:await Promise.all(copy.resources.map(async row=>({digest:row.digest,blobBytes:Array.from(new Uint8Array(await row.blob.arrayBuffer()))})))};
+    },stageName);
+}
+async function setting(p,values){
+    await p.evaluate(({prefix,values})=>{for(const [key,value]of Object.entries(values)){if(value===null)localStorage.removeItem(prefix+key);else localStorage.setItem(prefix+key,value)}},{prefix,values});
+}
+async function version(p,value){
+    await p.evaluate(({dbName,value})=>new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,3);q.onsuccess=()=>{
+        const db=q.result,tx=db.transaction('LocalMeta','readwrite');tx.objectStore('LocalMeta').put(value);
+        tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
+    };q.onerror=()=>reject(q.error)}),{dbName,value});
+}
+const profile=async p=>{if(!await p.locator('[data-settings-tab=account]').isVisible())await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+async function layout(p){assert(await p.locator('.migration-storage-check').evaluate(el=>{const body=el.querySelector('.migration-storage-scroll'),r=el.getBoundingClientRect(),f=el.querySelector('footer').getBoundingClientRect();return r.width<=innerWidth&&r.bottom<=innerHeight+1&&body.scrollWidth<=body.clientWidth+1&&f.bottom<=r.bottom+1}))}
+(async()=>{
+ fs.mkdirSync(evidence,{recursive:true});
+ const server=standalone?createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({basePath:'/FocusTodo-Local/'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
+ const h=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
+ const target=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+ try{
+    const p=h.page,q=target.page;await ready(p,url);
+    const images=await p.evaluate(()=>{
+        const canvas=document.createElement('canvas');canvas.width=4;canvas.height=3;const ctx=canvas.getContext('2d');
+        return ['red','blue','lime'].map(color=>{ctx.fillStyle=color;ctx.fillRect(0,0,4,3);return canvas.toDataURL()});
+    });
+    const {retainAvatarSource}=await import('../../standalone/services/avatar-source.mjs');
+    const avatar=retainAvatarSource(images[0],bytes(images[1]));
+    const themes={custom_blue:{name:'Synthetic blue',dataUrl:images[1],originalDataUrl:images[0],thumbnail:images[1]},custom_red:{name:'Synthetic red',dataUrl:images[0]}};
+    const initial={Portrait:avatar,Theme:'custom_blue','lexible-active-custom-theme':'custom_blue','lexible-custom-themes':JSON.stringify(themes)};
+    await setting(p,initial);await p.reload();await p.getByTestId('app-shell').waitFor();
+    await p.waitForFunction(({avatar,wall})=>document.querySelector('.workspace-avatar')?.getAttribute('src')===avatar&&document.querySelector('[data-testid=timer-floating]')?.style.backgroundImage.includes(wall),{avatar,wall:images[1]});
+    await profile(p);await p.locator('[data-settings-tab=appearance]').click();
+    await p.getByRole('button',{name:'Synthetic blue',exact:true}).locator('img').first().waitFor();
+    assert.equal(await p.getByRole('button',{name:'Synthetic blue',exact:true}).locator('img').first().getAttribute('src'),images[1]);
+    await p.locator('[data-settings-tab=account]').click();
+    const title=t('Migration storage check · Local image integrity','迁移前空间预检 · 本地图片完整性'),dialog=p.getByRole('dialog',{name:title});
+    const prep=dialog.getByRole('region',{name:t('Resource import preparation','资源导入准备')});
+    const staging=dialog.getByRole('region',{name:t('Image staging trial','图片暂存试运行')});
+    const check=()=>prep.getByRole('button',{name:t('Check resource import preparation','检查资源导入准备'),exact:true}).click();
+    const confirm=prep.getByRole('button',{name:t('Confirm preparation manifest','确认保存准备清单'),exact:true});
+    const status=(en,cn)=>prep.getByRole('status').getByText(t(en,cn),{exact:false});
+    const alert=(en,cn)=>prep.getByRole('alert').getByText(t(en,cn),{exact:false});
+    const readyStatus=()=>status(/Source and staging match byte for byte/,/来源与暂存逐字节一致/).waitFor();
+    const saved=()=>status(/matches the saved preparation manifest/,/与已保存准备清单一致/).waitFor();
+    const estimate=remaining=>p.evaluate(n=>Object.defineProperty(Object.getPrototypeOf(navigator.storage),'estimate',{configurable:true,value:async()=>({usage:10000,quota:10000+n})}),remaining);
+    const open=()=>p.getByRole('button',{name:title,exact:true}).click();
+    const close=async()=>{await dialog.getByRole('button',{name:t('Close','关闭'),exact:true}).last().click();await dialog.waitFor({state:'detached'})};
+    await open();await check();await status(/staged copy is missing/,/暂存副本不存在/).waitFor();assert.equal(await stage(p),null);
+    // An unknown library row blocks preparation without creating a second database.
+    await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,unknown_entry:{dataUrl:images[2]}})});
+    await check();await alert(/Unknown|unknown library entries/,/未知库条目/).waitFor();assert.equal(await confirm.count(),0);assert.equal(await stage(p),null);
+    await setting(p,initial);
+    await staging.getByRole('button',{name:t('Prepare staging copy','准备暂存副本'),exact:true}).click();
+    await staging.getByRole('button',{name:t('Confirm and verify copy','确认暂存并核验'),exact:true}).click();
+    await staging.getByRole('status').getByText(t(/verified byte for byte/,/逐字节核验/)).waitFor();
+    const staged=await stage(p),before=await original(p);
+    assert.equal(staged.refs.length,6);assert.equal(staged.resources.length,3);assert.equal(staged.importPlan,undefined);
+    await check();await readyStatus();await layout(p);
+    await prep.locator('summary').click();await prep.locator('summary').scrollIntoViewIfNeeded();await layout(p);await shot(p,'preview');
+    assert.deepEqual(await stage(p),staged);
+    await prep.getByRole('button',{name:t('Cancel preparation','取消准备'),exact:true}).click();
+    await status(/Preparation stopped/,/已停止准备操作/).waitFor();assert.deepEqual(await stage(p),staged);
+    await estimate(1);await check();await readyStatus();await confirm.click();await alert(/quota is too low/,/配额不足/).waitFor();
+    assert.deepEqual(await stage(p),staged);assert.deepEqual(await original(p),before);
+    await estimate(5e6);
+    // Version guard must reject a lower (readable but not exact) published marker.
+    const marker=before.tables.LocalMeta.find(row=>row.id==='storage-version');assert(marker);
+    await version(p,{...marker,appVersion:'2.2.1'});
+    await check();await alert(/current version or storage protocol/,/当前版本或存储协议/).waitFor();
+    assert.deepEqual(await stage(p),staged);await version(p,marker);
+    // The same protection must be rechecked on confirmation, not only preview.
+    await check();await readyStatus();await version(p,{...marker,appVersion:'2.2.1'});
+    await confirm.click();await alert(/current version or storage protocol/,/当前版本或存储协议/).waitFor();
+    assert.deepEqual(await stage(p),staged);await version(p,marker);
+    // A real other-tab write lock blocks preparation; cancel before release.
+    const other=await h.context.newPage();await ready(other,url);
+    const lock=await other.evaluateHandle(name=>{
+        const state={held:false,release:()=>{}};
+        void navigator.locks.request(name+':write',()=>{state.held=true;return new Promise(resolve=>{state.release=resolve})});
+        return state;
+    },dbName);
+    await other.waitForFunction(state=>state.held,lock);
+    await check();await status(/Checking version/,/正在核对版本/).waitFor();
+    await prep.getByRole('button',{name:t('Cancel preparation','取消准备'),exact:true}).click();
+    await status(/Preparation stopped/,/已停止准备操作/).waitFor();
+    await lock.evaluate(state=>state.release());assert.deepEqual(await stage(p),staged);
+    // Cross-tab image source drift invalidates the on-screen confirmation.
+    await check();await readyStatus();await setting(other,{Portrait:images[2]});
+    await status(/Sources or staging changed/,/来源或暂存已变化/).waitFor();assert.equal(await confirm.count(),0);
+    assert.deepEqual(await stage(p),staged);await setting(other,{Portrait:avatar});await other.close();
+    await check();await readyStatus();
+    const stable=await original(p);
+    // Quota failures during the actual write and a corrupt readback roll back.
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
+        if(this.name==='snapshots'&&value?.importPlan){IDBObjectStore.prototype.put=put;throw new DOMException('Synthetic quota','QuotaExceededError')}return put.call(this,value,key)
+    }});
+    await confirm.click();await alert(/quota is too low/,/配额不足/).waitFor();assert.deepEqual(await stage(p),staged);assert.deepEqual(await original(p),stable);
+    await check();await readyStatus();
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
+        if(this.name==='snapshots'&&value?.importPlan){IDBObjectStore.prototype.put=put;value={...value,importPlan:{...value.importPlan,sourceDigest:'bad'}}}return put.call(this,value,key)
+    }});
+    await confirm.click();await alert(/manifest could not be verified/,/清单核验失败/).waitFor();assert.deepEqual(await stage(p),staged);
+    // Hold the actual post-put read-back, then cancel the uncommitted replacement.
+    await check();await readyStatus();
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put,read=Blob.prototype.arrayBuffer;
+        IDBObjectStore.prototype.put=function(value,key){
+            if(this.name==='snapshots'&&value?.importPlan){
+                IDBObjectStore.prototype.put=put;
+                Blob.prototype.arrayBuffer=function(){Blob.prototype.arrayBuffer=read;window.heldManifestReadback=true;return new Promise(resolve=>{window.releaseManifestReadback=()=>read.call(this).then(resolve)})};
+            }
+            return put.call(this,value,key)
+        };
+    });
+    await confirm.click();await p.waitForFunction(()=>window.heldManifestReadback===true);
+    await prep.getByRole('button',{name:t('Cancel preparation','取消准备'),exact:true}).click();
+    await status(/Preparation stopped/,/已停止准备操作/).waitFor();
+    await p.evaluate(()=>window.releaseManifestReadback());assert.deepEqual(await stage(p),staged);assert.deepEqual(await original(p),stable);
+    await check();await readyStatus();await confirm.click();await saved();
+    const copy=await stage(p),plan=copy.importPlan;
+    assert.equal(plan.clientVersion,'3.0.0');assert.equal(plan.schemaVersion,3);assert.match(plan.sourceDigest,/^[a-f0-9]{64}$/);
+    assert.deepEqual({...copy,importPlan:undefined},{...staged,importPlan:undefined});
+    assert.equal(plan.resources.length,3);assert.equal(plan.references.length,6);
+    assert(plan.resources.every(r=>r.id==='sha256:'+r.digest&&copy.resources.some(row=>row.digest===r.digest&&hash(Buffer.from(row.blobBytes))===r.digest&&row.blobBytes.length===r.bytes)));
+    const ref=(kind,themeId)=>plan.references.find(row=>row.kind===kind&&row.themeId===themeId);
+    assert.equal(ref('avatar',null).resourceId,'sha256:'+hash(bytes(avatar)));
+    assert.equal(ref('avatarOriginal',null).resourceId,'sha256:'+hash(bytes(images[1])));
+    assert.equal(ref('wallpaper','custom_blue').resourceId,ref('thumbnail','custom_blue').resourceId);
+    assert.equal(ref('wallpaper','custom_blue').ownerOriginalRef,'wallpaperOriginal/custom_blue');
+    assert.equal(ref('avatar',null).ownerOriginalRef,'avatarOriginal/');
+    assert.equal(ref('wallpaper','custom_red').ownerOriginalRef,null);
+    await prep.getByRole('status').scrollIntoViewIfNeeded();await layout(p);await shot(p,'prepared');
+    assert.deepEqual(await original(p),stable);
+    // Reopening does not trust a stored label: it rechecks current bytes/version.
+    await close();await open();await check();await saved();await confirm.click();await saved();assert.deepEqual(await stage(p),copy);
+    // Same Blob content but different source metadata must not appear prepared.
+    await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Renamed source'}})});
+    await check();await readyStatus();assert.deepEqual(await stage(p),copy);
+    await setting(p,initial);await check();await saved();
+    await close();
+    // Actual V3 download and restore still use the original source, not the manifest.
+    const titleV3=t('Download full V3 backup','下载完整 V3 备份');
+    await p.getByRole('button',{name:titleV3,exact:true}).click();
+    const v3=p.getByRole('dialog',{name:titleV3});
+    const [download]=await Promise.all([p.waitForEvent('download'),v3.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
+    const payload=await readV3Download(download);
+    assert.equal(payload.localStorage.Portrait,avatar);assert.equal(payload.localStorage['lexible-custom-themes'],initial['lexible-custom-themes']);
+    assert(!JSON.stringify(payload).includes('importPlan'));assert(!Object.hasOwn(payload.indexedDB,'snapshots'));
+    await v3.getByRole('button',{name:t('Close','关闭'),exact:true}).click();await v3.waitFor({state:'detached'});
+    await ready(q,url);await profile(q);await q.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+    const restore=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
+    await restore.locator('input[type=file]').setInputFiles({name:'synthetic.ftbackup',mimeType:'application/octet-stream',buffer:fs.readFileSync(await download.path())});
+    await restore.getByRole('button',{name:'Inspect file',exact:true}).click();await restore.getByRole('region',{name:'Backup summary'}).waitFor();
+    const safe=q.waitForEvent('download');await restore.getByRole('button',{name:'Replace data and restore V3'}).click();await safe;
+    await q.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'hidden'});await q.reload();await q.getByTestId('app-shell').waitFor();
+    const recovered=await original(q);assert.equal(recovered.settings[prefix+'Portrait'],avatar);assert.equal(recovered.settings[prefix+'lexible-custom-themes'],initial['lexible-custom-themes']);assert.equal(await stage(q),null);
+    await q.waitForFunction(({avatar,wall})=>document.querySelector('.workspace-avatar')?.getAttribute('src')===avatar&&document.querySelector('[data-testid=timer-floating]')?.style.backgroundImage.includes(wall),{avatar,wall:images[1]});
+    await shot(q,'restored');
+    // Existing clear operation also removes the manifest; original images and DB remain untouched.
+    const clearName=t('Clear staged images','清除暂存图片');await p.getByRole('button',{name:clearName,exact:true}).click();
+    const clear=p.getByRole('dialog',{name:clearName});await clear.getByRole('button',{name:t('Confirm clearing staged images','确认清除暂存'),exact:true}).click();
+    await clear.getByRole('status').getByText(t(/Staged images cleared/,/已清除暂存图片/)).waitFor();
+    assert.deepEqual(await stage(p),{empty:true});assert.deepEqual(await original(p),stable);
+    assert.deepEqual(h.errors,[]);assert.deepEqual(target.errors,[]);assert.deepEqual(h.external,[]);assert.deepEqual(target.external,[]);
+    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout');
+ }catch(e){await shot(h.page,'failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
+ finally{await h.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
+})().catch(e=>{console.error(e.stack);process.exitCode=1});

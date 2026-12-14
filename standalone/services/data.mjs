@@ -314,20 +314,35 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             hold();
         });
     }
-    function themeStorageOperation(body, {inspect=false}={}) {
+    function themeStorageOperation(body, {inspect=false, resourcePreparation=false}={}) {
         return exclusive(()=>maintenanceLock(async lease=>{
             if(maintenance || invalidated)throw new Error(translate('本地数据维护中，请等待完成后刷新。'));
             const db=await open();
             await transaction(db,['LocalMeta'],'readonly',(tx,done,fail)=>{
-                const query=tx.objectStore('LocalMeta').getAll();
+                const meta=tx.objectStore('LocalMeta');
+                if(resourcePreparation){
+                    // A preparation manifest must describe a fully published,
+                    // exact current schema/client, not merely a readable older one.
+                    const maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
+                    readVersionRecords(meta,(protocol,site)=>{
+                        if(!storageVersion||!versionPublished||[protocol,site].some(row=>
+                            row?.appVersion!==storageVersion||row.schemaVersion!==DB_VERSION))
+                            fail(new ServiceError('resource-version','Resource preparation requires the published current storage version.'));
+                        else if(maintenance.result!==undefined||journal.result!==undefined)
+                            fail(new ServiceError('locked','Data maintenance is pending.'));
+                        else done();
+                    });
+                    return;
+                }
+                const query=meta.getAll();
                 query.onsuccess=()=>query.result.some(row=>['maintenance','settings-journal'].includes(row.id))
                     ?fail(new Error(translate('存在待恢复的数据维护，请刷新。'))):done();
             });
             lease.assert();
-            if (inspect && localStorage.getItem(presetJournalKey)!==null)
+            if ((inspect||resourcePreparation) && localStorage.getItem(presetJournalKey)!==null)
                 throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
-            if (!inspect) recoverPresets?.();
-            return body();
+            if (!inspect&&!resourcePreparation) recoverPresets?.();
+            return resourcePreparation?body(()=>lease.assert()):body();
         }));
     }
     function sameOperation(marker, operation) {

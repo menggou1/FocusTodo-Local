@@ -9,7 +9,7 @@ type State =
   | {mode:'done';trial:Trial;result:'created'|'reused'}
   | {mode:'failed';reason:string};
 
-async function remainingQuota(signal:AbortSignal):Promise<number|null> {
+export async function remainingQuota(signal:AbortSignal):Promise<number|null> {
   try {
     if(signal.aborted||typeof navigator.storage?.estimate!=='function')return null;
     const budget=AbortSignal.any([signal,AbortSignal.timeout(1500)]);

@@ -190,6 +190,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const imageStage = createImageStage({
         indexedDB, name: databaseName + '-image-stage', crypto: backupCrypto,
         protectSource: data.themeStorageOperation, capture: captureImages, scan: scanImages,
+        protectImport: body=>data.themeStorageOperation(body,{inspect:true,resourcePreparation:true}),
+        resourceVersion: {clientVersion:storageVersion,schemaVersion:data.DB_VERSION},
     });
     const imageStorageKeys = new Set(['Portrait', presetJournalKey, themeFactory.JOURNAL_KEY, ...Object.values(themeFactory.KEYS)]
         .map(key => storagePrefix + key));
@@ -261,6 +263,14 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 if (result === 'created') data.changed('image-stage');
                 return result;
             }};
+        },
+        async prepareResourceImport(signal) {
+            const {preview,commit}=await imageStage.prepareImport(signal);
+            return {preview,...(commit?{async commit(signal,available){
+                const result=await commit(signal,available);
+                if(result==='prepared')data.changed('image-stage');
+                return result;
+            }}:{})};
         },
         async clearImageStage(signal) {
             const result = await imageStage.clear(signal);

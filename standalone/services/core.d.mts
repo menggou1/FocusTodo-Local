@@ -155,6 +155,13 @@ export interface CoreServices {
         preview: {refs:number; unique:number; bytes:number; reserve:number; skipped:number; excluded:number; libraryUnknown:boolean; missingActive:boolean};
         commit(signal: AbortSignal, available: number | null): Promise<'created'|'reused'>;
     }>;
+    prepareResourceImport(signal: AbortSignal): Promise<{
+        preview: {state:'blocked'|'empty'|'needs-stage'|'ready'|'prepared';clientVersion:string;schemaVersion:number;
+            refs:number;resources:number;bytes:number;skipped:number;excluded:number;libraryUnknown:boolean;missingActive:boolean;cachedBing:boolean;
+            sourceDigest?:string;rows:(LocalImageReference & {state:'readable'|'damaged'|'unclassified'|'absent';resourceId:string|null;
+                stageState?:'matching'|'changed'|'missingSource'|'unknownSource'|'sourceOnly'|'missingCopy'|'damagedCopy'|null})[]};
+        commit?(signal:AbortSignal,available:number|null):Promise<'prepared'|'reused'>;
+    }>;
     isImageHealthStorageKey(key: string|null): boolean;
     subscribeImageHealth(listener: () => void): () => void;
     inspectStoredImages(signal: AbortSignal): Promise<{

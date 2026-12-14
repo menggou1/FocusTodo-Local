@@ -1,0 +1,92 @@
+import {useEffect,useRef,useState} from 'react';
+import type {CoreServices} from '../../services/core.mjs';
+import {useWorkspace} from './Context';
+import {remainingQuota} from './ImageStage';
+
+type Trial=Awaited<ReturnType<CoreServices['prepareResourceImport']>>;
+type State={mode:'idle'|'checking'|'saving'|'cancelled'|'stale'}|{mode:'preview'|'done';trial:Trial}|{mode:'failed';reason:string};
+
+export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>string;display:(value:number)=>string}){
+  const {services}=useWorkspace();
+  const [state,setState]=useState<State>({mode:'idle'});
+  const mode=useRef(state.mode);mode.current=state.mode;
+  const job=useRef<AbortController|null>(null),action=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    const invalidate=(sourceChange:boolean)=>{
+      if(['idle','cancelled','stale','failed'].includes(mode.current)||mode.current==='saving'&&!sourceChange)return;
+      job.current?.abort();mode.current='stale';setState({mode:'stale'});
+    };
+    const changed=(event:StorageEvent)=>{
+      if(event.storageArea===localStorage&&services.isImageHealthStorageKey(event.key))invalidate(true);
+    };
+    const unsubscribe=services.subscribeImageHealth(()=>invalidate(false));
+    window.addEventListener('storage',changed);
+    return()=>{job.current?.abort();unsubscribe();window.removeEventListener('storage',changed)};
+  },[services]);
+  function run(work:(signal:AbortSignal)=>Promise<State>,next:'checking'|'saving'){
+    job.current?.abort();const controller=new AbortController();job.current=controller;mode.current=next;setState({mode:next});
+    void work(controller.signal).then(value=>{if(!controller.signal.aborted){mode.current=value.mode;setState(value)}},error=>{
+      if(!controller.signal.aborted){mode.current='failed';setState({mode:'failed',reason:typeof error?.code==='string'?error.code:'failed'})};
+    });
+  }
+  const check=()=>run(async signal=>({mode:'preview',trial:await services.prepareResourceImport(signal)}),'checking');
+  const confirm=(trial:Trial)=>run(async signal=>{
+    await trial.commit!(signal,await remainingQuota(signal));
+    return {mode:'done',trial};
+  },'saving');
+  function cancel(){job.current?.abort();mode.current='cancelled';setState({mode:'cancelled'});action.current?.focus()}
+  const preview='trial' in state?state.trial.preview:null;
+  const waiting=state.mode==='checking'||state.mode==='saving';
+  const canConfirm=state.mode==='preview'&&!!state.trial.commit;
+  const roles={avatar:t('头像','Avatar'),avatarOriginal:t('头像原图','Avatar original'),wallpaper:t('壁纸显示图','Wallpaper display'),
+    wallpaperOriginal:t('壁纸原图','Wallpaper original'),thumbnail:t('壁纸缩略图','Wallpaper thumbnail')};
+  const statuses={readable:t('来源可读','Source readable'),absent:t('原本无此图','Not present in source'),damaged:t('来源损坏','Source damaged'),
+    unclassified:t('来源无法核实','Source unverified'),matching:t('暂存字节一致','Staged bytes match'),changed:t('暂存与来源不同','Staged copy differs'),
+    missingSource:t('来源缺失','Source missing'),unknownSource:t('暂存尚未核实','Staged copy unverified'),sourceOnly:t('尚未暂存','Not staged'),
+    missingCopy:t('暂存副本缺失','Staged Blob missing'),damagedCopy:t('暂存副本损坏','Staged Blob damaged')};
+  const errors:Record<string,string>={
+    'resource-version':t('当前版本或存储协议无法确认。请关闭旧标签页并重新启动兼容版本。','The current version or storage protocol could not be verified. Close older tabs and restart a compatible version.'),
+    'source-changed':t('图片来源已变化或有待恢复日志，请重新检查。','Image sources changed or have a pending recovery. Check again.'),
+    verification:t('暂存字节或清单核验失败，未保存准备记录。','Staged bytes or manifest could not be verified. Preparation was not saved.'),
+    cleared:t('暂存副本已清除，请重新暂存并检查。','The staged copy was cleared. Stage and check again.'),
+    quota:t('浏览器配额不足，未保存准备记录。','Browser quota is too low. Preparation was not saved.'),
+    locked:t('存储协调不可用或维护尚未完成，请关闭其他标签页后重试。','Storage coordination is unavailable or maintenance is pending. Close other tabs and try again.'),
+    unavailable:t('当前浏览器无法核实暂存库或内容摘要。','This browser cannot verify the staging store or content digests.'),
+  };
+  return <section className="image-stage" aria-labelledby="resource-import-title">
+    <h3 id="resource-import-title">{t('资源导入准备','Resource import preparation')}</h3>
+    <p>{t('核对当前版本、原图和既有暂存副本，生成稳定内容 ID 及独立角色引用的准备清单。仅在确认后保存到同一暂存副本，不切换读写来源、不删除原图、不进入备份。旧标签页是否已完全隔离仍未知，此记录不代表可以切换。','Verify the current version, originals and existing staged copy, then prepare stable content IDs and independent role references. Confirmation saves the manifest in the same staging copy; it does not switch reads or writes, delete originals or change backups. Older-tab isolation remains unverified. This record does not authorize switching.')}</p>
+    {waiting&&<p role="status">{state.mode==='checking'?t('正在核对版本、来源与暂存…','Checking version, sources and staged bytes…'):t('正在保存并核验准备清单…','Saving and verifying the preparation manifest…')}</p>}
+    {preview&&<>
+      <table className="legacy-backup-analysis" aria-label={t('资源导入准备摘要','Resource import preparation summary')}><tbody>
+        <tr><th scope="row">{t('已核对版本 / 库结构','Verified client / schema')}</th><td>{preview.clientVersion} / {preview.schemaVersion}</td></tr>
+        <tr><th scope="row">{t('独立图片引用','Independent image references')}</th><td>{preview.refs}</td></tr>
+        <tr><th scope="row">{t('按内容区分的资源','Distinct content resources')}</th><td>{preview.resources}</td></tr>
+        <tr><th scope="row">{t('已识别图片字节','Recognized image bytes')}</th><td>{display(preview.bytes)}</td></tr>
+        <tr><th scope="row">{t('未核实图片项','Unverified image entries')}</th><td>{preview.skipped}</td></tr>
+        <tr><th scope="row">{t('未纳入的库条目','Library entries outside preparation')}</th><td>{preview.excluded}</td></tr>
+      </tbody></table>
+      {preview.cachedBing&&<p>{t('Bing 缓存不纳入本次准备。','Bing cache is outside this preparation.')}</p>}
+      <details className="image-health-details"><summary>{t('逐项引用与内容 ID','Per-reference results and content IDs')}</summary>
+        {preview.sourceDigest&&<p>{t('当前来源快照摘要','Current source snapshot digest')}<br/><code>{preview.sourceDigest}</code></p>}
+        <ul>{preview.rows.map(row=><li key={row.kind+'/'+row.themeId}>
+          <strong>{roles[row.kind]}{row.themeId?' · '+row.themeId:''}</strong> — {statuses[row.state]}{row.stageState?' · '+statuses[row.stageState]:''}
+          {row.resourceId&&<><br/><code>{row.resourceId}</code></>}
+        </li>)}</ul>
+      </details>
+      {state.mode==='done'||preview.state==='prepared'?<p role="status">{t('本次来源与已保存准备清单一致，原数据已保留。此准备不等于正式资源表已迁移。','This source matches the saved preparation manifest. Originals were retained. Preparation is not a completed resource-table migration.')}</p>:
+        preview.state==='ready'?<p role="status">{t('来源与暂存逐字节一致，可确认保存准备清单。','Source and staging match byte for byte. Confirm to save the preparation manifest.')}</p>:
+        preview.state==='needs-stage'?<p role="status">{t('暂存副本不存在或与当前来源不完全一致。请先重新暂存。','The staged copy is missing or does not fully match the current source. Stage the images again first.')}</p>:
+        preview.state==='empty'?<p role="status">{t('没有需要准备的本地图片。','No local images need preparation.')}</p>:
+        <p role="alert">{t('存在未核实图片、主题、未知库条目或范围限制，本次不能保存准备清单。','Unverified images, themes, unknown library entries or scope limits prevent saving a preparation manifest.')}</p>}
+    </>}
+    {state.mode==='failed'&&<p role="alert">{errors[state.reason]??t('无法完成资源导入准备。','Could not complete resource import preparation.')} {t('原数据已保留。','Originals were retained.')}</p>}
+    {state.mode==='stale'&&<p role="status">{t('来源或暂存已变化，结果已作废，请重新检查。','Sources or staging changed. This result is stale; check again.')}</p>}
+    {state.mode==='cancelled'&&<p role="status">{t('已停止准备操作。可重新检查已保存的清单。','Preparation stopped. Check again to verify any saved manifest.')}</p>}
+    <div className="image-stage-actions">
+      <button ref={action} type="button" aria-disabled={waiting} onClick={()=>{if(!waiting)check()}}>{t('检查资源导入准备','Check resource import preparation')}</button>
+      {canConfirm&&<button type="button" className="primary" onClick={()=>confirm(state.trial)}>{t('确认保存准备清单','Confirm preparation manifest')}</button>}
+      {(waiting||canConfirm)&&<button type="button" onClick={cancel}>{t('取消准备','Cancel preparation')}</button>}
+    </div>
+  </section>;
+}

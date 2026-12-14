@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { IDBFactory } = require('fake-indexeddb');
+const { IDBFactory,IDBObjectStore } = require('fake-indexeddb');
 
 const signal = () => new AbortController().signal;
 const name = 'isolated-image-stage';
@@ -9,7 +9,7 @@ async function fixture() {
     const indexedDB = new IDBFactory();
     const source = {value:'initial', reads:0, changeAt:Infinity, blocked:false};
     let tail=Promise.resolve();
-    const {prepare,clear,inspect}=createImageStage({
+    const {prepare,prepareImport,clear,inspect}=createImageStage({
         indexedDB, name, crypto:globalThis.crypto,
         protectSource:body=>{
             const run=tail.then(async()=>{
@@ -20,16 +20,28 @@ async function fixture() {
             tail=run.catch(()=>{});
             return run;
         },
+        protectImport: body=>{
+            const run=tail.then(async()=>{
+                if(source.versionBlocked)throw Object.assign(Error('Not published'),{code:'resource-version'});
+                if(source.blocked)throw Error('already locked');
+                return body(()=>{if(source.leaseLost)throw Error('Lost lease')});
+            });
+            tail=run.catch(()=>{});
+            return run;
+        },
+        resourceVersion:{clientVersion:'3.0.0',schemaVersion:3},
         capture() {
             const portrait=++source.reads>=source.changeAt?'foreign write':source.value;
-            return {portrait, active:'custom_sample', theme:null};
+            return {portrait, active:'custom_sample', theme:null, metadata:source.metadata??null};
         },
         async scan(snapshot,_signal,accept) {
             const bytes=new TextEncoder().encode(snapshot.portrait);
             await accept({kind:'avatar',themeId:null,mime:'image/png',bytes});
             await accept({kind:'wallpaper',themeId:'custom_sample',mime:'image/png',bytes});
-            return {counts:{asset:{readable:2,damaged:1,unclassified:1}},excludedEntries:1,
-                unscannedEntries:0,cachedBing:true,libraryState:'readable',activeState:'present'};
+            return {counts:{asset:{readable:2,damaged:source.complete?0:1,unclassified:source.complete?0:1}},excludedEntries:source.complete?0:1,
+                unscannedEntries:0,cachedBing:true,libraryState:'readable',activeState:'present',knownThemes:['custom_sample'],
+                references:[{kind:'avatar',themeId:null,state:'readable'},{kind:'wallpaper',themeId:'custom_sample',state:'readable'},
+                    {kind:'avatarOriginal',themeId:null,state:'absent'}]};
         },
     });
     function read() {
@@ -43,7 +55,7 @@ async function fixture() {
             open.onerror=()=>reject(open.error);
         });
     }
-    return {prepare,clear,inspect,indexedDB,source,read};
+    return {prepare,prepareImport,clear,inspect,indexedDB,source,read};
 }
 
 test('image staging prepares without opening IndexedDB; quota and cancellation before confirm make no writes', async()=>{
@@ -165,5 +177,99 @@ test('inspection stops before reading staged content beyond its byte limit',asyn
         const inventory={references:[],knownThemes:[],libraryState:'readable',unscannedEntries:0};
         assert.deepEqual(await inspect(inventory,[],signal()),{state:'limited'});
         assert.equal((await read()).resources[0].blob.size,10*1024*1024+1);
+    }finally{db.close()}
+});
+
+test('resource preparation rejects incomplete sources and never creates its own database',async()=>{
+    const {prepareImport,indexedDB,source}=await fixture();
+    const incomplete=await prepareImport(signal());
+    assert.equal(incomplete.preview.state,'blocked');assert.equal(incomplete.commit,undefined);
+    source.complete=true;
+    const noStage=await prepareImport(signal());
+    assert.equal(noStage.preview.state,'needs-stage');assert.equal(noStage.commit,undefined);
+    assert.deepEqual(await indexedDB.databases(),[]);
+    source.versionBlocked=true;
+    await assert.rejects(prepareImport(signal()),{code:'resource-version'});
+});
+test('resource preparation binds exact source and stable independent references to verified staged Blobs',async()=>{
+    const {prepare,prepareImport,clear,read,source}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const original=await read(),candidate=await prepareImport(signal());
+    assert.equal(candidate.preview.state,'ready');assert.equal(candidate.preview.resources,1);
+    assert.equal(candidate.preview.refs,2);assert.equal((await read()).importPlan,undefined);
+    const abort=new AbortController();abort.abort();
+    await assert.rejects(candidate.commit(abort.signal,null),{name:'AbortError'});
+    await assert.rejects(candidate.commit(signal(),1),{code:'quota'});
+    assert.deepEqual(await read(),original);
+    assert.equal(await candidate.commit(signal(),null),'prepared');
+    const copy=await read(),plan=copy.importPlan;
+    assert.deepEqual({...copy,importPlan:undefined},{...original,importPlan:undefined});
+    assert.equal(plan.clientVersion,'3.0.0');assert.equal(plan.schemaVersion,3);
+    assert.match(plan.sourceDigest,/^[a-f0-9]{64}$/);
+    assert.equal(plan.resources[0].id,'sha256:'+copy.resources[0].digest);
+    assert.deepEqual(plan.references.map(ref=>ref.id),['avatar/','wallpaper/custom_sample']);
+    assert(plan.references.every(ref=>ref.resourceId===plan.resources[0].id));
+    const again=await prepareImport(signal());assert.equal(again.preview.state,'prepared');
+    assert.equal(await again.commit(signal(),null),'reused');
+    assert.deepEqual(await read(),copy);
+    source.metadata='changed metadata, identical image bytes';
+    const changed=await prepareImport(signal());assert.equal(changed.preview.state,'ready');
+    await assert.rejects(again.commit(signal(),null),{code:'source-changed'});
+    assert.notEqual(changed.preview.sourceDigest,plan.sourceDigest);
+    assert.equal(await changed.commit(signal(),null),'prepared');
+    assert.deepEqual((await read()).importPlan.resources,plan.resources);
+    source.metadata=null;
+    const beforeClear=await prepareImport(signal());
+    await clear(signal());assert.equal(await read(),undefined);
+    await assert.rejects(beforeClear.commit(signal(),null),{code:'cleared'});
+});
+test('resource preparation rejects source drift, stale stage or failed readback and quota without changing prior staged bytes',async()=>{
+    const {prepare,prepareImport,read,source}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const first=await read(),late=await prepareImport(signal());
+    source.value='other';
+    await assert.rejects(late.commit(signal(),null),{code:'source-changed'});
+    assert.equal((await prepareImport(signal())).preview.state,'needs-stage');
+    source.value='initial';
+    const trial=await prepareImport(signal());
+    const put=IDBObjectStore.prototype.put;
+    try{
+        IDBObjectStore.prototype.put=function(value,key){
+            if(this.name==='snapshots'&&value?.importPlan)throw new DOMException('Synthetic quota rejection','QuotaExceededError');
+            return put.call(this,value,key);
+        };
+        await assert.rejects(trial.commit(signal(),null),{code:'quota'});
+        assert.deepEqual(await read(),first);
+        IDBObjectStore.prototype.put=function(value,key){
+            if(this.name==='snapshots'&&value?.importPlan)value={...value,importPlan:{...value.importPlan,sourceDigest:'wrong'}};
+            return put.call(this,value,key);
+        };
+        await assert.rejects(trial.commit(signal(),null),{code:'verification'});
+        assert.deepEqual(await read(),first);
+    }finally{IDBObjectStore.prototype.put=put}
+    source.versionBlocked=true;
+    await assert.rejects(trial.commit(signal(),null),{code:'resource-version'});
+    assert.deepEqual(await read(),first);
+});
+test('resource preparation requires the exact published storage version in the real maintenance coordinator',async t=>{
+    const {createApplication}=require('./core-helpers.cjs');
+    const h=await createApplication({capabilities:{storageVersion:'3.0.0'}});t.after(h.dispose);
+    const operation=body=>h.data.themeStorageOperation(body,{inspect:true,resourcePreparation:true});
+    let entered=0;
+    await assert.rejects(operation(()=>{entered++}),{code:'resource-version'});
+    assert.equal(entered,0);
+    await h.data.publishStorageVersion();
+    await operation(guard=>{guard();entered++});
+    assert.equal(entered,1);
+    const name='FocusTodoStandalone.PomodoroDB6';
+    const db=await new Promise((resolve,reject)=>{const q=h.indexedDB.open(name,3);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+    try{
+        await new Promise((resolve,reject)=>{
+            const tx=db.transaction('LocalMeta','readwrite');
+            tx.objectStore('LocalMeta').put({id:'storage-version',family:'FocusTodoStandalone',protocol:1,appVersion:'2.2.1',schemaVersion:3});
+            tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+        });
+        await assert.rejects(operation(()=>{entered++}),{code:'resource-version'});
+        assert.equal(entered,1);
     }finally{db.close()}
 });
