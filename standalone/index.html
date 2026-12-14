@@ -36,6 +36,7 @@
       position:fixed;inset:0;z-index:100;display:grid;grid-template-columns:minmax(0,1fr);place-items:center;padding:24px;background:var(--boot-bg);color:var(--boot-text);font:14px/1.5 system-ui,sans-serif}
     #prototype-startup[hidden],[hidden]{display:none!important}
     #prototype-root[aria-busy=true]{visibility:hidden}
+    .startup-rescue{color:var(--boot-text);text-decoration:underline;text-underline-offset:3px}
     .startup-card{width:min(100%,340px);min-width:0;padding:24px;border-radius:12px;background:var(--boot-panel);box-shadow:0 8px 32px #0001}
     .startup-heading{display:flex;align-items:center;gap:10px}
     .startup-heading img{width:30px;height:30px;border-radius:6px}
@@ -60,6 +61,7 @@
       <div class="startup-heading"><img id="prototype-brand" src="../public/img/focus-app_30.png" srcset="../public/img/focus-app_30.png 30w, ../public/img/focus-app_48.png 48w, ../public/img/focus-app_120.png 120w" sizes="30px" width="30" height="30" alt="" /><h1 id="prototype-title">FocusTodo</h1></div>
       <p id="prototype-status" role="status">Starting FocusTodo… / 正在启动专注清单…</p>
       <progress id="prototype-progress" max="8" value="0" aria-label="Startup progress"></progress>
+      <p><a class="startup-rescue" href="?rescue=1">Read-only emergency export / 只读应急导出</a></p>
       <noscript>Enable JavaScript to run FocusTodo. / 请启用 JavaScript。</noscript>
     </div>
     <section id="prototype-diagnostics" class="recovery-dialog" aria-labelledby="prototype-error-title" hidden>
@@ -72,6 +74,7 @@
         <pre id="prototype-details" class="recovery-details" tabindex="0" data-selectable></pre>
         <p id="prototype-copy-status" class="recovery-copy-status" role="status" hidden></p>
       </div></div>
+      <p><a class="startup-rescue" href="?rescue=1">Read-only emergency export / 只读应急导出</a></p>
       <footer>
         <button id="prototype-copy" type="button">Copy details</button>
         <button id="prototype-retry" class="primary" type="button">Retry</button>
@@ -112,6 +115,12 @@
         : {entry:'App scripts',styles:'Styles',version:'Data version check',data:'Local data',fonts:'Fonts',icons:'Icons',sounds:'Alert sounds',render:'Workspace'};
       const completed = new Set();
       status.textContent = zh ? '正在准备工作区…' : 'Preparing your workspace…';
+      const rescueURL = new URL(location.href);
+      rescueURL.searchParams.set('rescue','1');
+      for(const link of document.querySelectorAll('.startup-rescue')){
+        link.href=rescueURL.href;
+        link.textContent=zh?'只读应急导出':'Read-only emergency export';
+      }
       retry.textContent = zh ? '重试' : 'Retry';
       const detailLabel = zh ? '错误详情' : 'Error details';
       details.setAttribute('aria-label', detailLabel);
@@ -182,6 +191,14 @@
           root.inert = true;
         }
         boot.fail('version', error);
+      };
+      boot.finishRescue = () => {
+        if (screen.dataset.state !== 'loading') return;
+        screen.dataset.state = 'rescue';
+        clearTimeout(timer);
+        root.removeAttribute('aria-busy');
+        root.inert = false;
+        screen.hidden = true;
       };
       boot.finish = () => {
         if (screen.dataset.state !== 'loading' || completed.size !== progress.max) return;

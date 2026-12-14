@@ -1,0 +1,144 @@
+const {assert,fs,path,root,evidence,launch,contextFor}=require('./helpers.cjs');
+const {createApplication}=require('./core-helpers.cjs');
+const {createAppServer}=require('../../scripts/app-server.cjs');
+const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const standalone=process.argv.includes('--standalone'),name=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',label=standalone?'standalone':'formal';
+const date='2026-12-10',at=Date.parse(date+'T12:00:00+08:00'),clock=new Date('2026-12-14T00:00:00Z');
+const record={id:'startup-rescue-focus',objType:'POMODORO',state:0,creationDate:at,endDate:at,interval:3600,pomodoroInterval:1500,taskId:'',subtaskId:'',isManual:true,sync:0};
+async function seed(page,rows){
+    await page.evaluate(({name,rows})=>new Promise((resolve,reject)=>{
+        const r=indexedDB.open(name,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+            const db=r.result,tx=db.transaction([...new Set(rows.map(r=>r[0]))],'readwrite');
+            for(const [table,row] of rows)tx.objectStore(table).put(row);
+            tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
+        };
+    }),{name,rows});
+}
+async function snapshot(p){
+    return p.evaluate(name=>new Promise((resolve,reject)=>{
+        const r=indexedDB.open(name,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+            const db=r.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
+            for(const table of names){const q=(window.originalGetAll||IDBObjectStore.prototype.getAll).call(tx.objectStore(table));q.onsuccess=()=>tables[table]=q.result}
+            tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>reject(tx.error);
+        };
+    }),name);
+}
+async function ready(p,url){await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(()=>Object.keys(localStorage).some(k=>k.endsWith('FocusTodo.forestState')))}
+async function audit(context,fault=false){
+    await context.addInitScript(fault=>{
+        window.originalGetAll=IDBObjectStore.prototype.getAll;
+        const rescue=new URLSearchParams(location.search).get('rescue')==='1';
+        if(!rescue&&!fault)return;
+        if(!rescue&&sessionStorage.getItem('break-startup')!=='yes')return;
+        window.audit={getAll:[],writes:[],opens:[],business:[]};
+        IDBObjectStore.prototype.getAll=function(...args){
+            window.audit.getAll.push(this.name);if(rescue||this.name!=='LocalMeta')throw Error('Synthetic getAll failure');return window.originalGetAll.apply(this,args)
+        };
+        if(!rescue)return;
+        const transaction=IDBDatabase.prototype.transaction;
+        IDBDatabase.prototype.transaction=function(stores,mode,...rest){if(mode!=='readonly')window.audit.writes.push('transaction:'+mode);return transaction.call(this,stores,mode,...rest)};
+        const open=IDBFactory.prototype.open;
+        IDBFactory.prototype.open=function(...args){window.audit.opens.push(args);return open.apply(this,args)};
+        for(const method of ['setItem','removeItem','clear']){
+            const original=Storage.prototype[method];Storage.prototype[method]=function(...args){window.audit.writes.push(method);return original.apply(this,args)}
+        }
+        for(const method of ['get','getKey','openCursor','count']){
+            const original=IDBObjectStore.prototype[method];IDBObjectStore.prototype[method]=function(...args){if(!['LocalMeta','ownership'].includes(this.name))window.audit.business.push(this.name+':'+method);return original.apply(this,args)}
+        }
+        const original=IDBIndex.prototype.openCursor;IDBIndex.prototype.openCursor=function(...args){window.audit.business.push(this.objectStore.name+':index');return original.apply(this,args)};
+    },fault);
+}
+const shot=(p,s)=>p.screenshot({path:path.join(evidence,label+'-startup-rescue-'+s+'.png'),animations:'disabled'});
+async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector('footer').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&f.bottom<=r.bottom+1&&el.scrollWidth<=el.clientWidth+1}))}
+(async()=>{
+ fs.mkdirSync(evidence,{recursive:true});
+ const h=await createApplication();let project,task;
+ try{
+    project=await h.app.business.command({type:'addProject',values:{name:'Startup rescue synthetic list',type:1000}});
+    task=await h.app.business.command({type:'addTask',values:{name:'Startup rescue synthetic task',projectId:project.id}});
+ }finally{h.dispose()}
+ const server=standalone?createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({basePath:'/FocusTodo-Local/'});
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',rescue=url+'?rescue=1',browser=await launch('chromium');
+ const zh=standalone;
+ const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
+ const target=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+ const absent=await contextFor(browser,origin,{locale:'en'});
+ try{
+    const p=source.page,q=target.page,empty=absent.page,t=(a,b)=>zh?a:b;
+    await audit(source.context,true);await audit(target.context);await audit(absent.context);
+    await ready(p,url);await seed(p,[['Project',project],['Task',task],['Pomodoro',record]]);
+    await p.evaluate(()=>sessionStorage.setItem('break-startup','yes'));
+    await p.reload();await p.locator('#prototype-startup[data-state=error]').waitFor();
+    assert.equal(await p.getByTestId('app-shell').count(),0);assert((await p.evaluate(()=>window.audit.getAll)).length>0);
+    const before=await snapshot(p);await shot(p,'normal-blocked');
+    source.requests.length=0;
+    await p.locator('#prototype-diagnostics .startup-rescue').click();
+    await p.getByRole('status').getByText(t('已核实兼容的资料库','Compatible library verified'),{exact:false}).waitFor();
+    assert.equal(await p.getByTestId('app-shell').count(),0);assert.equal(await p.locator('#prototype-startup').getAttribute('data-state'),'rescue');
+    await layout(p);await shot(p,'entry');
+    await p.getByRole('button',{name:t('应急导出清单','Emergency list export'),exact:true}).click();
+    const listSelect=p.getByRole('combobox',{name:t('选择清单','Choose list'),exact:true});
+    await listSelect.click();await p.getByRole('listbox').getByRole('option',{name:project.name}).click();
+    assert.equal(await listSelect.inputValue(),project.id);
+    await listSelect.press('Enter');await p.getByRole('listbox').waitFor();await listSelect.press('Escape');await p.getByRole('listbox').waitFor({state:'detached'});
+    const [listFile]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:t('下载应急批次','Download emergency batch')}).click()]);
+    const listBytes=fs.readFileSync(await listFile.path());assert.equal(JSON.parse(listBytes.subarray(9,-32)).tasks[0].id,task.id);
+    await p.getByRole('status').getByText(t('已发起下载','Download started'),{exact:false}).waitFor();await layout(p);await shot(p,'list');
+    await p.getByRole('button',{name:t('关闭','Close'),exact:true}).click();
+    await p.getByRole('button',{name:t('应急导出专注历史','Emergency focus history export'),exact:true}).click();
+    await p.getByLabel(t('开始日期','Start date'),{exact:true}).fill(date);await p.getByLabel(t('结束日期（含当天）','End date (inclusive)'),{exact:true}).fill(date);
+    let downloads=0;p.on('download',()=>downloads++);
+    await p.evaluate(()=>{const old=SubtleCrypto.prototype.digest;SubtleCrypto.prototype.digest=function(...args){
+        SubtleCrypto.prototype.digest=old;return new Promise((resolve,reject)=>{window.releaseRescueDigest=()=>old.apply(this,args).then(resolve,reject)})
+    }});
+    await p.getByRole('button',{name:t('下载应急批次','Download emergency batch')}).click();
+    await p.waitForFunction(()=>typeof window.releaseRescueDigest==='function');
+    await p.getByRole('button',{name:t('取消','Cancel'),exact:true}).click();
+    await p.evaluate(()=>window.releaseRescueDigest());assert.equal(downloads,0);
+    const [focusFile]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:t('下载应急批次','Download emergency batch')}).click()]);
+    const focusBytes=fs.readFileSync(await focusFile.path());assert.deepEqual(JSON.parse(focusBytes.subarray(9,-32)).records,[{...record,emergencyHistory:true}]);
+    await p.getByRole('status').getByText(t('已发起下载','Download started'),{exact:false}).waitFor();await layout(p);await shot(p,'focus');
+    assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);assert.deepEqual((await p.evaluate(()=>window.audit)).getAll,[]);
+    assert.deepEqual(await snapshot(p),before);
+    assert(!source.requests.some(r=>/workspace-startup-|\.(?:wav|mp3)(?:$|\?)/.test(r)),JSON.stringify(source.requests));
+    // Fresh origin profile with no library: never open or create either DB.
+    await empty.goto(rescue);await empty.getByRole('alert').getByText(/No existing protected/).waitFor();
+    assert.deepEqual(await empty.evaluate(async()=>({db:await indexedDB.databases(),storage:{...localStorage},audit:window.audit})),{db:[],storage:{},audit:{getAll:[],writes:[],opens:[],business:[]}});
+    // Restore the exact downloaded bytes using the existing UI in an independent context.
+    await ready(q,url);const emptyProtected=await snapshot(q);
+    await q.goto(rescue);await q.getByText(/No eligible lists found/).waitFor();
+    assert(await q.getByRole('button',{name:'Emergency list export',exact:true}).isDisabled());
+    await q.getByRole('button',{name:'Emergency focus history export',exact:true}).click();
+    await q.getByLabel('Start date',{exact:true}).fill(date);await q.getByLabel('End date (inclusive)',{exact:true}).fill(date);
+    await q.getByRole('button',{name:'Download emergency batch'}).click();
+    await q.getByRole('alert').getByText(/no recoverable focus records/).waitFor();
+    assert.deepEqual((await q.evaluate(()=>window.audit)).writes,[]);
+    assert.deepEqual(await snapshot(q),emptyProtected);
+    await q.getByRole('button',{name:'Close',exact:true}).click();
+    await q.getByRole('link',{name:'Return to normal startup'}).click();await q.getByTestId('app-shell').waitFor();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
+    for(const [title,bytes] of [['Restore emergency list',listBytes],['Restore emergency focus history',focusBytes]]){
+        await q.getByRole('button',{name:title,exact:true}).click();
+        const dialog=q.getByRole('dialog',{name:title,exact:true});
+        await dialog.locator('input[type=file]').setInputFiles({name:'source.ftrescue',mimeType:'application/octet-stream',buffer:bytes});
+        await dialog.getByRole('region',{name:'Batch summary'}).waitFor();
+        await dialog.getByRole('button',{name:'Add checked batch'}).click();
+        await dialog.getByRole('status').getByText(/Batch added/).waitFor();
+        await dialog.getByRole('button',{name:'Close',exact:true}).last().click();await dialog.waitFor({state:'detached'});
+    }
+    await q.reload();await q.getByTestId('app-shell').waitFor();const restored=await snapshot(q);
+    assert(restored.tables.Task.some(row=>row.id===task.id));assert.deepEqual(restored.tables.Pomodoro,[{...record,emergencyHistory:true}]);
+    // Mutate only the synthetic source via the test harness, then reload the reader.
+    await seed(p,[['LocalMeta',{id:'maintenance',operationId:'synthetic pending'}]]);
+    await p.reload();await p.getByRole('alert').getByText(t('资料维护尚未结束','Data maintenance is pending'),{exact:false}).waitFor();
+    assert.deepEqual((await p.evaluate(()=>window.audit)).business,[]);assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);
+    // Higher app version must be rejected before any business row read.
+    await seed(p,[['LocalMeta',{id:'storage-version',protocol:1,family:'FocusTodoStandalone',appVersion:'99.0.0',schemaVersion:3}]]);
+    await p.reload();await p.getByRole('alert').getByText(t('资料由更高版本写入','Data was written by a newer version'),{exact:false}).waitFor();
+    assert.deepEqual((await p.evaluate(()=>window.audit)).business,[]);assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);await shot(p,'blocked-newer');
+    assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(absent.external,[]);
+    console.log('PASS '+label+' actual blocked startup, readonly bounded list and focus downloads, no getAll or writes, fresh database absent and protected empty, maintenance and higher version blocked, pointer/keyboard, cancelled digest, independent restore/reload, viewport and themes');
+ }catch(e){await shot(source.page,'failure').catch(()=>{});throw e}
+ finally{await source.context.close();await target.context.close();await absent.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
+})().catch(e=>{console.error(e.stack);process.exitCode=1});

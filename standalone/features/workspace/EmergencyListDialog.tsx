@@ -1,6 +1,6 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import type {Entity,EmergencyListSummary,EmergencyFocusSummary,CoreServices} from '../../services/core.mjs';
-import {Dialog,useWindowClose} from './Dialog';
+import {Dialog,DialogTile,useWindowClose} from './Dialog';
 import {SettingsSelect} from './SoundSettings';
 import {useWorkspace} from './Context';
 import {localDateKey} from '../../domain/focus-exports.mjs';
@@ -10,10 +10,19 @@ export const emergencyRestoreLabel=['恢复应急清单','Restore emergency list
 export const emergencyFocusExportLabel=['应急导出专注历史','Emergency focus history export'] as const;
 export const emergencyFocusRestoreLabel=['恢复应急专注历史','Restore emergency focus history'] as const;
 
-export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'export'|'restore';projects:readonly Entity[];close():void;kind?:'list'|'focus'}) {
-  const {services,text,run,busy,blocked}=useWorkspace(), focus=kind==='focus',api=focus?services.emergencyFocus:services.emergencyList;
-  const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
-  const closing=useWindowClose(close), live=useRef(true), revision=useRef(0), job=useRef<AbortController|null>(null);
+type BatchProps={mode:'export'|'restore';projects:readonly Entity[];close():void;kind?:'list'|'focus'};
+type ListAccess=Pick<CoreServices['emergencyList'],'supported'|'exportList'>&Partial<Pick<CoreServices['emergencyList'],'prepare'>>;
+type FocusAccess=Pick<CoreServices['emergencyFocus'],'supported'|'exportRange'>&Partial<Pick<CoreServices['emergencyFocus'],'prepare'>>;
+export function EmergencyListDialog(props:BatchProps) {
+  const {services,text,run,busy,blocked}=useWorkspace();
+  return <EmergencyBatchPanel {...props} listAccess={services.emergencyList} focusAccess={services.emergencyFocus}
+    locale={services.language.locale} text={text} run={run} busy={busy} blocked={blocked}/>;
+}
+export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,focusAccess,locale,text,run,busy=false,blocked=false,rescue=false}:
+ BatchProps&{listAccess:ListAccess;focusAccess:FocusAccess;locale:string;text:{close:string;cancel:string};run?:(action:()=>Promise<unknown>)=>Promise<boolean>;busy?:boolean;blocked?:boolean;rescue?:boolean}) {
+  const focus=kind==='focus',api=focus?focusAccess:listAccess;
+  const t=(zh:string,en:string)=>locale.startsWith('zh')?zh:en;
+  const closing=useWindowClose(close,rescue), live=useRef(true), revision=useRef(0), job=useRef<AbortController|null>(null);
   const [first,setFirst]=useState(localDateKey(Date.now())),[last,setLast]=useState(localDateKey(Date.now()));
   const [list,setList]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState('');
   const [result,setResult]=useState<EmergencyListSummary|EmergencyFocusSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepare']>>>();
@@ -22,12 +31,20 @@ export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'exp
   const validRange=!!first&&!!last&&first<=last;
   const exporting=mode==='export', input=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   useEffect(()=>{live.current=true;return()=>{live.current=false;revision.current++;job.current?.abort()}},[]);
+  useEffect(()=>{
+    if(!rescue)return;
+    const stop=()=>{revision.current++;job.current?.abort();setWorking(false)};
+    addEventListener('pagehide',stop);return()=>removeEventListener('pagehide',stop);
+  },[rescue]);
   // Reveal the result in the one internal scroll surface; keep the tile
   // heading and footer fixed even when the message extends a narrow dialog.
   useLayoutEffect(()=>{if((result||preview||restored||error)&&body.current)body.current.scrollTop=body.current.scrollHeight},[result,preview,restored,error]);
   function cancel(){revision.current++;job.current?.abort();setWorking(false);setError('')}
   function dismiss(){if(busy)return;live.current=false;revision.current++;job.current?.abort();closing.close()}
   const errors:Record<string,string>={
+    'incompatible-client':t('无法安全核实版本；请保留资料，使用兼容版本。','The data version cannot be safely verified. Keep the data and use a compatible version.'),
+    'rescue-busy':t('资料维护中或被占用。请关闭其他标签页后重新检查。','Data maintenance is pending or busy. Close other tabs and check again.'),
+    'rescue-no-library':t('未发现已受保护的本地资料库。','No protected local data library was found.'),
     'rescue-scope':t('清单或记录不在本次支持范围内。未生成或写入部分数据，请尝试其他清单。','The list or a record is outside the supported scope. No partial batch was exported or written. Try another list.'),
     'rescue-empty':focus?t('该区间没有可恢复的专注记录。','This range has no recoverable focus records.'):t('该清单没有可恢复的任务。','This list has no recoverable tasks.'),
     'rescue-size':focus?t('超过 1 MiB 或 200 条索引记录的应急批次上限，请缩短日期区间。','The batch exceeds 1 MiB or 200 indexed records. Choose a shorter date range.'):t('超过 1 MiB、50 个任务或 100 个子任务的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks or 100 subtasks.'),
@@ -51,7 +68,7 @@ export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'exp
     if(working||!(focus?validRange:lists.some(row=>row.id===list))||!api.supported)return;
     const key=++revision.current,controller=new AbortController();job.current=controller;setWorking(true);setError('');setResult(undefined);
     try {
-      const output=focus?await services.emergencyFocus.exportRange(first,last,controller.signal):await services.emergencyList.exportList(list,controller.signal);
+      const output=focus?await focusAccess.exportRange(first,last,controller.signal):await listAccess.exportList(list,controller.signal);
       if(!live.current||revision.current!==key)return;
       const url=URL.createObjectURL(output.file),link=document.createElement('a');
       try {link.href=url;link.download='FocusTodo-emergency-'+kind+'-'+new Date().toISOString().replace(/[:.]/g,'-')+'.ftrescue';document.body.append(link);link.click()}
@@ -61,19 +78,22 @@ export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'exp
     finally{if(live.current&&revision.current===key)setWorking(false)}
   }
   async function inspect(file:File){
+    if(rescue||!api.prepare)return;
     job.current?.abort();const key=++revision.current,controller=new AbortController();job.current=controller;setWorking(true);setError('');setPreview(undefined);setRestored(false);
     try{const candidate=await api.prepare(file,controller.signal);if(live.current&&revision.current===key)setPreview(candidate)}
     catch(value){if(live.current&&revision.current===key)failure(value)}
     finally{if(live.current&&revision.current===key)setWorking(false)}
   }
   async function restore(){
-    if(!preview||restored||busy||blocked)return;
+    if(!preview||restored||busy||blocked||rescue||!run)return;
     setError('');
     const success=await run(async()=>{try{await preview.restore()}catch(value){failure(value);throw value}});
     if(success&&live.current)setRestored(true);
   }
   const info=exporting?result:preview?.summary;
-  return <Dialog appTile className="legacy-backup-dialog local-data-check v3-backup-dialog emergency-list-dialog" title={focus?(exporting?t(...emergencyFocusExportLabel):t(...emergencyFocusRestoreLabel)):(exporting?t(...emergencyExportLabel):t(...emergencyRestoreLabel))} motion={closing.motion} close={dismiss}>
+  const title=focus?(exporting?t(...emergencyFocusExportLabel):t(...emergencyFocusRestoreLabel)):(exporting?t(...emergencyExportLabel):t(...emergencyRestoreLabel));
+  const className="legacy-backup-dialog local-data-check v3-backup-dialog emergency-list-dialog";
+  const content=
     <form onSubmit={event=>{event.preventDefault();void (exporting?save():restore())}}>
       <div className="v3-backup-scroll"><div className="v3-backup-body" ref={body} data-local-scroll tabIndex={0}>
         <p>{focus?t('普通完整备份失败时，可独立救出按结束日期选取的专注历史。应急档不是完整 V3，不能作为覆盖或清空凭据。未加密，请妥善保管。','If the full backup fails, rescue focus history by its end date. This unencrypted emergency file is not a full V3 backup and cannot authorize replacement or deletion.'):
@@ -108,6 +128,8 @@ export function EmergencyListDialog({mode,projects,close,kind='list'}:{mode:'exp
       </div></div>
       <footer><button type="button" disabled={busy} onClick={working?cancel:dismiss}>{working?text.cancel:text.close}</button>
         <button className="primary" disabled={!api.supported||working||busy||blocked||(exporting?!(focus?validRange:list):!preview||restored)}>{exporting?t('下载应急批次','Download emergency batch'):t('确认新增批次','Add checked batch')}</button></footer>
-    </form>
-  </Dialog>;
+    </form>;
+  return rescue?<section className={'workspace-dialog '+className+' rescue-card'} aria-label={title}>
+    <header className="legacy-dialog-tile-heading"><DialogTile/><h2>{title}</h2></header>{content}
+  </section>:<Dialog appTile className={className} title={title} motion={closing.motion} close={dismiss}>{content}</Dialog>;
 }

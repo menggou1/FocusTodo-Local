@@ -13,7 +13,7 @@ const indexes = {
     GroupUser: ['groupId', 'uuid', 'sync', 'name', 'todayPomodoroTime', 'weekPomodoroTime', 'focusEndDate'],
     Message: ['groupId', 'userId', 'state', 'sync', 'creationDate', 'replyUserId', 'replyMessageId', 'parentId', 'username']
 };
-function checkSchema(db, tx) {
+export function checkSchema(db, tx) {
     const legacy = db.version < DB_VERSION;
     const stores = Array.from(db.objectStoreNames);
     if (stores.some(name => !ALL.includes(name)) || (!legacy && ALL.some(name => !stores.includes(name))))
