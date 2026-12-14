@@ -62,12 +62,13 @@ export function TrashDeletionInspection({task,close}:{task:Entity;close():void})
         <form onSubmit={event=>event.preventDefault()}>
           <div className="v3-backup-scroll"><div className="v3-backup-body" data-local-scroll tabIndex={0}>
             <p className="trash-inspection-name">{review?.name??task.name}</p>
+            {review?.confirm&&<p><strong>{text.trashPermanentIsolation}</strong></p>}
             {review&&!review.confirm&&<p><strong>{text.trashInspectReadOnly}</strong></p>}
             {rows.length?<table className="legacy-backup-analysis">
                 <caption>{text.trashInspectTitle}</caption>
                 <tbody>{rows.map(([label,value])=><tr key={label}><th scope="row">{label}</th><td>{value}</td></tr>)}</tbody>
             </table>:<p role="status">{state==='gone'?text.trashInspectMissing:state==='failed'?text.trashInspectFailed:text.trashInspectPending}</p>}
-            {review?.confirm?<><p>{text.trashPermanentScope}</p><p>{text.trashPermanentNoRewards}</p><p>{text.trashPermanentIsolation}</p></>:<>
+            {review?.confirm?<><p>{text.trashPermanentScope}</p><p>{text.trashPermanentNoRewards}</p></>:<>
                 {reason&&<p role="status">{reason}</p>}
                 <p>{text.trashInspectScope}</p>
             </>}

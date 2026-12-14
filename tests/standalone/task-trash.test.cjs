@@ -418,3 +418,61 @@ test('permanent deletion blocks unknown relations, pending or unreadable reward 
     assert.equal((await app.business.preparePermanentDeletion(unknown.id)).reason,'unsupported');
     assert.deepEqual(before.indexedDB.Task.find(row=>row.id===task.id).trash.version,1);
 });
+
+test('permanent batch validates the complete bounded selection, rechecks stale groups and rolls back all fences',async t=>{
+    let fail=false;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){if(fail&&phase==='business-commit')transaction.abort()}}});t.after(h.dispose);
+    const {app,data,storage}=h;
+    const a=await add(app,{name:'Batch A'}),b=await add(app,{name:'Batch B'}),live=await add(app,{name:'Keep live'});
+    const ac=await app.business.command({type:'addSubtask',values:{taskId:a.id,name:'A child'}});
+    const bc=await app.business.command({type:'addSubtask',values:{taskId:b.id,name:'B child'}});
+    await remove(app,a);await remove(app,b);
+    const ids=[a.id,b.id],before=await data.snapshotForInspection(),wallet=storage.getItem('FocusTodo.forestState');
+    await assert.rejects(app.business.preparePermanentBatchDeletion([a.id,a.id]),{code:'conflict'});
+    await assert.rejects(app.business.preparePermanentBatchDeletion(Array.from({length:51},(_,i)=>'id'+i)),{code:'conflict'});
+    const mixed=await app.business.preparePermanentBatchDeletion([a.id,b.id,live.id]);
+    assert.deepEqual(mixed.entries.map(e=>e.reason),[null,null,'gone']);assert.equal(mixed.confirm,undefined);
+    const review=await app.business.preparePermanentBatchDeletion(ids);assert.equal(review.children,2);assert(review.confirm);
+    ids.pop(); // Captured identity is immutable; caller changes cannot shrink the batch.
+    const pending=JSON.parse(wallet);pending.pending.push({id:b.id,itemType:1,date:h.clock.value-86400000,powerValue:5});
+    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    const rejected=await app.business.preparePermanentBatchDeletion([a.id,b.id]);
+    assert.equal(rejected.entries[1].pendingSunlight,5);assert.equal(rejected.confirm,undefined);
+    await assert.rejects(review.confirm(),{code:'conflict'});
+    storage.setItem('FocusTodo.forestState',wallet);
+    assert.deepEqual(await data.snapshotForInspection(),before);
+    const member=(await rows(data,'Subtask')).find(row=>row.id===bc.id);
+    await seed(data,'Subtask',[{...member,name:'New B child name'}]);
+    await assert.rejects(review.confirm(),{code:'conflict'});
+    const changed=await data.snapshotForInspection();
+    const fresh=await app.business.preparePermanentBatchDeletion([a.id,b.id]);
+    fail=true;await assert.rejects(fresh.confirm());fail=false;
+    assert.deepEqual(await data.snapshotForInspection(),changed);
+    await fresh.confirm();
+    const after=await data.snapshotForInspection();
+    for(const id of [a.id,b.id])assert.deepEqual(after.indexedDB.Task.find(row=>row.id===id),{id,state:-1,trash:{version:2,permanent:true}});
+    for(const [id,taskId] of [[ac.id,a.id],[bc.id,b.id]])assert.deepEqual(after.indexedDB.Subtask.find(row=>row.id===id),{id,state:-1,taskId,trashGroup:{version:2,permanent:true}});
+    assert.deepEqual(after.indexedDB.Task.find(row=>row.id===live.id),changed.indexedDB.Task.find(row=>row.id===live.id));
+    assert.equal(storage.getItem('FocusTodo.forestState'),wallet);
+    data.validate(after);
+    await assert.rejects(fresh.confirm(),{code:'conflict'});
+});
+
+test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
+    const h=await openProtected();t.after(h.dispose);const {app,data}=h;
+    const ids=[];
+    for(const letter of ['A','B']){
+        const task=await add(app,{name:'Large '+letter});
+        const child=await app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Child'}});
+        const tomb=await remove(app,task), original=(await rows(data,'Subtask')).find(row=>row.id===child.id);
+        const extra=Array.from({length:1000},(_,i)=>({...original,id:'large-'+letter+'-'+i}));
+        await seed(data,'Subtask',extra);
+        await seed(data,'Task',[{...tomb,trash:{...tomb.trash,children:[child.id,...extra.map(row=>row.id)]}}]);
+        ids.push(task.id);
+    }
+    const before=await data.snapshotForInspection();
+    for(const id of ids)assert((await app.business.preparePermanentDeletion(id)).confirm);
+    const batch=await app.business.preparePermanentBatchDeletion(ids);
+    assert.equal(batch.children,2002);assert.equal(batch.overLimit,true);assert.equal(batch.confirm,undefined);
+    assert.deepEqual(batch.entries.map(e=>e.reason),[null,null]);assert.deepEqual(await data.snapshotForInspection(),before);
+});

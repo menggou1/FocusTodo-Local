@@ -386,3 +386,7 @@
 
 .emergency-focus-range>label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin:10px 0;color:var(--workspace-text)}
 .emergency-focus-range input[type=date]{font:14px/28px var(--workspace-font);color:var(--workspace-text);background:var(--workspace-panel);border:1px solid var(--legacy-setting-border);border-radius:6px;height:30px;padding:0 8px;max-width:100%;min-width:0}
+
+/* Batch review includes long task names and explanatory status text, not just numeric cells. */
+.task-trash-permanent-batch .legacy-backup-analysis th{width:44%;overflow-wrap:anywhere}
+.task-trash-permanent-batch .legacy-backup-analysis td:last-child{width:56%;white-space:normal;overflow-wrap:anywhere}

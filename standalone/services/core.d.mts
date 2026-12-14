@@ -212,6 +212,11 @@ export interface CoreServices {
             originalList:Entity|null;reason:'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null;
             pendingSunlight:number|null;confirm?:()=>Promise<unknown>;
         }>>;
+        preparePermanentBatchDeletion(ids:readonly string[]):Promise<Readonly<{
+            entries:readonly Readonly<{id:string;name:string;groupChildren:number|null;originalList:Entity|null;pendingSunlight:number|null;
+                reason:'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null}>[];
+            children:number;overLimit:boolean;confirm?:()=>Promise<unknown>;
+        }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
             entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
             destinations: readonly Entity[];

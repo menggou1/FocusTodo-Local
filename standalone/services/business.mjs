@@ -154,6 +154,23 @@ function permanentDeletionReview(values,id,readLedger){
     return {summary,task,children,projects,records,schedules,sessions,rewards,reason};
 }
 
+const permanentBatchLimit=50, permanentBatchMembersLimit=2000;
+function permanentBatchReview(values,ids,readLedger){
+    invariant(Array.isArray(ids)&&ids.length>0&&ids.length<=permanentBatchLimit&&
+        ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=160)&&new Set(ids).size===ids.length,
+        'Invalid permanent deletion selection','conflict');
+    let ledger;try{ledger=readLedger?.()}catch{/* Unreadable ledger blocks each group. */}
+    const entries=ids.map(id=>{
+        const task=values.tasks.find(row=>row.id===id);
+        if(task?.state!==-1||permanentTaskFence(task))return {id,name:'',reason:'gone'};
+        if(!validTrashMarker(task.trash))return {id,name:String(task.name??''),reason:Object.hasOwn(task,'trash')?'unsupported':'legacy'};
+        const review=permanentDeletionReview(values,id,()=>ledger);
+        return {id,name:review.summary.name,reason:review.reason,review};
+    });
+    const children=entries.reduce((sum,entry)=>sum+(entry.review?.children.length??0),0);
+    return {entries,children,overLimit:children>permanentBatchMembersLimit};
+}
+
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {}, readPurgeLedger }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
@@ -188,7 +205,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
-        const write=request.type==='confirmPermanentTaskDeletion'?data.writePermanentTrash:data.write;
+        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch'].includes(request.type)?data.writePermanentTrash:data.write;
         const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
@@ -321,18 +338,27 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row);
                 return removeTask(row);
             }
-            case 'confirmPermanentTaskDeletion': {
-                const review=permanentDeletionReview(values,input.id,readPurgeLedger);
-                invariant(sameValue(review,input.review),'Task, related data or reward state changed; review permanent deletion again','conflict');
-                invariant(!review.reason,'Permanent deletion is unavailable for this group','trash-unavailable');
-                for(const child of review.children){
-                    const fence={id:child.id,state:-1,taskId:review.task.id,trashGroup:permanentTrashMarker()};
-                    invariant(permanentChildFence(fence),'Invalid permanent subtask fence');
-                    put('Subtask',fence);
-                }
-                const fence={id:review.task.id,state:-1,trash:permanentTrashMarker()};
-                invariant(permanentTaskFence(fence),'Invalid permanent task fence');
-                return put('Task',fence);
+            case 'confirmPermanentTaskDeletion':
+            case 'confirmPermanentTaskBatch': {
+                const batch=input.type==='confirmPermanentTaskBatch';
+                const reviewed=batch?permanentBatchReview(values,input.ids,readPurgeLedger):permanentDeletionReview(values,input.id,readPurgeLedger);
+                invariant(sameValue(reviewed,input.review),'Task, related data or reward state changed; review permanent deletion again','conflict');
+                const reviews=batch?reviewed.entries.map(entry=>entry.review):[reviewed];
+                invariant((!batch||!reviewed.overLimit)&&reviews.every(review=>review&&!review.reason),
+                    'Permanent deletion is unavailable for this selection','trash-unavailable');
+                // Validate every group before the first write. All fences share
+                // this one protected transaction, never independent commands.
+                const erased=reviews.map(review=>{
+                    for(const child of review.children){
+                        const fence={id:child.id,state:-1,taskId:review.task.id,trashGroup:permanentTrashMarker()};
+                        invariant(permanentChildFence(fence),'Invalid permanent subtask fence');
+                        put('Subtask',fence);
+                    }
+                    const fence={id:review.task.id,state:-1,trash:permanentTrashMarker()};
+                    invariant(permanentTaskFence(fence),'Invalid permanent task fence');
+                    return put('Task',fence);
+                });
+                return batch?erased:erased[0];
             }
             case 'restoreTask': {
                 const task = values.tasks.find(row => row.id === input.id && row.state === -1);
@@ -472,6 +498,25 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             return Object.freeze({...review.summary,originalList:original??null,reason:review.reason,
                 pendingSunlight:review.rewards?.grams??null,
                 ...(!review.reason?{confirm:()=>command({type:'confirmPermanentTaskDeletion',id,review})}:{})});
+        },
+        async preparePermanentBatchDeletion(selection) {
+            const ids=Array.isArray(selection)?[...selection]:[];
+            // Bound inputs before any database collection.
+            invariant(ids.length>0&&ids.length<=permanentBatchLimit&&new Set(ids).size===ids.length&&
+                ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=160),'Invalid permanent deletion selection','conflict');
+            const review=immutable(await data.themeStorageOperation(async guard=>{
+                const result=await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>permanentBatchReview(values,ids,readPurgeLedger)));
+                guard();return result;
+            },{inspect:true,resourcePreparation:true}));
+            return Object.freeze({entries:Object.freeze(review.entries.map(entry=>Object.freeze({
+                id:entry.id,name:entry.name,reason:entry.reason,
+                groupChildren:entry.review?.summary.groupChildren??null,
+                originalList:entry.review?.projects.find(row=>row.id===entry.review.task.projectId)??null,
+                pendingSunlight:entry.review?.rewards?.grams??null,
+            }))),children:review.children,overLimit:review.overLimit,
+                ...(!review.overLimit&&review.entries.every(entry=>!entry.reason)?{
+                    confirm:()=>command({type:'confirmPermanentTaskBatch',ids,review})
+                }:{})});
         },
         async prepareTrashRestore(selection) {
             invariant(selection.length && new Set(selection).size === selection.length &&

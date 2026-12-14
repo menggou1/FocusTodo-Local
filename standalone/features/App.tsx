@@ -1,4 +1,5 @@
 import { TrashDeletionInspection } from './workspace/TrashDeletionInspection';
+import { TrashBatchDeletionDialog } from './workspace/TrashBatchDeletionDialog';
 import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
 import { TrashBatchRestoreDialog } from './workspace/TrashBatchRestoreDialog';
@@ -80,6 +81,9 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const [inspectingTrashTask,setInspectingTrashTask]=useState<Entity|null>(null);
   const [trashSelection,setTrashSelection]=useState<ReadonlySet<string>|null>(null);
   const [trashBatch,setTrashBatch]=useState<readonly Entity[]|null>(null);
+  const [purgeBatch,setPurgeBatch]=useState<readonly string[]|null>(null);
+  const [purgedCount,setPurgedCount]=useState(0);
+  const purgeReviewButton=useRef<HTMLButtonElement>(null);
   const [restoredCount,setRestoredCount]=useState(0);
   const batchFocus=useRef<'review'|'heading'|null>(null);
   const batchReviewButton=useRef<HTMLButtonElement>(null);
@@ -138,6 +142,13 @@ function Workspace({storageReady}:{storageReady:boolean}) {
     batchFocus.current=null;
     (destination??heading.current)?.focus();
   },[trashBatch,trashSelection]);
+  const purgeFocus=useRef(false);
+  useEffect(()=>{
+    if(purgeBatch||!purgeFocus.current)return;
+    purgeFocus.current=false;
+    const button=purgeReviewButton.current;
+    (button&&!button.disabled?button:heading.current)?.focus();
+  },[purgeBatch,trashSelection]);
   const focusHeading = useRef(false);
   useEffect(()=>{if(!sortOpen)return;const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();setSortOpen(false)}};document.addEventListener('keydown',onKey);return()=>document.removeEventListener('keydown',onKey)},[sortOpen]);
   const timerReturn=useRef<{view:View;selected:string}>({view:{kind:'project',id:'id-deadline-today'},selected:''});
@@ -169,7 +180,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const project = view.kind === 'project' ? projects.find(row => row.id === view.id && row.state === 0) || fallback : undefined;
   const trashView = project?.id === trashProjectId && project.type === trashProjectType;
   useEffect(()=>{
-    if(!trashView){setTrashSelection(null);setRestoredCount(0)}
+    if(!trashView){setTrashSelection(null);setRestoredCount(0);setPurgedCount(0)}
   },[trashView]);
   const menuTask = taskMenu && snapshot.tasks.find(row => row.id === taskMenu.id && row.state === (trashView ? -1 : 0));
   useEffect(()=>{if(taskMenu&&!menuTask)setTaskMenu(null)},[taskMenu,menuTask]);
@@ -607,15 +618,19 @@ function Workspace({storageReady}:{storageReady:boolean}) {
               }}/></div>
             </PickerField>}
           </form>}
-          {trashView&&(trashRows.length>0||trashSelection||restoredCount>0)&&<div className="trash-selection-bar">
+          {trashView&&(trashRows.length>0||trashSelection||restoredCount>0||purgedCount>0)&&<div className="trash-selection-bar">
             {(trashRows.length>0||trashSelection)&&<button type="button" onClick={()=>{
-              setRestoredCount(0);setTrashSelection(trashSelection?null:new Set());
+              setRestoredCount(0);setPurgedCount(0);setTrashSelection(trashSelection?null:new Set());
             }}>{trashSelection?text.cancel:text.trashSelect}</button>}
             {trashSelection?<>
               <span role="status">{text.trashBatchSelected.replace('{count}',String(selectedTrashRows.length))}</span>
               <button type="button" ref={batchReviewButton} disabled={!selectedTrashRows.length||busy||blocked}
                 onClick={()=>setTrashBatch(selectedTrashRows)}>{text.trashReview}</button>
-            </>:restoredCount>0&&<span role="status">{text.trashBatchDone.replace('{count}',String(restoredCount))}</span>}
+              <button type="button" ref={purgeReviewButton} disabled={!trashSelection.size||trashSelection.size>50||busy||blocked}
+                onClick={()=>setPurgeBatch([...trashSelection])}>{text.trashBatchPermanent}</button>
+              {trashSelection.size!==selectedTrashRows.length&&<span role="status">{text.trashBatchGone}</span>}
+              {trashSelection.size>50&&<span role="status">{text.trashBatchPermanentLimit}</span>}
+            </>:purgedCount>0?<span role="status">{text.trashBatchPermanentDone.replace('{count}',String(purgedCount))}</span>:restoredCount>0&&<span role="status">{text.trashBatchDone.replace('{count}',String(restoredCount))}</span>}
           </div>}
           {trashView?<ul className="workspace-tasks" aria-label={title}>{trashRows.map(task=>taskRow(task,trashRows))}</ul>:!completedView && taskGroups(visibleActive, searching ? searchGrouping : project, projects, text, services.language.locale).map(group => {
             const sortGroup = customOrder || (folderOrder && composerLists.some(list => list.id === group.id)) ? group.id : null;
@@ -642,6 +657,13 @@ function Workspace({storageReady}:{storageReady:boolean}) {
       if(count){setTrashSelection(null);setRestoredCount(count)}
       setTrashBatch(null);
     }}/>}
+    {purgeBatch&&<TrashBatchDeletionDialog selection={purgeBatch}
+      selectionActive={!!trashView&&trashSelection?.size===purgeBatch.length&&purgeBatch.every(id=>trashSelection.has(id))}
+      close={count=>{
+        purgeFocus.current=true;
+        if(count){setTrashSelection(null);setRestoredCount(0);setPurgedCount(count)}
+        setPurgeBatch(null);
+      }}/>}
     {restoringTask&&<TrashRestoreDialog task={restoringTask} projects={projects} restore={id=>restoreTask(restoringTask,id)} close={restored=>closeRestoreDialog(restoringTask,restored)}/>}
     {inspectingTrashTask&&<TrashDeletionInspection task={inspectingTrashTask} close={()=>{
       restoreFocus.current={id:inspectingTrashTask.id,restored:false};
