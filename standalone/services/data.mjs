@@ -214,7 +214,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     }
     function transaction(db, names, mode, body) {
         return new Promise((resolve, reject) => {
-            let tx, result, failure;
+            let tx, result, failure, abortRequested = false;
             try {
                 const scope = mode === 'readwrite' ? [...new Set([...(typeof names === 'string' ? [names] : names), 'LocalMeta'])] : names;
                 tx = nativeTransaction.call(db, scope, mode);
@@ -223,8 +223,19 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 tx.onabort = () => { transactions.delete(tx); reject(failure || tx.error || new Error(translate('数据库事务已取消。'))); };
                 tx.onerror = () => { failure = tx.error || failure; };
                 fault('transaction-start', { stores: names, mode, transaction: tx });
-                const fail = error => { failure = error; tx.abort(); };
-                const run = () => { try { body(tx, value => { result = value; }, fail); } catch (error) { fail(error); } };
+                const fail = error => {
+                    failure ||= error;
+                    // A native success event already being dispatched may still
+                    // reach its guard after dispose() aborted the transaction.
+                    // Let onabort settle it; never request a second abort.
+                    if (disposed || abortRequested) return;
+                    abortRequested = true;
+                    tx.abort();
+                };
+                const run = () => {
+                    if (disposed || abortRequested) return;
+                    try { body(tx, value => { result = value; }, fail); } catch (error) { fail(error); }
+                };
                 if (tx.objectStoreNames.contains('LocalMeta')) {
                     const meta = tx.objectStore('LocalMeta');
                     const guard = (protocol, site) => {
