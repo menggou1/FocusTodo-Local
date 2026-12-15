@@ -266,12 +266,21 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             }};
         },
         async prepareResourceImport(signal) {
-            const {preview,commit,rehearse}=await imageStage.prepareImport(signal);
-            return {preview,...(rehearse?{rehearse}:{}),...(commit?{async commit(signal,available){
+            const {preview,commit,rehearse,saveCandidate}=await imageStage.prepareImport(signal);
+            return {preview,...(rehearse?{rehearse}:{}),...(saveCandidate?{async saveCandidate(signal,available){
+                const result=await saveCandidate(signal,available);
+                if(result==='saved')data.changed('image-stage');
+                return result;
+            }}:{}),...(commit?{async commit(signal,available){
                 const result=await commit(signal,available);
                 if(result==='prepared')data.changed('image-stage');
                 return result;
             }}:{})};
+        },
+        async revokeResourceCandidate(signal){
+            const result=await imageStage.revokeCandidate(signal);
+            data.changed('image-stage');
+            return result;
         },
         async clearImageStage(signal) {
             const result = await imageStage.clear(signal);

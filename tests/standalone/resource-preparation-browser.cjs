@@ -28,7 +28,9 @@ async function stage(p){
         const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(name,1);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
         const copy=await new Promise((resolve,reject)=>{const q=db.transaction('snapshots').objectStore('snapshots').get('verified');q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});db.close();
         if(!copy)return {empty:true};
-        return {...copy,resources:await Promise.all(copy.resources.map(async row=>({digest:row.digest,blobBytes:Array.from(new Uint8Array(await row.blob.arrayBuffer()))})))};
+        const candidate=copy.candidateSnapshot;
+        return {...copy,resources:await Promise.all(copy.resources.map(async row=>({digest:row.digest,blobBytes:Array.from(new Uint8Array(await row.blob.arrayBuffer()))}))),
+            ...(candidate?{candidateSnapshot:{...candidate,resources:await Promise.all(candidate.resources.map(async ({blob,...row})=>({...row,mimeType:blob.type,blobBytes:Array.from(new Uint8Array(await blob.arrayBuffer()))})))}}:{})};
     },stageName);
 }
 async function stageKeys(p){
@@ -168,7 +170,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     assert.equal(ref('wallpaper','custom_blue').ownerOriginalRef,'wallpaperOriginal/custom_blue');
     assert.equal(ref('avatar',null).ownerOriginalRef,'avatarOriginal/');
     assert.equal(ref('wallpaper','custom_red').ownerOriginalRef,null);
-    await prep.getByRole('status').scrollIntoViewIfNeeded();await layout(p);await shot(p,'prepared');
+    await status(/matches the saved preparation manifest/,/与已保存准备清单一致/).scrollIntoViewIfNeeded();await layout(p);await shot(p,'prepared');
     assert.deepEqual(await original(p),stable);
     // Reopening does not trust a stored label: it rechecks current bytes/version.
     await close();await open();await check();await saved();await confirm.click();await saved();assert.deepEqual(await stage(p),copy);
@@ -239,7 +241,61 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Renamed source'}})});
     await check();await readyStatus();assert.deepEqual(await stage(p),copy);
     await setting(p,initial);await check();await saved();
-    await close();
+    // A separately confirmed retained candidate lives inside the same staged
+    // record, never in authoritative settings or a second database.
+    const retain=prep.getByRole('button',{name:t('Confirm isolated candidate','确认保存隔离候选'),exact:true});
+    const verified=()=>status(/candidate is saved and reverified/,/隔离候选已保存，并与当前来源/).waitFor();
+    const noCandidate=()=>status(/No isolated candidate saved/,/未保存隔离候选/).waitFor();
+    const revoke=prep.getByRole('button',{name:t('Revoke isolated candidate','撤销隔离候选'),exact:true});
+    const approveRevoke=prep.getByRole('button',{name:t('Confirm candidate revocation','确认撤销候选'),exact:true});
+    await noCandidate();await retain.scrollIntoViewIfNeeded();await layout(p);await shot(p,'candidate-entry');
+    await estimate(1);await retain.click();await alert(/quota is too low/,/配额不足/).waitFor();assert.deepEqual(await stage(p),copy);await estimate(5e6);
+    await check();await saved();
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
+        if(value?.candidateSnapshot){IDBObjectStore.prototype.put=put;throw new DOMException('Synthetic candidate quota','QuotaExceededError')}
+        return put.call(this,value,key);
+    }});
+    await retain.click();await alert(/quota is too low/,/配额不足/).waitFor();assert.deepEqual(await stage(p),copy);
+    await check();await saved();
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
+        if(value?.candidateSnapshot){IDBObjectStore.prototype.put=put;value={...value,candidateSnapshot:{...value.candidateSnapshot,resources:value.candidateSnapshot.resources.map((row,i)=>i?row:{...row,blob:new Blob([new Uint8Array(row.bytes)],{type:row.mime})})}}}
+        return put.call(this,value,key);
+    }});
+    await retain.click();await alert(/could not be verified/,/核验失败/).waitFor();assert.deepEqual(await stage(p),copy);
+    await check();await saved();
+    await p.evaluate(()=>{const put=IDBObjectStore.prototype.put,read=Blob.prototype.arrayBuffer;IDBObjectStore.prototype.put=function(value,key){
+        if(value?.candidateSnapshot){IDBObjectStore.prototype.put=put;Blob.prototype.arrayBuffer=function(){Blob.prototype.arrayBuffer=read;window.candidateHeld=true;return new Promise(resolve=>{window.releaseCandidateRead=()=>read.call(this).then(resolve)})}}
+        return put.call(this,value,key);
+    }});
+    await retain.click();await p.waitForFunction(()=>window.candidateHeld===true);
+    await prep.getByRole('button',{name:t('Cancel preparation','取消准备'),exact:true}).click();
+    await status(/Preparation stopped/,/已停止准备操作/).waitFor();await p.evaluate(()=>window.releaseCandidateRead());assert.deepEqual(await stage(p),copy);
+    await check();await saved();
+    // Source changes after the actual put, before verification completes.
+    await p.evaluate(({prefix,themes})=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
+        if(value?.candidateSnapshot){IDBObjectStore.prototype.put=put;localStorage.setItem(prefix+'lexible-custom-themes',themes)}
+        return put.call(this,value,key);
+    }},{prefix,themes:JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Changed during candidate'}})});
+    await retain.click();await alert(/Image sources changed/,/图片来源已变化/).waitFor();assert.deepEqual(await stage(p),copy);
+    await setting(p,initial);await check();await saved();await retain.click();await verified();
+    const retained=await stage(p),candidate=retained.candidateSnapshot;assert.deepEqual(candidate.plan,plan);
+    assert.equal(candidate.resources.length,3);assert.equal(candidate.plan.references.length,6);
+    assert(candidate.resources.every(row=>row.mimeType===row.mime&&hash(Buffer.from(row.blobBytes))===row.digest));
+    const {candidateSnapshot:discard,...stagingOnly}=retained;assert.deepEqual(stagingOnly,copy);
+    assert.deepEqual(await stageKeys(p),keys);assert.deepEqual(await original(p),stable);
+    await status(/candidate is saved and reverified/,/隔离候选已保存，并与当前来源/).scrollIntoViewIfNeeded();
+    await layout(p);await shot(p,'candidate-saved');
+    await close();await p.reload();await p.getByTestId('app-shell').waitFor();await profile(p);await open();await check();await verified();
+    assert.deepEqual(await stage(p),retained);
+    const peer=await h.context.newPage();await ready(peer,url);
+    await setting(peer,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Peer source changed'}})});
+    await status(/Sources or staging changed/,/来源或暂存已变化/).waitFor();await check();await alert(/candidate is stale or damaged/,/隔离候选过时或损坏/).waitFor();
+    assert.equal(await retain.count(),0);await revoke.click();await prep.getByRole('button',{name:t('Cancel revocation','取消撤销'),exact:true}).click();
+    assert.deepEqual(await stage(p),retained);
+    await revoke.click();await approveRevoke.click();await status(/candidate was revoked or was absent/,/隔离候选已撤销或原本不存在/).waitFor();
+    assert.deepEqual(await stage(p),copy);
+    await setting(peer,initial);await peer.close();await check();await saved();await noCandidate();
+    await retain.click();await verified();await close();
     // Actual V3 download and restore still use the original source, not the manifest.
     const titleV3=t('Download full V3 backup','下载完整 V3 备份');
     await p.getByRole('button',{name:titleV3,exact:true}).click();
@@ -247,7 +303,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     const [download]=await Promise.all([p.waitForEvent('download'),v3.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
     const payload=await readV3Download(download);
     assert.equal(payload.localStorage.Portrait,avatar);assert.equal(payload.localStorage['lexible-custom-themes'],initial['lexible-custom-themes']);
-    assert(!JSON.stringify(payload).includes('importPlan'));assert(!Object.hasOwn(payload.indexedDB,'snapshots'));
+    assert(!JSON.stringify(payload).includes('importPlan'));assert(!JSON.stringify(payload).includes('candidateSnapshot'));assert(!Object.hasOwn(payload.indexedDB,'snapshots'));
     await v3.getByRole('button',{name:t('Close','关闭'),exact:true}).click();await v3.waitFor({state:'detached'});
     await ready(q,url);await profile(q);await q.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
     const restore=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
@@ -264,7 +320,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await clear.getByRole('status').getByText(t(/Staged images cleared/,/已清除暂存图片/)).waitFor();
     assert.deepEqual(await stage(p),{empty:true});assert.deepEqual(await original(p),stable);
     assert.deepEqual(h.errors,[]);assert.deepEqual(target.errors,[]);assert.deepEqual(h.external,[]);assert.deepEqual(target.external,[]);
-    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout, actual row rehearsal / repeats / rollback / quota / corrupt readback / source drift / cancellation');
+    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout, actual row rehearsal / repeats / rollback / quota / corrupt readback / source drift / cancellation; retained candidate / fault rollback / refresh / cross-tab stale / revoke / V3 exclusion');
  }catch(e){await shot(h.page,'failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
  finally{await h.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

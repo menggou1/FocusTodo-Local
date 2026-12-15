@@ -9,7 +9,7 @@ async function fixture() {
     const indexedDB = new IDBFactory();
     const source = {value:'initial', reads:0, changeAt:Infinity, blocked:false};
     let tail=Promise.resolve();
-    const {prepare,prepareImport,clear,inspect}=createImageStage({
+    const {prepare,prepareImport,revokeCandidate,clear,inspect}=createImageStage({
         indexedDB, name, crypto:globalThis.crypto,keyRange:IDBKeyRange,
         protectSource:body=>{
             const run=tail.then(async()=>{
@@ -55,7 +55,7 @@ async function fixture() {
             open.onerror=()=>reject(open.error);
         });
     }
-    return {prepare,prepareImport,clear,inspect,indexedDB,source,read};
+    return {prepare,prepareImport,revokeCandidate,clear,inspect,indexedDB,source,read};
 }
 
 test('image staging prepares without opening IndexedDB; quota and cancellation before confirm make no writes', async()=>{
@@ -362,4 +362,79 @@ test('resource rehearsal abort during actual candidate readback restores all scr
         await reached;controller.abort();await assert.rejects(pending,{name:'AbortError'});release();
         assert.deepEqual(await stageKeys(indexedDB),keys);assert.deepEqual(await read(),before);
     }finally{IDBObjectStore.prototype.add=native;Blob.prototype.arrayBuffer=readBlob}
+});
+
+test('explicit candidate persists under the verified row, rechecks on reopen, preserves staged/source bytes and revokes only itself',async()=>{
+    const {prepare,prepareImport,revokeCandidate,clear,source,indexedDB,read}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const draft=await prepareImport(signal());await assert.rejects(draft.saveCandidate(signal(),null),{code:'verification'});
+    await draft.commit(signal(),null);
+    const before=await read(),keys=await stageKeys(indexedDB);
+    assert.equal(await draft.saveCandidate(signal(),null),'saved');
+    const saved=await read();
+    assert.deepEqual(saved.candidateSnapshot.plan,before.importPlan);
+    assert.equal(saved.candidateSnapshot.resources[0].blob.type,'image/png');
+    assert.equal(await saved.candidateSnapshot.resources[0].blob.text(),'initial');
+    const {candidateSnapshot,...original}=saved;assert.deepEqual(original,before);
+    assert.deepEqual(await stageKeys(indexedDB),keys);
+    assert.equal((await prepareImport(signal())).preview.candidateState,'verified');
+    assert.equal(await draft.saveCandidate(signal(),null),'reused');
+    const damaged={...saved,candidateSnapshot:{...saved.candidateSnapshot,resources:saved.candidateSnapshot.resources.map(row=>({...row,blob:new Blob([new Uint8Array(row.bytes)],{type:row.mime})}))}};
+    await stageKeys(indexedDB,{key:'verified',value:damaged});
+    assert.equal((await prepareImport(signal())).preview.candidateState,'stale');
+    await assert.rejects(draft.saveCandidate(signal(),null),{code:'candidate-conflict'});
+    // A failed revocation must retain the prior isolated row and generation.
+    const native=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(value,key){
+        if(key==='verified'&&!Object.hasOwn(value,'candidateSnapshot'))throw new DOMException('Synthetic revocation fault','QuotaExceededError');
+        return native.call(this,value,key);
+    };
+    try{await assert.rejects(revokeCandidate(signal()),{code:'quota'})}finally{IDBObjectStore.prototype.put=native}
+    assert.deepEqual(await read(),damaged);assert.deepEqual(await stageKeys(indexedDB),keys);
+    await stageKeys(indexedDB,{key:'verified',value:saved});
+    source.metadata='changed';assert.equal((await prepareImport(signal())).preview.candidateState,'stale');
+    assert.equal(await revokeCandidate(signal()),'revoked');
+    assert.deepEqual(await read(),before);
+    source.metadata=null;assert.equal((await prepareImport(signal())).preview.candidateState,'none');
+    await assert.rejects(draft.saveCandidate(signal(),null),{code:'cleared'});
+    const refreshed=await prepareImport(signal());await refreshed.saveCandidate(signal(),null);
+    await clear(signal());assert.equal(await read(),undefined);
+});
+test('candidate creation rejects stale source, quota, corrupt readback, cancellation and stale revocation without committing',async()=>{
+    const {prepare,prepareImport,revokeCandidate,source,indexedDB,read}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const trial=await prepareImport(signal());await trial.commit(signal(),null);
+    const before=await read(),put=IDBObjectStore.prototype.put,readBlob=Blob.prototype.arrayBuffer;
+    await assert.rejects(trial.saveCandidate(signal(),1),{code:'quota'});
+    source.versionBlocked=true;await assert.rejects(trial.saveCandidate(signal(),null),{code:'resource-version'});source.versionBlocked=false;
+    try{
+        IDBObjectStore.prototype.put=function(value,key){
+            if(value?.candidateSnapshot)throw new DOMException('Synthetic quota','QuotaExceededError');
+            return put.call(this,value,key);
+        };
+        await assert.rejects(trial.saveCandidate(signal(),null),{code:'quota'});
+        IDBObjectStore.prototype.put=function(value,key){
+            if(value?.candidateSnapshot)value={...value,candidateSnapshot:{...value.candidateSnapshot,resources:value.candidateSnapshot.resources.map(row=>({...row,blob:new Blob([new Uint8Array(row.bytes)],{type:row.mime})}))}};
+            return put.call(this,value,key);
+        };
+        await assert.rejects(trial.saveCandidate(signal(),null),{code:'verification'});
+        IDBObjectStore.prototype.put=function(value,key){
+            if(value?.candidateSnapshot)source.metadata='changed mid-write';
+            return put.call(this,value,key);
+        };
+        await assert.rejects(trial.saveCandidate(signal(),null),{code:'source-changed'});source.metadata=null;
+        const controller=new AbortController();let release,entered;
+        const reached=new Promise(resolve=>entered=resolve);
+        IDBObjectStore.prototype.put=function(value,key){
+            if(value?.candidateSnapshot){
+                Blob.prototype.arrayBuffer=function(){Blob.prototype.arrayBuffer=readBlob;entered();return new Promise(resolve=>{release=()=>readBlob.call(this).then(resolve)})};
+            }
+            return put.call(this,value,key);
+        };
+        const pending=trial.saveCandidate(controller.signal,null);await reached;controller.abort();await assert.rejects(pending,{name:'AbortError'});release();
+    }finally{IDBObjectStore.prototype.put=put;Blob.prototype.arrayBuffer=readBlob}
+    assert.deepEqual(await read(),before);
+    assert.equal(await revokeCandidate(signal()),'empty');
+    await assert.rejects(trial.saveCandidate(signal(),null),{code:'cleared'});
+    assert.equal((await prepareImport(signal())).preview.candidateState,'none');
 });

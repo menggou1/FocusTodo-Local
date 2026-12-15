@@ -81,7 +81,7 @@ export function ImageStage({t,display}:{t:(zh:string,en:string)=>string;display:
     </table>}
     {preview?.libraryUnknown&&<p>{t('壁纸库中还有无法确认的内容。','Some wallpaper contents could not be inventoried.')}</p>}
     {preview?.missingActive&&<p>{t('缺失的当前主题图片没有副本。','The missing active theme image could not be copied.')}</p>}
-    {state.mode==='confirm'&&<p>{t('确认会创建或更新这一份暂存副本。目标浏览器可能额外占用空间。','Confirmation creates or replaces this one staging copy. Actual browser storage costs may be higher.')}</p>}
+    {state.mode==='confirm'&&<p>{t('确认会创建或更新这一份暂存副本。若替换不同来源，原隔离候选也会移除。目标浏览器可能额外占用空间。','Confirmation creates or replaces this one staging copy. Replacing it with different sources also removes the isolated candidate. Actual browser storage costs may be higher.')}</p>}
     {waiting&&<p role="status">{state.mode==='saving'?t('正在写入并读回核验…','Saving and verifying the staged bytes…'):t('正在准备可复制的图片…','Preparing eligible images…')}</p>}
     {state.mode==='empty'&&<p role="status">{t('未发现可暂存的本地图片，本次没有写入。','No eligible local images were found. This run made no writes.')}</p>}
     {state.mode==='done'&&<p role="status">{state.result==='created'?t('暂存副本已逐字节核验。原数据已保留。','The staging copy was verified byte for byte. Originals were retained.'):t('已有副本与本次来源一致，重新核验通过。原数据已保留。','The existing copy matches this source and was verified again. Originals were retained.')}</p>}

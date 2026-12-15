@@ -25,7 +25,7 @@ export function ClearImageStage({close}:{close:()=>void}) {
 
   const canClear=state==='confirm'||state==='failed';
   return <Dialog className="legacy-backup-dialog local-data-check clear-image-stage" title={t(...clearImageStageLabel)} close={close}>{dismiss=><>
-    <p>{t('只清除这个浏览器中的图片暂存副本。原头像、壁纸、任务及已下载的备份会保留。','This clears only the staging copy in this browser. Existing avatars, wallpapers, tasks and downloaded backups are kept.')}</p>
+    <p>{t('只清除这个浏览器中的图片暂存副本及保留的隔离候选。原头像、壁纸、任务及已下载的备份会保留。','This clears only the staging copy and retained isolated candidate in this browser. Existing avatars, wallpapers, tasks and downloaded backups are kept.')}</p>
     {state==='pending'&&<p role="status">{t('正在清除暂存副本…','Clearing the staged copy…')}</p>}
     {state==='cleared'&&<p role="status">{t('已清除暂存图片。','Staged images cleared.')}</p>}
     {state==='empty'&&<p role="status">{t('没有暂存图片需要清除。','There are no staged images to clear.')}</p>}

@@ -69,6 +69,22 @@ function samePlan(a,b){
         a[key]===value);
 }
 
+// A retained candidate is a nested, non-authoritative snapshot in the
+// existing verified row. Whole-stage replacement/clear removes it as well.
+async function sameCandidate(candidate,plan,generation,contents,signal){
+    if(!candidate||typeof candidate!=='object'||Object.keys(candidate).length!==4||
+        candidate.version!==1||candidate.generation!==generation||!samePlan(candidate.plan,plan)||
+        !Array.isArray(candidate.resources)||candidate.resources.length!==plan.resources.length)return false;
+    for(let i=0;i<plan.resources.length;i++){
+        const row=candidate.resources[i],expected=plan.resources[i];
+        if(!row||typeof row!=='object')return false;
+        const {blob,...metadata}=row;
+        if(!samePlan(metadata,expected)||!(blob instanceof Blob)||blob.type!==expected.mime||blob.size!==expected.bytes)return false;
+        if(!sameBytes(new Uint8Array(await untilAbort(blob.arrayBuffer(),signal)),contents.get(expected.digest)))return false;
+    }
+    return true;
+}
+
 async function sameCopy(existing, expected, contents, signal) {
     if (existing?.version !== 1 || existing.activeTheme !== expected.activeTheme ||
         !Array.isArray(existing.refs) || existing.refs.length !== expected.refs.length ||
@@ -81,6 +97,8 @@ async function sameCopy(existing, expected, contents, signal) {
         if (!(blob instanceof Blob) || blob.size !== bytes.length || !sameBytes(new Uint8Array(await untilAbort(blob.arrayBuffer(), signal)), bytes)) return false;
         signal.throwIfAborted();
     }
+    if(Object.hasOwn(expected,'candidateSnapshot')&&!await sameCandidate(existing.candidateSnapshot,
+        expected.importPlan,expected.candidateSnapshot.generation,contents,signal))return false;
     return true;
 }
 
@@ -435,8 +453,8 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
         const incomplete=preview.skipped>0||inventory.libraryState!=='readable'||inventory.unscannedEntries>0||
             inventory.excludedEntries>0||['missing','damaged','unclassified'].includes(inventory.activeState)||
             preview.bytes>10*1024*1024||Object.values(source).some(value=>typeof value==='string'&&value.length>4*1024*1024)||rows.some(row=>row.state!=='readable'&&row.state!=='absent');
-        if(incomplete){checkSource(source);return {preview:{...summary,state:'blocked'}}}
-        if(!refs.length){checkSource(source);return {preview:{...summary,state:'empty'}}}
+        if(incomplete){checkSource(source);return {preview:{...summary,state:'blocked',candidateState:'unknown'}}}
+        if(!refs.length){checkSource(source);return {preview:{...summary,state:'empty',candidateState:'unknown'}}}
         // Do not hash an unbounded damaged value or store a second copy of the
         // encoded legacy settings. Only the digest binds this exact capture.
         const input=new TextEncoder().encode(JSON.stringify(source));
@@ -448,18 +466,21 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
             const db=await existingStage(budget);
             try{
                 guard();checkSource(source);
-                if(!db)return {state:'needs-stage'};
+                if(!db)return {state:'needs-stage',candidateState:'none'};
                 const generation=(await readGeneration(db,budget))??0;
                 const copy=await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)),budget);
                 const matching=await matches(copy,budget);
                 const health=matching?null:await compareStage(copy,inventory,refs.map(ref=>({...ref,bytes:contents.get(ref.digest)})),crypto,budget);
+                const prepared=matching&&samePlan(copy.importPlan,plan);
+                const candidateState=!copy||!Object.hasOwn(copy,'candidateSnapshot')?'none':
+                    prepared&&await sameCandidate(copy.candidateSnapshot,plan,generation,contents,budget)?'verified':'stale';
                 guard();checkSource(source);
-                return {state:matching?(samePlan(copy.importPlan,plan)?'prepared':'ready'):'needs-stage',
-                    generation,health};
+                return {state:matching?(prepared?'prepared':'ready'):'needs-stage',
+                    generation,health,candidateState};
             }finally{db?.close()}
         });
         const stageStates=new Map(result.health?.state==='checked'?result.health.results.map(ref=>[referenceKey(ref),ref.state]):[]);
-        const reported={...summary,state:result.state,sourceDigest,rows:rows.map(ref=>({...ref,
+        const reported={...summary,state:result.state,candidateState:result.candidateState,sourceDigest,rows:rows.map(ref=>({...ref,
             stageState:ref.state!=='readable'?null:result.state==='ready'||result.state==='prepared'?'matching':stageStates.get(referenceKey(ref))??'unknownSource'}))};
         if(result.state==='needs-stage')return {preview:reported};
         return {preview:reported,async rehearse(rehearsalSignal,available){
@@ -472,6 +493,32 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
                     const assertCurrent=()=>{guard();checkSource(source)};
                     assertCurrent();
                     return await rehearseRows(db,expected,plan,contents,result.generation,assertCurrent,budget,keyRange,crypto);
+                }finally{db.close()}
+            },protectImport);
+        },async saveCandidate(candidateSignal,available){
+            candidateSignal.throwIfAborted();checkSource(source);
+            // The replacement may temporarily need space for both the existing
+            // staged Blob rows and the new candidate rows. Estimate conservatively.
+            if(available!==null&&available<preview.bytes*2+reserveBytes)throw stageError('quota');
+            return coordinated(candidateSignal,async (budget,guard)=>{
+                const db=await existingStage(budget);
+                if(!db)throw stageError('cleared');
+                try{
+                    const assertCurrent=()=>{guard();checkSource(source)};
+                    assertCurrent();
+                    if(((await readGeneration(db,budget))??0)!==result.generation)throw stageError('cleared');
+                    const copy=await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)),budget);
+                    if(!await sameCopy(copy,{...expected,importPlan:plan},contents,budget))throw stageError('verification');
+                    assertCurrent();
+                    if(Object.hasOwn(copy,'candidateSnapshot')){
+                        if(await sameCandidate(copy.candidateSnapshot,plan,result.generation,contents,budget)){assertCurrent();return 'reused'}
+                        throw stageError('candidate-conflict');
+                    }
+                    const blobs=new Map(copy.resources.map(row=>[row.digest,row.blob]));
+                    const candidateSnapshot={version:1,generation:result.generation,plan,
+                        resources:plan.resources.map(row=>({...row,blob:new Blob([blobs.get(row.digest)],{type:row.mime})}))};
+                    await replaceVerified(db,{...copy,candidateSnapshot},contents,assertCurrent,budget);
+                    return 'saved';
                 }finally{db.close()}
             },protectImport);
         },async commit(commitSignal,available){
@@ -488,6 +535,7 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
                     if(!await matches(copy,budget))throw stageError('verification');
                     assertCurrent();
                     if(samePlan(copy.importPlan,plan))return 'reused';
+                    if(Object.hasOwn(copy,'candidateSnapshot'))throw stageError('candidate-conflict');
                     // Keep the existing Blob rows, not a new isolated database.
                     const next={...copy,importPlan:plan};
                     await replaceVerified(db,next,contents,assertCurrent,budget);
@@ -496,6 +544,49 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
             },protectImport);
         }};
     }
+    async function revokeCandidate(signal){
+        if(!protectImport)throw stageError('resource-version');
+        return coordinated(signal,async (budget,guard)=>{
+            const db=await existingStage(budget);
+            if(!db)return 'empty';
+            try{
+                return await new Promise((resolve,reject)=>{
+                    budget.throwIfAborted();guard();
+                    const tx=db.transaction(storeName,'readwrite',{durability:'strict'}),store=tx.objectStore(storeName);
+                    let result='empty',failure;
+                    const stop=()=>fail(budget.reason);
+                    function fail(error){failure ||= error;try{tx.abort()}catch{/* terminal event settles */}}
+                    budget.addEventListener('abort',stop,{once:true});
+                    const cleanup=()=>budget.removeEventListener('abort',stop);
+                    tx.onabort=()=>{cleanup();reject(failure||budget.reason||tx.error||stageError('failed'))};
+                    tx.oncomplete=()=>{cleanup();resolve(result)};
+                    const read=store.get(copyKey),generation=store.get(generationKey);
+                    generation.onsuccess=()=>{
+                        try{
+                            budget.throwIfAborted();guard();
+                            const copy=read.result;
+                            if(!copy)return;
+                            if(copy.version!==1)throw stageError('verification');
+                            const current=generation.result??0;
+                            if(!Number.isSafeInteger(current)||current<0||current>=Number.MAX_SAFE_INTEGER)throw stageError('verification');
+                            // Fence confirmations prepared before this explicit revocation
+                            // even if there was no retained candidate yet.
+                            store.put(current+1,generationKey);
+                            if(!Object.hasOwn(copy,'candidateSnapshot'))return;
+                            const {candidateSnapshot:discard,...retained}=copy;
+                            store.put(retained,copyKey);
+                            const verify=store.get(copyKey);
+                            verify.onsuccess=()=>{
+                                try{budget.throwIfAborted();guard();if(Object.hasOwn(verify.result||{},'candidateSnapshot'))throw stageError('verification');result='revoked'}
+                                catch(error){fail(error)}
+                            };
+                        }catch(error){fail(error)}
+                    };
+                });
+            }finally{db.close()}
+        },protectImport);
+    }
+
     async function clear(signal) {
         return coordinated(signal, async budget => {
             const db = await openStage(indexedDB, name, budget, false);
@@ -518,5 +609,5 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
             return {state:'unavailable'};
         } finally { db?.close(); }
     }
-    return {prepare, prepareImport, clear, inspect};
+    return {prepare, prepareImport, revokeCandidate, clear, inspect};
 }
