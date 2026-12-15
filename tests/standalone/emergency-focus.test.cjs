@@ -123,7 +123,10 @@ test('source dangling refs or huge date, partial destination and middle-write fa
 });
 
 test('source local calendar bounds span real DST days and remain valid in another destination timezone',async t=>{
-    const previous=process.env.TZ;
+    // The neighboring fixtures capture local midnight at module load. Restore
+    // the effective IANA zone explicitly, even if TZ was initially absent:
+    // deleting TZ is not a portable way to restore the runtime's local zone.
+    const previous=process.env.TZ||Intl.DateTimeFormat().resolvedOptions().timeZone;
     try{
         process.env.TZ='America/New_York';
         const source=await createApplication({clock});t.after(source.dispose);
@@ -138,7 +141,9 @@ test('source local calendar bounds span real DST days and remain valid in anothe
             assert.deepEqual((await rows(dest.data,'Pomodoro')).map(r=>r.id),[label+'-first',label+'-last']);
             process.env.TZ='America/New_York';
         }
-    }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
+    }finally{process.env.TZ=previous}
+    assert.equal(+new Date(date+'T00:00:00'),start,'DST test must restore the fixed fixture start');
+    assert.equal(+new Date('2026-12-11T00:00:00'),end,'DST test must restore the fixed fixture end');
 });
 
 test('multiple independently checked files are bounded, preview all references, and commit together or not at all',async t=>{
