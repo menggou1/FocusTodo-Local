@@ -184,6 +184,9 @@ export interface CoreServices {
         duplicateEntries: number;
         duplicateDetails: { members: (LocalImageReference & {themeName?:string})[]; bytesPerImage:number; duplicateBytes:number }[];
         stage: ImageStageHealth;
+        stageSpace: {state:'unavailable'}|{state:'reported';unknownKeys:number;
+            staged: {state:'absent'|'measured'|'unknown'|'limited';bytes:number|null;entries:number|null};
+            candidate: {state:'absent'|'measured'|'unknown'|'limited';bytes:number|null;entries:number|null}};
     }>;
     inspectLocalRecords(): Promise<{schema:number;counts:Record<'Project'|'Task'|'Subtask'|'Schedule'|'Pomodoro',number>}>;
     readonly repository: DataRepository;

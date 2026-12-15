@@ -9,7 +9,7 @@ async function fixture() {
     const indexedDB = new IDBFactory();
     const source = {value:'initial', reads:0, changeAt:Infinity, blocked:false};
     let tail=Promise.resolve();
-    const {prepare,prepareImport,revokeCandidate,clear,inspect}=createImageStage({
+    const {prepare,prepareImport,revokeCandidate,clear,inspect,inspectDetailed}=createImageStage({
         indexedDB, name, crypto:globalThis.crypto,keyRange:IDBKeyRange,
         protectSource:body=>{
             const run=tail.then(async()=>{
@@ -55,7 +55,7 @@ async function fixture() {
             open.onerror=()=>reject(open.error);
         });
     }
-    return {prepare,prepareImport,revokeCandidate,clear,inspect,indexedDB,source,read};
+    return {prepare,prepareImport,revokeCandidate,clear,inspect,inspectDetailed,indexedDB,source,read};
 }
 
 test('image staging prepares without opening IndexedDB; quota and cancellation before confirm make no writes', async()=>{
@@ -437,4 +437,34 @@ test('candidate creation rejects stale source, quota, corrupt readback, cancella
     assert.equal(await revokeCandidate(signal()),'empty');
     await assert.rejects(trial.saveCandidate(signal(),null),{code:'cleared'});
     assert.equal((await prepareImport(signal())).preview.candidateState,'none');
+});
+
+test('space inventory counts known logical Blob sizes and unknown keys without reading unknown values or candidate bytes',async()=>{
+    const {prepare,prepareImport,revokeCandidate,inspectDetailed,source,indexedDB,read}=await fixture();source.complete=true;
+    const scope={references:[],knownThemes:[],libraryState:'readable',unscannedEntries:0};
+    const inspect=()=>inspectDetailed(scope,[],signal());
+    const absent={state:'absent',bytes:0,entries:0},measured={state:'measured',bytes:7,entries:1};
+    assert.deepEqual((await inspect()).space,{state:'reported',staged:absent,candidate:absent,unknownKeys:0});
+    assert.deepEqual(await indexedDB.databases(),[]);
+    await (await prepare(signal())).commit(signal(),null);
+    assert.deepEqual((await inspect()).space,{state:'reported',staged:measured,candidate:absent,unknownKeys:0});
+    const trial=await prepareImport(signal());await trial.commit(signal(),null);await trial.saveCandidate(signal(),null);
+    const before=await read();
+    const keys=await stageKeys(indexedDB,{key:'unrecognized-fixture',value:{private:'Not read'}});
+    const nativeGet=IDBObjectStore.prototype.get,nativeArray=Blob.prototype.arrayBuffer,nativePut=IDBObjectStore.prototype.put;
+    try{
+        IDBObjectStore.prototype.get=function(key){assert.equal(key,'verified');return nativeGet.call(this,key)};
+        IDBObjectStore.prototype.put=function(){assert.fail('diagnostic must not write')};
+        Blob.prototype.arrayBuffer=function(){assert.notEqual(this.type,'image/png','diagnostic must not decode retained candidate bytes');return nativeArray.call(this)};
+        assert.deepEqual((await inspect()).space,{state:'reported',staged:measured,candidate:measured,unknownKeys:1});
+    }finally{IDBObjectStore.prototype.get=nativeGet;Blob.prototype.arrayBuffer=nativeArray;IDBObjectStore.prototype.put=nativePut}
+    assert.deepEqual(await read(),before);assert.deepEqual(await stageKeys(indexedDB),keys);
+    const candidate=before.candidateSnapshot;
+    await stageKeys(indexedDB,{key:'verified',value:{...before,candidateSnapshot:{...candidate,resources:[{...candidate.resources[0],blob:'not a Blob'}]}}});
+    assert.deepEqual((await inspect()).space.candidate,{state:'unknown',bytes:null,entries:null});
+    await stageKeys(indexedDB,{key:'verified',value:{...before,candidateSnapshot:{...candidate,resources:Array.from({length:65},()=>candidate.resources[0])}}});
+    assert.deepEqual((await inspect()).space.candidate,{state:'limited',bytes:null,entries:null});
+    await stageKeys(indexedDB,{key:'verified',value:before});await revokeCandidate(signal());
+    assert.deepEqual((await inspect()).space,{state:'reported',staged:measured,candidate:absent,unknownKeys:1});
+    indexedDB.databases=undefined;assert.deepEqual((await inspect()).space,{state:'unavailable'});
 });

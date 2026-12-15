@@ -87,7 +87,11 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     const estimate=remaining=>p.evaluate(n=>Object.defineProperty(Object.getPrototypeOf(navigator.storage),'estimate',{configurable:true,value:async()=>({usage:10000,quota:10000+n})}),remaining);
     const open=()=>p.getByRole('button',{name:title,exact:true}).click();
     const close=async()=>{await dialog.getByRole('button',{name:t('Close','关闭'),exact:true}).last().click();await dialog.waitFor({state:'detached'})};
-    await open();await check();await status(/staged copy is missing/,/暂存副本不存在/).waitFor();assert.equal(await stage(p),null);
+    const space=dialog.getByRole('region',{name:t('Isolated copy space details','隔离副本空间明细'),exact:true});
+    const spaceRow=(en,cn)=>space.getByRole('rowheader',{name:t(en,cn),exact:true}).locator('..').getByRole('cell');
+    const recheck=()=>dialog.getByRole('button',{name:t('Check images again','重新检查图片'),exact:true}).click();
+    await open();await spaceRow('Staged Blobs','已暂存的 Blob').getByText(/0 B/).waitFor();
+    await check();await status(/staged copy is missing/,/暂存副本不存在/).waitFor();assert.equal(await stage(p),null);
     // An unknown library row blocks preparation without creating a second database.
     await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,unknown_entry:{dataUrl:images[2]}})});
     await check();await alert(/Unknown|unknown library entries/,/未知库条目/).waitFor();assert.equal(await confirm.count(),0);assert.equal(await stage(p),null);
@@ -285,7 +289,29 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     assert.deepEqual(await stageKeys(p),keys);assert.deepEqual(await original(p),stable);
     await status(/candidate is saved and reverified/,/隔离候选已保存，并与当前来源/).scrollIntoViewIfNeeded();
     await layout(p);await shot(p,'candidate-saved');
-    await close();await p.reload();await p.getByTestId('app-shell').waitFor();await profile(p);await open();await check();await verified();
+    // Diagnostic uses a fresh readonly stage snapshot and refreshes the quota
+    // estimate on explicit recheck; it does not count unknown data as zero.
+    await estimate(100);await recheck();
+    await spaceRow('Staged Blobs','已暂存的 Blob').getByText(/432 B/).waitFor();
+    await spaceRow('Retained candidate Blobs','保留候选的 Blob').getByText(/432 B/).waitFor();
+    await spaceRow('Combined recognized bytes','两类已识别字节合计').getByText(/864 B/).waitFor();
+    await space.getByRole('alert').getByText(t(/Estimated remaining quota is below/,/估算剩余配额小于/)).waitFor();
+    await spaceRow('Combined recognized bytes','两类已识别字节合计').scrollIntoViewIfNeeded();await layout(p);await shot(p,'space-low');
+    assert.deepEqual(await stage(p),retained);assert.deepEqual(await original(p),stable);
+    // All three buttons only navigate to already-existing safe flows.
+    const candidateLink=space.getByRole('button',{name:t('Go to candidate check and revocation','前往候选核对与撤销'),exact:true});
+    await candidateLink.scrollIntoViewIfNeeded();await layout(p);await shot(p,'space-actions');
+    await candidateLink.click();
+    assert(await p.locator('#resource-import-title').evaluate(el=>el===document.activeElement));
+    await space.getByRole('button',{name:t('Open staging clear confirmation','打开清除暂存确认'),exact:true}).click();
+    const clearConfirm=p.getByRole('dialog',{name:t('Clear staged images','清除暂存图片'),exact:true});
+    await clearConfirm.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();await clearConfirm.waitFor({state:'detached'});
+    assert.deepEqual(await stage(p),retained);await open();
+    await space.getByRole('button',{name:t('Open full V3 backup','打开完整 V3 备份'),exact:true}).click();
+    const backupConfirm=p.getByRole('dialog',{name:t('Download full V3 backup','下载完整 V3 备份'),exact:true});
+    await backupConfirm.getByRole('button',{name:t('Close','关闭'),exact:true}).click();await backupConfirm.waitFor({state:'detached'});
+    assert.deepEqual(await stage(p),retained);
+    await estimate(5e6);await p.reload();await p.getByTestId('app-shell').waitFor();await profile(p);await open();await check();await verified();
     assert.deepEqual(await stage(p),retained);
     const peer=await h.context.newPage();await ready(peer,url);
     await setting(peer,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Peer source changed'}})});
@@ -295,7 +321,31 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await revoke.click();await approveRevoke.click();await status(/candidate was revoked or was absent/,/隔离候选已撤销或原本不存在/).waitFor();
     assert.deepEqual(await stage(p),copy);
     await setting(peer,initial);await peer.close();await check();await saved();await noCandidate();
-    await retain.click();await verified();await close();
+    await retain.click();await verified();
+    // Unknown key is counted but never read or removed by diagnostic.
+    await p.evaluate(name=>new Promise((resolve,reject)=>{const q=indexedDB.open(name,1);q.onsuccess=()=>{
+        const db=q.result,tx=db.transaction('snapshots','readwrite');tx.objectStore('snapshots').put({sentinel:'synthetic unknown'},'unknown-fixture');
+        tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
+    }}),stageName);
+    await recheck();await spaceRow('Unrecognized storage keys','未知存储键数').getByText('1',{exact:true}).waitFor();
+    await space.getByRole('alert').getByText(t(/Unrecognized staging keys exist/,/发现未识别的暂存键/)).waitFor();
+    await spaceRow('Unrecognized storage keys','未知存储键数').scrollIntoViewIfNeeded();await shot(p,'space-unknown');
+    assert((await stageKeys(p)).includes('unknown-fixture'));
+    // Deliberately malformed candidate metadata in the disposable fixture
+    // must not give a false zero or total. Restore the same fixture afterward.
+    async function damagedCandidate(restore){
+        await p.evaluate(({name,restore})=>new Promise((resolve,reject)=>{const q=indexedDB.open(name,1);q.onsuccess=()=>{
+            const db=q.result,tx=db.transaction('snapshots','readwrite'),store=tx.objectStore('snapshots'),get=store.get('verified');
+            get.onsuccess=()=>{if(restore){store.put(window.savedCandidateForSpace,'verified');delete window.savedCandidateForSpace}
+                else{const copy=get.result;window.savedCandidateForSpace=copy;store.put({...copy,candidateSnapshot:{...copy.candidateSnapshot,resources:[{digest:'invalid',blob:'not a Blob'}]}},'verified')}};
+            tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
+        }}),{name:stageName,restore});
+    }
+    await damagedCandidate(false);await recheck();await spaceRow('Retained candidate Blobs','保留候选的 Blob').getByText(t('Unverified','无法核实'),{exact:true}).waitFor();
+    await spaceRow('Combined recognized bytes','两类已识别字节合计').getByText(t('Unknown','未知'),{exact:true}).waitFor();
+    await spaceRow('Combined recognized bytes','两类已识别字节合计').scrollIntoViewIfNeeded();await shot(p,'space-unverified');
+    await damagedCandidate(true);await recheck();await spaceRow('Combined recognized bytes','两类已识别字节合计').getByText(/864 B/).waitFor();
+    await close();
     // Actual V3 download and restore still use the original source, not the manifest.
     const titleV3=t('Download full V3 backup','下载完整 V3 备份');
     await p.getByRole('button',{name:titleV3,exact:true}).click();
@@ -318,9 +368,9 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     const clearName=t('Clear staged images','清除暂存图片');await p.getByRole('button',{name:clearName,exact:true}).click();
     const clear=p.getByRole('dialog',{name:clearName});await clear.getByRole('button',{name:t('Confirm clearing staged images','确认清除暂存'),exact:true}).click();
     await clear.getByRole('status').getByText(t(/Staged images cleared/,/已清除暂存图片/)).waitFor();
-    assert.deepEqual(await stage(p),{empty:true});assert.deepEqual(await original(p),stable);
+    assert.deepEqual(await stage(p),{empty:true});assert((await stageKeys(p)).includes('unknown-fixture'));assert.deepEqual(await original(p),stable);
     assert.deepEqual(h.errors,[]);assert.deepEqual(target.errors,[]);assert.deepEqual(h.external,[]);assert.deepEqual(target.external,[]);
-    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout, actual row rehearsal / repeats / rollback / quota / corrupt readback / source drift / cancellation; retained candidate / fault rollback / refresh / cross-tab stale / revoke / V3 exclusion');
+    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout, actual row rehearsal / repeats / rollback / quota / corrupt readback / source drift / cancellation; retained candidate / fault rollback / refresh / cross-tab stale / revoke / V3 exclusion / stage and candidate logical size / quota refresh / unknown keys / safe navigation');
  }catch(e){await shot(h.page,'failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
  finally{await h.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

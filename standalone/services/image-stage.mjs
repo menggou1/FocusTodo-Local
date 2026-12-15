@@ -108,6 +108,32 @@ const digestHex = async (crypto, bytes, signal) => Array.from(
     new Uint8Array(await untilAbort(crypto.subtle.digest('SHA-256', bytes), signal)),
     byte => byte.toString(16).padStart(2, '0')).join('');
 
+// Measure logical Blob payload lengths only. No byte reads, deduplication
+// across records, browser accounting, or claim that these bytes are reclaimable.
+const noPayload=()=>({state:'absent',bytes:0,entries:0});
+const unknownPayload=state=>({state,bytes:null,entries:null});
+function payloadSize(rows,candidate=false){
+    if(!Array.isArray(rows))return unknownPayload('unknown');
+    if(rows.length>64)return unknownPayload('limited');
+    const ids=new Set();let bytes=0;
+    for(const row of rows){
+        if(!isDigest(row?.digest)||ids.has(row.digest)||!(row.blob instanceof Blob)||
+            candidate&&(row.id!=='sha256:'+row.digest||row.bytes!==row.blob.size||row.mime!==row.blob.type))
+            return unknownPayload('unknown');
+        ids.add(row.digest);bytes+=row.blob.size;
+        if(bytes>10*1024*1024)return unknownPayload('limited');
+    }
+    return {state:'measured',bytes,entries:rows.length};
+}
+function stageSpace(copy,hasCopy,unknownKeys){
+    if(!hasCopy)return {state:'reported',staged:noPayload(),candidate:noPayload(),unknownKeys};
+    if(copy?.version!==1)return {state:'reported',staged:unknownPayload('unknown'),candidate:unknownPayload('unknown'),unknownKeys};
+    const candidate=copy.candidateSnapshot;
+    return {state:'reported',staged:payloadSize(copy.resources),
+        candidate:!Object.hasOwn(copy,'candidateSnapshot')?noPayload():candidate?.version===1?payloadSize(candidate.resources,true):unknownPayload('unknown'),
+        unknownKeys};
+}
+
 async function compareStage(copy, inventory, readable, crypto, signal) {
     if (copy === undefined) return {state:'empty'};
     if (copy?.version !== 1 || !Array.isArray(copy.refs) || !Array.isArray(copy.resources)) return {state:'damaged'};
@@ -595,19 +621,34 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
             finally { db.close(); }
         });
     }
-    async function inspect(inventory, readable, signal) {
-        if (typeof indexedDB.databases !== 'function') return {state:'unavailable'};
-        const budget = AbortSignal.any([signal, AbortSignal.timeout(transactionLimit)]);
+    async function inspectDetailed(inventory,readable,signal){
+        const unavailable={stage:{state:'unavailable'},space:{state:'unavailable'}};
+        if(typeof indexedDB.databases!=='function')return unavailable;
+        const budget=AbortSignal.any([signal,AbortSignal.timeout(transactionLimit)]);
         let db;
-        try {
-            db = await openStage(indexedDB, name, budget, false);
-            if (!db) return {state:'empty'};
-            const copy = await untilAbort(requestResult(db.transaction(storeName).objectStore(storeName).get(copyKey)), budget);
-            return await compareStage(copy, inventory, readable, crypto, budget);
-        } catch {
-            signal.throwIfAborted();
-            return {state:'unavailable'};
-        } finally { db?.close(); }
+        try{
+            db=await existingStage(budget);
+            if(!db)return {stage:{state:'empty'},space:stageSpace(undefined,false,0)};
+            const tx=db.transaction(storeName,'readonly'),store=tx.objectStore(storeName);
+            if(store.keyPath!==null||store.autoIncrement||store.indexNames.length)return unavailable;
+            // Read only the known row and key presence/count from one readonly
+            // transaction. Never enumerate or read unknown key payloads.
+            const [copy,copyEntry,generationEntry,total]=await untilAbort(Promise.all([
+                requestResult(store.get(copyKey)),requestResult(store.getKey(copyKey)),
+                requestResult(store.getKey(generationKey)),requestResult(store.count()),
+            ]),budget);
+            const hasCopy=copyEntry!==undefined;
+            const space=stageSpace(copy,hasCopy,total-Number(hasCopy)-Number(generationEntry!==undefined));
+            let stage;
+            try{stage=await compareStage(copy,inventory,readable,crypto,budget)}
+            catch{signal.throwIfAborted();stage={state:'unavailable'}}
+            return {stage,space};
+        }catch{
+            signal.throwIfAborted();return unavailable;
+        }finally{db?.close()}
     }
-    return {prepare, prepareImport, revokeCandidate, clear, inspect};
+    async function inspect(inventory,readable,signal){
+        return (await inspectDetailed(inventory,readable,signal)).stage;
+    }
+    return {prepare, prepareImport, revokeCandidate, clear, inspect, inspectDetailed};
 }

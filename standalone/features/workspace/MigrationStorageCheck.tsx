@@ -15,7 +15,7 @@ export const storageHealthLabel = ['迁移前空间预检 · 本地图片完整�
 
 const bytes = (value?:number) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 
-export function MigrationStorageCheck({close}:{close():void}) {
+export function MigrationStorageCheck({close,openClearStage,openBackup}:{close():void;openClearStage():void;openBackup():void}) {
   const {services,text}=useWorkspace();
   const locale=services.language.locale;
   const t=(zh:string,en:string)=>locale.startsWith('zh')?zh:en;
@@ -49,6 +49,7 @@ export function MigrationStorageCheck({close}:{close():void}) {
 
   useEffect(()=>{
     let live=true;
+    setEstimate({state:'pending'});
     async function read() {
       try {
         const storage=navigator.storage;
@@ -59,7 +60,7 @@ export function MigrationStorageCheck({close}:{close():void}) {
     }
     void read().then(result=>{if(live)setEstimate(result)});
     return()=>{live=false};
-  },[]);
+  },[attempt]);
 
   const number=new Intl.NumberFormat(locale,{maximumFractionDigits:2});
   const display=(value:number|null)=>{
@@ -102,6 +103,8 @@ export function MigrationStorageCheck({close}:{close():void}) {
       {low&&<p role="alert">{available===0
         ? t('浏览器估算已无剩余配额。','The browser estimates there is no remaining quota.')
         : t('估算剩余空间小于已测得的图片数据量。','The estimated remaining quota is below the measured image data size.')}</p>}
+      <StagingSpace space={images?.stageSpace??null} t={t} display={display} available={available}
+        openClearStage={openClearStage} openBackup={openBackup}/>
       <p>{t('迁移前请先保存旧版备份。迁移是否安全仍未知，包括旧标签页是否打开及写入能否隔离。','Save a backup from the old version before migration. Migration readiness remains unknown, including older tabs and whether writes can be isolated.')}</p>
       <ImageHealth health={health} t={t} display={display}/>
       <ImageStage t={t} display={display}/>
@@ -109,6 +112,47 @@ export function MigrationStorageCheck({close}:{close():void}) {
     </div>
     <footer><button type="button" aria-disabled={health==='pending'} onClick={()=>{if(health!=='pending'){setHealth('pending');setAttempt(n=>n+1)}}}>{t('重新检查图片','Check images again')}</button><button type="button" onClick={dismiss}>{text.close}</button></footer>
   </>}</Dialog>;
+}
+
+function StagingSpace({space,t,display,available,openClearStage,openBackup}:{space:Images['stageSpace']|null;
+  t:(zh:string,en:string)=>string;display:(value:number|null)=>string;available:number|null;openClearStage():void;openBackup():void}) {
+  const status=(part:Extract<Images['stageSpace'],{state:'reported'}>['staged'])=>{
+    if(part.state==='absent')return t('不存在','Absent')+' · '+display(0);
+    if(part.state==='limited')return t('超过检查上限','Over check limit');
+    if(part.state==='unknown')return t('无法核实','Unverified');
+    return display(part.bytes)+' · '+part.entries+t(' 项',' entries');
+  };
+  const measured=space?.state==='reported'?space:null;
+  const known=measured&&measured.staged.bytes!==null&&measured.candidate.bytes!==null?
+    measured.staged.bytes+measured.candidate.bytes:null;
+  const hasCandidate=measured&&measured.candidate.state!=='absent'&&measured.staged.state==='measured';
+  const hasStage=measured&&measured.staged.state==='measured';
+  function locatePreparation(){
+    const heading=document.getElementById('resource-import-title');
+    heading?.focus();heading?.scrollIntoView({block:'start'});
+  }
+  return <section className="image-stage-health" aria-labelledby="stage-space-title">
+    <h3 id="stage-space-title">{t('隔离副本空间明细','Isolated copy space details')}</h3>
+    {!measured?<p role="status">{space===null?t('正在检查或结果已失效，请重新检查。','Checking or results are stale; check again.'):
+      t('暂存库范围无法核实，不能认定为零。','The staging-store scope could not be verified; it is not assumed empty.')}</p>:<>
+      <table className="legacy-backup-analysis" aria-label={t('隔离副本字节与范围','Isolated copy bytes and scope')}><tbody>
+        <tr><th scope="row">{t('已暂存的 Blob','Staged Blobs')}</th><td>{status(measured.staged)}</td></tr>
+        <tr><th scope="row">{t('保留候选的 Blob','Retained candidate Blobs')}</th><td>{status(measured.candidate)}</td></tr>
+        <tr><th scope="row">{t('两类已识别字节合计','Combined recognized bytes')}</th><td>{display(known)}</td></tr>
+        <tr><th scope="row">{t('未知存储键数','Unrecognized storage keys')}</th><td>{measured.unknownKeys}</td></tr>
+      </tbody></table>
+      {measured.unknownKeys>0&&<p role="alert">{t('发现未识别的暂存键；未读其内容、未计其字节，也没有将其判断为可清理项。','Unrecognized staging keys exist. Their contents and bytes were not read or counted; they are not identified as safe to clear.')}</p>}
+      {known===null&&<p role="status">{t('测量范围不完整，合计未知。','Measurement is incomplete; the total is unknown.')}</p>}
+      {available!==null&&known!==null&&known>0&&available<known&&<p role="alert">{t('估算剩余配额小于这两类已识别 Blob 的逻辑字节合计。写入或替换可能失败，请先确认备份并核对副本。','Estimated remaining quota is below the combined recognized logical Blob bytes. Writes or replacements may fail; confirm your backup and review the copies first.')}</p>}
+    </>}
+    <p>{t('按已识别 Blob 的实际 size 求和，暂存和候选分别计入；不读取图片内容来推断容量，也不计未知键、清单元数据或数据库开销。不是磁盘占用、可释放空间或迁移就绪证明；浏览器可能共享底层存储。','Sums actual size of recognized Blobs, counting staging and candidate separately. This does not read image contents to infer size or count unknown keys, manifest metadata or database overhead. It is not disk usage, reclaimable space or proof of migration readiness; the browser may share underlying storage.')}</p>
+    <p>{t('应用仍使用原图。完整 V3 不包含这些隔离副本；先保存并检查备份，再按需选择撤销候选（保留暂存）或清除整份暂存（同时撤销候选）。以下入口只打开现有操作，不直接修改数据。','The app still uses originals. Full V3 excludes these isolated copies. Save and inspect a backup first, then optionally revoke the candidate (keep staging) or clear staging (also removes the candidate). These links only open existing operations; no data changes directly.')}</p>
+    <div className="image-stage-actions">
+      <button type="button" onClick={openBackup}>{t('打开完整 V3 备份','Open full V3 backup')}</button>
+      {hasCandidate&&<button type="button" onClick={locatePreparation}>{t('前往候选核对与撤销','Go to candidate check and revocation')}</button>}
+      {hasStage&&<button type="button" onClick={openClearStage}>{t('打开清除暂存确认','Open staging clear confirmation')}</button>}
+    </div>
+  </section>;
 }
 
 function ImageHealth({health,t,display}:{health:Health;t:(zh:string,en:string)=>string;display:(bytes:number)=>string}) {

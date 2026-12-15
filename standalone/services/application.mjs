@@ -242,7 +242,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             const source = captureImages();
             const revision = imageStageRevision, readable = [];
             const inventory = await scanImages(source, signal, ref => { readable.push(ref); });
-            const stage = await imageStage.inspect(inventory, readable, signal);
+            const {stage,space:stageSpace} = await imageStage.inspectDetailed(inventory, readable, signal);
             signal.throwIfAborted();
             let current;
             try { current = captureImages(); } catch { /* A write or recovery is in progress. */ }
@@ -250,7 +250,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 Object.keys(source).every(key => current[key] === source[key]),
                 'Images changed during the check', 'image-health-stale');
             const {references, knownThemes, ...summary} = inventory;
-            return {...summary, stage};
+            return {...summary, stage, stageSpace};
         },
         isImageHealthStorageKey: key => key === null || imageStorageKeys.has(key),
         subscribeImageHealth(listener) {

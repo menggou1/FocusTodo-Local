@@ -189,7 +189,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {tab==='appearance'&&wallpaperFile&&<WallpaperCrop file={wallpaperFile} close={()=>setWallpaperFile(null)}/>}
   {checking&&<LocalDataCheck close={()=>setChecking(false)}/>}
   {clearingStage&&<ClearImageStage close={()=>setClearingStage(false)}/>}
-  {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)}/>}
+  {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)} openClearStage={()=>{setCheckingStorage(false);setClearingStage(true)}} openBackup={()=>{setCheckingStorage(false);setV3Backup('export')}}/>}
   {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {emergency&&<EmergencyListDialog mode={emergency} projects={data.projects} close={()=>setEmergency(null)}/>}
