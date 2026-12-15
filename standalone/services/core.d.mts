@@ -56,6 +56,7 @@ export type EmergencySettingField='workInterval'|'shortBreakInterval'|'longBreak
 export type EmergencySettingsSummary={created:string;values:Partial<Record<EmergencySettingField,number>>;missing:EmergencySettingField[]};
 export type EmergencySettingsExport={supported:boolean;exportSettings(signal?:AbortSignal):Promise<{file:Blob;summary:EmergencySettingsSummary}>};
 export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
+export type EmergencyFocusSelectionSummary = {batches:readonly EmergencyFocusSummary[];records:number;deleted:number};
 export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number};
 export type V3ExportPhase = 'snapshot'|'encoding'|'validating'|'checksumming';
 export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
@@ -281,6 +282,7 @@ export interface CoreServices {
         readonly supported:boolean; readonly maxBytes:number;
         exportRange(first:string,last:string,signal?:AbortSignal):Promise<{file:Blob;summary:EmergencyFocusSummary}>;
         prepare(file:Blob,signal?:AbortSignal):Promise<{summary:EmergencyFocusSummary;restore():Promise<EmergencyFocusSummary>}>;
+        prepareMany(files:Blob[],signal?:AbortSignal):Promise<{summary:EmergencyFocusSelectionSummary;restore():Promise<EmergencyFocusSelectionSummary>}>;
     };
     readonly emergencyList: {
         readonly supported: boolean; readonly maxBytes: number;

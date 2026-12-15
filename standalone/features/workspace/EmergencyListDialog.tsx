@@ -12,7 +12,7 @@ export const emergencyFocusRestoreLabel=['恢复应急专注历史','Restore eme
 
 type BatchProps={mode:'export'|'restore';projects:readonly Entity[];close():void;kind?:'list'|'focus'};
 type ListAccess=Pick<CoreServices['emergencyList'],'supported'|'exportList'>&Partial<Pick<CoreServices['emergencyList'],'prepare'>>;
-type FocusAccess=Pick<CoreServices['emergencyFocus'],'supported'|'exportRange'>&Partial<Pick<CoreServices['emergencyFocus'],'prepare'>>;
+type FocusAccess=Pick<CoreServices['emergencyFocus'],'supported'|'exportRange'>&Partial<Pick<CoreServices['emergencyFocus'],'prepare'|'prepareMany'>>;
 export function EmergencyListDialog(props:BatchProps) {
   const {services,text,run,busy,blocked}=useWorkspace();
   return <EmergencyBatchPanel {...props} listAccess={services.emergencyList} focusAccess={services.emergencyFocus}
@@ -25,7 +25,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
   const closing=useWindowClose(close,rescue), live=useRef(true), revision=useRef(0), job=useRef<AbortController|null>(null);
   const [first,setFirst]=useState(localDateKey(Date.now())),[last,setLast]=useState(localDateKey(Date.now()));
   const [list,setList]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState('');
-  const [result,setResult]=useState<EmergencyListSummary|EmergencyFocusSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepare']>>>();
+  const [result,setResult]=useState<EmergencyListSummary|EmergencyFocusSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepareMany']>>>();
   const [restored,setRestored]=useState(false);
   const lists=projects.filter(row=>row.type===1000&&row.state===0&&row.parentId===''&&row.isDefault===false);
   const validRange=!!first&&!!last&&first<=last;
@@ -48,6 +48,8 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
     'rescue-scope':t('清单或记录不在本次支持范围内。未生成或写入部分数据，请尝试其他清单。','The list or a record is outside the supported scope. No partial batch was exported or written. Try another list.'),
     'rescue-empty':focus?t('该区间没有可恢复的专注记录。','This range has no recoverable focus records.'):t('该清单没有可恢复的任务。','This list has no recoverable tasks.'),
     'rescue-size':focus?t('超过 1 MiB 或 200 条索引记录的应急批次上限，请缩短日期区间。','The batch exceeds 1 MiB or 200 indexed records. Choose a shorter date range.'):t('超过 1 MiB、50 个任务或 100 个子任务的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks or 100 subtasks.'),
+    'rescue-selection-size':t('一次最多选择 4 个文件，每档 1 MiB、200 条索引记录，合计最多 4 MiB、800 条。未处理整个选集。','Select at most 4 files, each up to 1 MiB and 200 indexed records, totaling at most 4 MiB and 800 rows. The whole selection was rejected.'),
+    'rescue-selection-overlap':t('选中的文件日期区间重叠或具有相同记录标识。整个选集未处理；请选择不重叠的批次。','Selected files have overlapping date ranges or record IDs. The whole selection was rejected; choose non-overlapping batches.'),
     'rescue-range':t('日期区间无效或超过 31 个当地自然日。','Invalid range or more than 31 local calendar days.'),
     'rescue-focus-scope':t('区间内存在不支持或尚未结束的记录，整批未处理。请缩短区间。','The range contains an unsupported or unfinished record. The entire batch was rejected. Choose a shorter range.'),
     'rescue-reference':t('必要的任务、子任务或清单引用缺失或不可用，未处理整批。','A required task, subtask or list reference is missing or unavailable. The entire batch was rejected.'),
@@ -77,17 +79,20 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
     }catch(value){if(live.current&&revision.current===key)failure(value)}
     finally{if(live.current&&revision.current===key)setWorking(false)}
   }
-  async function inspect(file:File){
-    if(rescue||!api.prepare)return;
+  async function inspect(files:File[]){
+    if(rescue||!api.prepare||!files.length||files.length>1&&(!focus||!focusAccess.prepareMany))return;
     job.current?.abort();const key=++revision.current,controller=new AbortController();job.current=controller;setWorking(true);setError('');setPreview(undefined);setRestored(false);
-    try{const candidate=await api.prepare(file,controller.signal);if(live.current&&revision.current===key)setPreview(candidate)}
+    try{const candidate=focus&&files.length>1?await focusAccess.prepareMany!(files,controller.signal):await api.prepare(files[0],controller.signal);if(live.current&&revision.current===key)setPreview(candidate)}
     catch(value){if(live.current&&revision.current===key)failure(value)}
     finally{if(live.current&&revision.current===key)setWorking(false)}
   }
   async function restore(){
     if(!preview||restored||busy||blocked||rescue||!run)return;
     setError('');
-    const success=await run(async()=>{try{await preview.restore()}catch(value){failure(value);throw value}});
+    const success=await run(async()=>{try{await preview.restore()}catch(value){failure(value);
+      // A multi-selection whose destination changed must be inspected again.
+      if('batches' in preview.summary&&['rescue-duplicate','rescue-conflict','rescue-reference','rescue-reference-conflict','rescue-focus-session','incompatible-client'].includes((value as {code?:string})?.code||''))setPreview(undefined);
+      throw value}});
     if(success&&live.current)setRestored(true);
   }
   const info=exporting?result:preview?.summary;
@@ -111,23 +116,27 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
           {!lists.length&&<p>{t('没有可选择的根级自定义清单。','No eligible root custom lists are available.')}</p>}
         </>:<>
           <p>{t('仅新增，保留原始标识；重复或冲突整批拒绝，不改当前任务、设置或阳光。建议在独立资料库恢复。','Add only, preserving original IDs. Duplicate or conflicting batches are rejected without changing current tasks, settings or sunlight. Restore in a separate data library.')}</p>
+          {focus&&<p>{t('可一次选择 1–4 个独立文件（合计最多 4 MiB、800 条索引记录），只恢复所选文件中的记录，不代表完整历史。日期区间不得重叠，任一批次错误将拒绝整个选集。','Choose 1–4 independent files (up to 4 MiB and 800 indexed records in total). Only records in the selected files are restored, not a complete history. Date ranges must not overlap; any invalid batch rejects the entire selection.')}</p>}
           <button type="button" disabled={busy||working} onClick={()=>input.current?.click()}>{t('选择应急文件','Choose emergency file')}</button>
-          <input ref={input} hidden type="file" accept=".ftrescue,application/octet-stream" aria-label={t('应急文件','Emergency file')} onChange={event=>{const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void inspect(file)}}/>
+          <input ref={input} hidden type="file" multiple={focus} accept=".ftrescue,application/octet-stream" aria-label={t('应急文件','Emergency file')} onChange={event=>{const files=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';if(files.length)void inspect(files)}}/>
         </>}
         {working&&<p role="status">{t('正在读取并校验此批次…','Reading and checking this batch…')}</p>}
         {info&&<section aria-label={t('批次摘要','Batch summary')}>
-          {'records' in info?<><p data-selectable>{info.first} – {info.last} · {info.zone}</p>
+          {'batches' in info?<><p>{t('选中文件','Selected files')} {info.batches.length} · {t('专注记录','Focus records')} {info.records} · {t('排除已删除','Deleted excluded')} {info.deleted}</p>
+            {info.batches.map((batch,index)=><div key={index}><p data-selectable>{index+1}. {batch.first} – {batch.last} · {batch.zone}</p>
+              <p>{t('专注记录','Focus records')} {batch.records} · {t('排除已删除','Deleted excluded')} {batch.deleted} · {t('任务引用','Task references')} {batch.taskRefs} · {t('子任务引用','Subtask references')} {batch.subtaskRefs}</p></div>)}
+            <p>{t('已核对每档目标引用；确认时将重新检查并原子新增整个选集。','Destination references checked for each file. Confirm to recheck and add the entire selection atomically.')}</p></>:'records' in info?<><p data-selectable>{info.first} – {info.last} · {info.zone}</p>
             <p>{t('批次 1/1 · 专注记录','Batch 1/1 · Focus records')} {info.records} · {t('排除已删除','Deleted excluded')} {info.deleted}</p>
             <p>{t('任务引用','Task references')} {info.taskRefs} · {t('子任务引用','Subtask references')} {info.subtaskRefs}</p></>:
             <><p data-selectable>{info.name}</p><p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p></>}
           <p>{exporting?t('已生成 SHA-256 校验和（非认证）','SHA-256 checksum generated (not authentication)'):t('SHA-256 完整性校验通过（非认证）','SHA-256 integrity check passed (not authentication)')}</p>
         </section>}
         {result&&<p role="status">{t('已发起下载，请确认文件已保存。','Download started. Confirm the file was saved.')}</p>}
-        {restored&&<p role="status">{t('已新增此批次，未覆盖现有资料。','Batch added without replacing existing data.')}</p>}
+        {restored&&<p role="status">{info&&'batches' in info?t('已新增整个选集，未覆盖现有资料。','Selected batches added without replacing existing data.'):t('已新增此批次，未覆盖现有资料。','Batch added without replacing existing data.')}</p>}
         {error&&<p role="alert" className="legacy-backup-error">{errors[error]||errors.failed}</p>}
       </div></div>
       <footer><button type="button" disabled={busy} onClick={working?cancel:dismiss}>{working?text.cancel:text.close}</button>
-        <button className="primary" disabled={!api.supported||working||busy||blocked||(exporting?!(focus?validRange:list):!preview||restored)}>{exporting?t('下载应急批次','Download emergency batch'):t('确认新增批次','Add checked batch')}</button></footer>
+        <button className="primary" disabled={!api.supported||working||busy||blocked||(exporting?!(focus?validRange:list):!preview||restored)}>{exporting?t('下载应急批次','Download emergency batch'):info&&'batches' in info?t('确认新增全部所选批次','Add all checked batches'):t('确认新增批次','Add checked batch')}</button></footer>
     </form>;
   return rescue?<section className={'workspace-dialog '+className+' rescue-card'} aria-label={title}>
     <header className="legacy-dialog-tile-heading"><DialogTile/><h2>{title}</h2></header>{content}

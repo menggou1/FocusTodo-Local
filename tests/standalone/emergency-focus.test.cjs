@@ -140,3 +140,61 @@ test('source local calendar bounds span real DST days and remain valid in anothe
         }
     }finally{if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous}
 });
+
+test('multiple independently checked files are bounded, preview all references, and commit together or not at all',async t=>{
+    const source=await createApplication({clock}),target=await createApplication({clock});t.after(source.dispose);t.after(target.dispose);
+    const f=await fixture(source);
+    const second=row('later',end+3600000,{taskId:f.task.id,subtaskId:f.child.id});
+    await seed(source.data,'Pomodoro',[second]);
+    const a=(await source.app.emergencyFocus.exportRange(date,date)).file;
+    const b=(await source.app.emergencyFocus.exportRange('2026-12-11','2026-12-11')).file;
+    const service=target.app.emergencyFocus;
+    const noRead={size:1024*1024+1,arrayBuffer(){assert.fail('must not read oversized selection')}};
+    const untouched=await target.data.snapshotForInspection();
+    await assert.rejects(service.prepareMany([a,noRead]),{code:'rescue-selection-size'});
+    await assert.rejects(service.prepareMany([a,b,a,b,a]),{code:'rescue-selection-size'});
+    await assert.rejects(service.prepareMany([a,a]),{code:'rescue-selection-overlap'});
+    const overlapping=await mutate(b,p=>{p.range.first=date;p.range.start=start});
+    await assert.rejects(service.prepareMany([a,overlapping]),{code:'rescue-selection-overlap'});
+    const dup=await mutate(b,p=>p.records[0].id='boundary-start');
+    await assert.rejects(service.prepareMany([a,dup]),{code:'rescue-selection-overlap'});
+    const bad=Buffer.from(await b.arrayBuffer());bad[bad.length-1]^=1;
+    await assert.rejects(service.prepareMany([a,new Blob([bad])]),{code:'rescue-checksum'});
+    await assert.rejects(service.prepareMany([a,b]),{code:'rescue-reference'});
+    assert.deepEqual(await target.data.snapshotForInspection(),untouched);
+    await addRefs(target,f);
+    const wrongIdentity=await mutate(b,p=>p.references.tasks[0].name='Different identity');
+    await assert.rejects(service.prepareMany([a,wrongIdentity]),{code:'rescue-reference-conflict'});
+    const controller=new AbortController();controller.abort();
+    await assert.rejects(service.prepareMany([a,b],controller.signal),{name:'AbortError'});
+    const preview=await service.prepareMany([a,b]),before=await target.data.snapshotForInspection();
+    assert.equal(preview.summary.batches.length,2);assert.equal(preview.summary.records,4);assert.equal(preview.summary.deleted,1);
+    await seed(target.data,'Task',[{...f.task,name:'Changed after preview'}]);
+    const changed=await target.data.snapshotForInspection();
+    await assert.rejects(preview.restore(),{code:'rescue-reference-conflict'});
+    assert.deepEqual(await target.data.snapshotForInspection(),changed);
+    await seed(target.data,'Task',[f.task]);
+    const partial=await createApplication({clock});t.after(partial.dispose);await addRefs(partial,f);
+    const stale=await partial.app.emergencyFocus.prepareMany([a,b]);
+    // A single previously checked batch is imported by a competing action.
+    await (await partial.app.emergencyFocus.prepare(a)).restore();
+    const partialBefore=await partial.data.snapshotForInspection();
+    await assert.rejects(stale.restore(),{code:'rescue-duplicate'});
+    assert.deepEqual(await partial.data.snapshotForInspection(),partialBefore);
+    const retry=await service.prepareMany([a,b]),add=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(value,...args){if(this.name==='Pomodoro'&&value.id===second.id)throw Error('Second batch write failed');return add.call(this,value,...args)};
+    try{await assert.rejects(retry.restore(),/Second batch write failed/)}finally{IDBObjectStore.prototype.add=add}
+    assert.deepEqual(await target.data.snapshotForInspection(),before);
+    const peer=await createApplication({clock,storage:target.physicalStorage,indexedDB:target.indexedDB});t.after(peer.dispose);
+    const other=await peer.app.emergencyFocus.prepareMany([a,b]);
+    await retry.restore();await assert.rejects(other.restore(),{code:'rescue-duplicate'});
+    const after=await target.data.snapshotForInspection();
+    assert.equal(after.indexedDB.Pomodoro.length,4);assert(after.indexedDB.Pomodoro.every(row=>row.emergencyHistory===true));
+    assert.deepEqual(after.localStorage,before.localStorage);
+    assert.deepEqual(after.indexedDB.Task,before.indexedDB.Task);
+    assert.equal((await target.app.forest.rewards()).length,0);
+    assert.equal((await target.app.forest.syncAchievements()).reward,0);
+    const full=await target.app.backupV3.export(),restored=await createApplication({clock});t.after(restored.dispose);
+    await (await restored.app.backupV3.prepareRestore(full)).restore();
+    assert.deepEqual(await rows(restored.data,'Pomodoro'),after.indexedDB.Pomodoro);
+});

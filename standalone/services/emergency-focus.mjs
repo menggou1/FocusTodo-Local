@@ -4,6 +4,7 @@ import { focusExportRange } from '../domain/focus-exports.mjs';
 
 const header=new Uint8Array([70,84,82,69,83,67,85,69,1]); // FTRESCUE v1; distinct kind
 const maxBytes=1024*1024,maxRows=200,day=86400000;
+const maxFiles=4,maxSelectionBytes=maxFiles*maxBytes,maxSelectionRows=maxFiles*maxRows;
 const stores=['Pomodoro','Task','Subtask','Project','TimerSession'];
 const excluded=Object.freeze(['outside-end-date-range','deleted-records','unindexed-records','task-list-content','schedules-timers','settings-images','forest-ledger','device-sync']);
 const encoder=new TextEncoder(), fail=code=>{throw new ServiceError(code,code)};
@@ -108,6 +109,18 @@ function requests(tx,done,failTx,generator,signal){
     step();
 }
 const summary=p=>Object.freeze({...p.range,created:p.created,records:p.records.length,deleted:p.counts.deleted,taskRefs:p.references.tasks.length,subtaskRefs:p.references.subtasks.length});
+// Check every selected batch before the first add; use the same verification
+// at preview and inside the single protected write transaction.
+function* checkDestination(tx,p){
+    let exists=0,identical=0;
+    for(const row of p.records){
+        const current=yield tx.objectStore('Pomodoro').get(row.id);
+        if(current){exists++;try{if(sameValue(normalizedRow(current,true,p.range,Date.parse(p.created)),row))identical++}catch{/* Existing invalid or edited row is a conflict. */}}
+    }
+    if(exists)fail(identical===p.records.length?'rescue-duplicate':'rescue-conflict');
+    const refs=yield* references(tx,p.records);
+    if(!sameValue(refs,p.references))fail('rescue-reference-conflict');
+}
 export function createEmergencyFocusService({data,crypto,now,keyRange=globalThis.IDBKeyRange}){
     const supported=typeof crypto?.subtle?.digest==='function'&&typeof keyRange?.bound==='function';
     const checksum=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
@@ -157,16 +170,42 @@ export function createEmergencyFocusService({data,crypto,now,keyRange=globalThis
         async prepare(file,signal){
             const p=await decode(file,signal);
             return Object.freeze({summary:summary(p),restore:()=>data.write(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
-                let exists=0,identical=0;
-                for(const row of p.records){
-                    const current=yield tx.objectStore('Pomodoro').get(row.id);
-                    if(current){exists++;try{if(sameValue(normalizedRow(current,true,p.range,Date.parse(p.created)),row))identical++}catch{/* Existing invalid or edited row is a conflict. */}}
-                }
-                if(exists)fail(identical===p.records.length?'rescue-duplicate':'rescue-conflict');
-                const refs=yield* references(tx,p.records);
-                if(!sameValue(refs,p.references))fail('rescue-reference-conflict');
+                yield* checkDestination(tx,p);
                 for(const row of p.records)yield tx.objectStore('Pomodoro').add(row);
                 return summary(p);
+            }))});
+        },
+        async prepareMany(files,signal){
+            signal?.throwIfAborted();requireSupport();
+            // Copy the selection before awaiting any work, and reject all size
+            // violations before reading the first file. Each file remains v1 1/1.
+            if(!Array.isArray(files)||files.length<2||files.length>maxFiles)fail('rescue-selection-size');
+            const selected=[...files];
+            let bytes=0;
+            for(const file of selected){
+                if(!Number.isSafeInteger(file?.size)||file.size>maxBytes||file.size<=header.length+32)fail('rescue-selection-size');
+                bytes+=file.size;
+            }
+            if(bytes>maxSelectionBytes)fail('rescue-selection-size');
+            const batches=[],ids=new Set();let indexed=0;
+            for(const file of selected){
+                const p=await decode(file,signal);
+                indexed+=p.records.length+p.counts.deleted;
+                if(indexed>maxSelectionRows)fail('rescue-selection-size');
+                if(p.records.some(row=>ids.has(row.id)))fail('rescue-selection-overlap');
+                for(const row of p.records)ids.add(row.id);
+                if(batches.some(other=>other.range.start<p.range.end&&p.range.start<other.range.end))fail('rescue-selection-overlap');
+                batches.push(p);
+            }
+            const info=Object.freeze({batches:Object.freeze(batches.map(summary)),records:ids.size,deleted:indexed-ids.size});
+            await data.read(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
+                for(const p of batches)yield* checkDestination(tx,p);
+            },signal));
+            signal?.throwIfAborted();
+            return Object.freeze({summary:info,restore:()=>data.write(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
+                for(const p of batches)yield* checkDestination(tx,p);
+                for(const p of batches)for(const row of p.records)yield tx.objectStore('Pomodoro').add(row);
+                return info;
             }))});
         },
     });
