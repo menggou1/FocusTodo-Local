@@ -120,3 +120,62 @@ test('target preview cannot authorize writes after the exact published version m
     await seed(h.data,'LocalMeta',[{id:'storage-version',protocol:1,family:'FocusTodoStandalone',appVersion:'2.2.1',schemaVersion:3}]);
     await assert.rejects(review.restore(),{code:'resource-version'});assert.equal(h.storage.getItem('WorkInterval'),raw);
 });
+
+test('appearance rescue captures only explicit light/dark, distinguishes false from missing, retains all protected startup gates',async t=>{
+    const {h,r}=await fixture(t);
+    h.storage.setItem('DarkMode','false');h.storage.setItem('Theme','private-theme');h.storage.setItem('FocusTodo.externalNetwork','true');
+    const snapshot=[...h.physicalStorage.values.entries()],get=h.physicalStorage.getItem.bind(h.physicalStorage),keys=[],fault=h.physicalStorage.fault;
+    h.physicalStorage.getItem=key=>{keys.push(key);return get(key)};
+    h.physicalStorage.fault=()=>{throw Error('write forbidden')};
+    let file;
+    try{
+        const exported=await r.appearance.exportSettings(signal());file=exported.file;
+        assert.deepEqual(exported.summary.values,{isDarkMode:false});assert.deepEqual(exported.summary.missing,[]);
+        const payload=await decode(file);assert.equal(payload.kind,'appearance-display');assert.deepEqual(payload.values,{isDarkMode:false});
+        assert.deepEqual(keys,[prefix+'DarkMode']);assert.deepEqual([...h.physicalStorage.values.entries()],snapshot);assert.equal(r.appearance.prepare,undefined);
+        assert(file.size<4096);
+    }finally{h.physicalStorage.getItem=get;h.physicalStorage.fault=fault}
+    h.storage.setItem('DarkMode','true');assert.deepEqual((await r.appearance.exportSettings(signal())).summary.values,{isDarkMode:true});
+    for(const value of ['','false ','0','null','dark']){h.storage.setItem('DarkMode',value);await assert.rejects(r.appearance.exportSettings(signal()),{code:'rescue-settings-value'})}
+    h.storage.removeItem('DarkMode');await assert.rejects(r.appearance.exportSettings(signal()),{code:'rescue-empty'});
+    h.storage.setItem('DarkMode','false');h.storage.setItem('FocusTodo.presetApplyJournal','pending');
+    await assert.rejects(r.appearance.exportSettings(signal()),{code:'rescue-busy'});h.storage.removeItem('FocusTodo.presetApplyJournal');
+    await seed(h.data,'LocalMeta',[{id:'storage-version',protocol:1,family:'FocusTodoStandalone',appVersion:'4.0.0',schemaVersion:3}]);
+    await assert.rejects(r.appearance.exportSettings(signal()),{code:'incompatible-client'});
+    const absent=await reader({indexedDB:new IDBFactory(),physicalStorage:new MemoryStorage()});
+    await assert.rejects(absent.appearance.exportSettings(signal()),{code:'rescue-no-library'});
+});
+test('appearance preview accepts only its own boolean kind, rechecks target, rolls back and preserves other data, timer and backup compatibility',async t=>{
+    const {h:source,r}=await fixture(t);source.storage.setItem('DarkMode','false');
+    const {file}=await r.appearance.exportSettings(signal()),payload=await decode(file),timerFile=(await r.settings.exportSettings(signal())).file;
+    let fault=false;
+    const h=await open(t,{application:{fault(point){if(fault&&point==='preset-setting-written')throw Error('Synthetic appearance failure')}}});
+    const {app,data,storage}=h;
+    await app.settings.set('isDarkMode',true);
+    await app.timer.command({type:'start',sessionId:'appearance-running',config:app.settings.timerConfig()});await app.timer.command({type:'pause'});
+    const unchanged=await data.snapshotForInspection(),prepare=blob=>app.emergencyAppearance.prepare(blob);
+    await assert.rejects(prepare(timerFile),{code:'rescue-format'});
+    await assert.rejects(app.emergencySettings.prepare(file),{code:'rescue-format'});
+    await assert.rejects(app.backupV3.prepareRestore(file));await assert.rejects(app.backup.inspectImport(file));
+    for(const mutate of [
+        p=>p.values.isDarkMode=null,p=>p.values.isDarkMode='false',p=>p.values.isDarkMode=0,p=>p.values.Theme='Leaf',
+        p=>p.values.externalNetwork=true,p=>p.missing=['isDarkMode'],p=>{p.values={};p.missing=['isDarkMode']},
+    ]){const changed=structuredClone(payload);mutate(changed);await assert.rejects(prepare(signed(JSON.stringify(changed))))}
+    await assert.rejects(prepare(signed(JSON.stringify(payload).replace('"isDarkMode":false','"isDarkMode":true,"isDarkMode":false'))),{code:'rescue-format'});
+    const bad=new Uint8Array(await file.arrayBuffer());bad[12]^=1;
+    await assert.rejects(prepare(new Blob([bad])),{code:'rescue-checksum'});await assert.rejects(prepare(new Blob([new Uint8Array(4097)])),{code:'rescue-size'});
+    assert.deepEqual(await data.snapshotForInspection(),unchanged);
+    const stale=await prepare(file);assert.deepEqual(stale.changes,[{field:'isDarkMode',from:true,to:false}]);
+    assert.deepEqual(await data.snapshotForInspection(),unchanged);
+    await app.settings.set('isDarkMode',null);await assert.rejects(stale.restore(),{code:'rescue-conflict'});
+    assert.equal(storage.getItem('DarkMode'),null);
+    const before=await data.snapshotForInspection(),checked=await prepare(file);assert.deepEqual(checked.changes,[{field:'isDarkMode',from:null,to:false}]);
+    fault=true;await assert.rejects(checked.restore(),/Synthetic appearance failure/);fault=false;
+    assert.deepEqual(await data.snapshotForInspection(),before);assert.equal(storage.getItem('FocusTodo.presetApplyJournal'),null);
+    await checked.restore();const after=await data.snapshotForInspection();
+    assert.equal(storage.getItem('DarkMode'),'false');assert.equal(app.settings.getSnapshot().isDarkMode,false);
+    delete after.localStorage.DarkMode;assert.deepEqual(after,before);
+    const v3=await app.backupV3.export();const imported=await open(t);await (await imported.app.backupV3.prepareRestore(v3)).restore();
+    assert.equal(imported.app.settings.getSnapshot().isDarkMode,false);
+    const v1=(await app.backup.export({format:'json'})).data;assert.equal(v1.localStorage.DarkMode,'false');
+});

@@ -52,8 +52,9 @@ export interface V3BackupSummary {
     forest: Readonly<{entries: number; pending: number}>;
 }
 export type V3ChunkedExport = {file: Blob; compressed: boolean; fallback: boolean};
-export type EmergencySettingField='workInterval'|'shortBreakInterval'|'longBreakInterval'|'longBreakPomodoros';
-export type EmergencySettingsSummary={created:string;values:Partial<Record<EmergencySettingField,number>>;missing:EmergencySettingField[]};
+export type EmergencySettingField='workInterval'|'shortBreakInterval'|'longBreakInterval'|'longBreakPomodoros'|'isDarkMode';
+export type EmergencySettingValue=number|boolean;
+export type EmergencySettingsSummary={created:string;values:Partial<Record<EmergencySettingField,EmergencySettingValue>>;missing:EmergencySettingField[]};
 export type EmergencySettingsExport={supported:boolean;exportSettings(signal?:AbortSignal):Promise<{file:Blob;summary:EmergencySettingsSummary}>};
 export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
 export type EmergencyFocusSelectionSummary = {batches:readonly EmergencyFocusSummary[];records:number;deleted:number};
@@ -276,8 +277,9 @@ export interface CoreServices {
     startForTask(taskId: string, subtaskId?: string, mode?: 'countup' | 'countdown'): Promise<TimerResult>;
     readonly emergencySettings:{
         readonly supported:boolean;readonly maxBytes:number;
-        prepare(file:Blob,signal?:AbortSignal):Promise<{summary:EmergencySettingsSummary;changes:readonly {field:EmergencySettingField;from:number|null;to:number}[];restore():Promise<EmergencySettingsSummary>}>;
+        prepare(file:Blob,signal?:AbortSignal):Promise<{summary:EmergencySettingsSummary;changes:readonly {field:EmergencySettingField;from:EmergencySettingValue|null;to:EmergencySettingValue}[];restore():Promise<EmergencySettingsSummary>}>;
     };
+    readonly emergencyAppearance:CoreServices['emergencySettings'];
     readonly emergencyFocus: {
         readonly supported:boolean; readonly maxBytes:number;
         exportRange(first:string,last:string,signal?:AbortSignal):Promise<{file:Blob;summary:EmergencyFocusSummary}>;

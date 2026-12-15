@@ -1,10 +1,15 @@
-// Narrow FTRESCUE v1 slice: four scalar timer defaults, not a storage backup.
+// Narrow FTRESCUE v1 slices: separate whitelisted scalars, not a storage backup.
 import {readLegacyJson} from './legacy-json-keys.mjs';
 import {preferenceDefinitions,validatePreferenceValue} from './preferences.mjs';
 import {immutable,sameValue,ServiceError} from './errors.mjs';
 
 const header=new Uint8Array([70,84,82,69,83,67,85,69,1]);
-const fields=Object.freeze(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros']);
+const scopes=Object.freeze({
+    'timer-defaults':Object.freeze(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros']),
+    // DarkMode already participates in the preset recovery journal. Do not
+    // add sidebar width (not journaled), wallpaper IDs or preset references.
+    'appearance-display':Object.freeze(['isDarkMode']),
+});
 const excluded=Object.freeze(['other-settings','images-presets-identity','network-consent','locks-versions','timers-business-forest']);
 const maxBytes=4096, encoder=new TextEncoder();
 const fail=code=>{throw new ServiceError(code,code)};
@@ -12,16 +17,21 @@ const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const exact=(value,keys)=>object(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const key=field=>preferenceDefinitions[field][0];
 function checked(field,value){
+    if(field==='isDarkMode'&&typeof value!=='boolean')fail('rescue-settings-value');
     try{return validatePreferenceValue(field,value)}catch{fail('rescue-settings-value')}
 }
 function readScalar(field,raw){
     if(raw===null)return null;
+    if(field==='isDarkMode'){
+        if(raw!=='true'&&raw!=='false')fail('rescue-settings-value');
+        return checked(field,raw==='true');
+    }
     // Canonical strings only. Never silently coerce dirty storage or synthesize defaults.
     if(typeof raw!=='string'||raw.length>5||!/^\d+$/.test(raw)||String(Number(raw))!==raw)fail('rescue-settings-value');
     return checked(field,Number(raw));
 }
-function validate(payload){
-    if(!exact(payload,['kind','part','parts','created','values','missing','excluded'])||payload.kind!=='timer-defaults'||
+function validate(payload,kind,fields){
+    if(!exact(payload,['kind','part','parts','created','values','missing','excluded'])||payload.kind!==kind||
         payload.part!==1||payload.parts!==1||!sameValue(payload.excluded,excluded)||!object(payload.values)||
         !Array.isArray(payload.missing)||typeof payload.created!=='string'||!Number.isFinite(Date.parse(payload.created))||
         new Date(payload.created).toISOString()!==payload.created)fail('rescue-format');
@@ -33,7 +43,9 @@ function validate(payload){
     return immutable(payload);
 }
 const summary=p=>immutable({created:p.created,values:p.values,missing:p.missing});
-export function createEmergencySettingsService({crypto,now=Date.now,readSource,protect,storage,journal,onApplied=()=>{}}){
+export function createEmergencySettingsService({crypto,now=Date.now,readSource,protect,storage,journal,onApplied=()=>{},kind='timer-defaults'}){
+    if(!Object.hasOwn(scopes,kind))fail('rescue-format');
+    const fields=scopes[kind];
     const supported=typeof crypto?.subtle?.digest==='function';
     const checksum=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     const requireSupport=()=>{if(!supported)fail('rescue-unavailable')};
@@ -54,7 +66,7 @@ export function createEmergencySettingsService({crypto,now=Date.now,readSource,p
         if(!digest.every((b,i)=>b===bytes[bytes.length-32+i]))fail('rescue-checksum');
         let payload;try{payload=readLegacyJson(new TextDecoder('utf-8',{fatal:true}).decode(signed.subarray(header.length)),{strict:true}).data}
         catch{fail('rescue-format')}
-        return validate(payload);
+        return validate(payload,kind,fields);
     }
     return Object.freeze({supported,maxBytes,
         ...(readSource?{async exportSettings(signal=new AbortController().signal){
@@ -65,7 +77,7 @@ export function createEmergencySettingsService({crypto,now=Date.now,readSource,p
                     const value=readScalar(field,get(key(field)));
                     if(value===null)missing.push(field);else values[field]=value;
                 }
-                return validate({kind:'timer-defaults',part:1,parts:1,created:new Date(now()).toISOString(),values,missing,excluded});
+                return validate({kind,part:1,parts:1,created:new Date(now()).toISOString(),values,missing,excluded},kind,fields);
             });
             signal.throwIfAborted();return {file:await encode(payload,signal),summary:summary(payload)};
         }}:{}),
