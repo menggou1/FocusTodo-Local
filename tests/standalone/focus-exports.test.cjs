@@ -86,3 +86,36 @@ test('JSON selects whole V1 rows with positive local overlap and current list at
     const reference=JSON.parse(Buffer.from(v1.bytes).toString('utf8')).indexedDB.Pomodoro;
     assert.equal(JSON.stringify(selected),JSON.stringify(reference.filter(item=>['left','right'].includes(item.id))));
 });
+
+
+test('long export resolves a calendar boundary once per distinct local date, not per record or completion',async()=>{
+    const {focusExportRange,focusExportStats,focusStatsCsv}=await import('../../standalone/domain/focus-exports.mjs');
+    const range=focusExportRange(start('2026-03-07','2026-03-09'));
+    const records=[];
+    // Alternate dates to exercise the date cache rather than merely adjacent rows.
+    for(let i=0;i<3000;i++)records.push(row('p'+i,'task', ['2026-03-07T12:00:00-05:00','2026-03-08T12:00:00-04:00','2026-03-09T12:00:00-04:00'][i%3],60,120));
+    const tasks=Array.from({length:30},(_,i)=>({id:'t'+i,projectId:'chosen',state:0,isFinished:true,finishedDate:records[i].endDate}));
+    const native=Date.prototype.setHours;let calls=0;
+    Date.prototype.setHours=function(...args){calls++;return native.apply(this,args)};
+    let result;
+    try{result=focusExportStats(records,tasks,range)}finally{Date.prototype.setHours=native}
+    assert.equal(calls,3);assert.equal(result.seconds,180000);assert.equal(result.equivalents,1500);assert.equal(result.completed,30);
+    assert.deepEqual(result.days.map(({seconds,equivalents,completed})=>({seconds,equivalents,completed})),Array.from({length:3},()=>({seconds:60000,equivalents:500,completed:10})));
+    assert.equal(result.days[1].end-result.days[1].start,23*3600000);
+    assert.equal(focusStatsCsv(result,'America/New_York','All').trim().split('\r\n').length,4);
+});
+
+test('midnight DST offset change preserves the original start-keyed export buckets even when legacy day boundaries overlap',async()=>{
+    const {focusExportRange,focusExportStats}=await import('../../standalone/domain/focus-exports.mjs');
+    const zone=process.env.TZ;process.env.TZ='America/Sao_Paulo';
+    try{
+        const range=focusExportRange(start('2018-11-03','2018-11-05'));
+        const rows=[row('cross','task','2018-11-05T00:30:00-02:00',3600),row('next','task','2018-11-05T00:45:00-02:00',1800)];
+        // Exact result of parent 4e1ba46; do not change the established boundary
+        // allocation contract while optimizing date lookup.
+        assert.deepEqual(focusExportStats(rows,[],range),{seconds:5400,equivalents:2,unknownEquivalents:false,completed:0,days:[
+            {start:1541300400000,end:1541386800000,seconds:3600,equivalents:1,unknownEquivalents:false,completed:0},
+            {start:1541383200000,end:1541469600000,seconds:1800,equivalents:1,unknownEquivalents:false,completed:0}
+        ]});
+    }finally{process.env.TZ=zone}
+});

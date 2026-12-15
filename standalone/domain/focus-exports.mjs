@@ -38,11 +38,21 @@ export function focusExportRecords(records, tasks, range, listId = null) {
 }
 
 export function focusExportStats(records, tasks, range, listId = null) {
-    const {start,end}=range, result=totals(), daily=new Map();
+    const {start,end}=range, result=totals(), daily=new Map(), byLocalDay=new Map();
     const dayAt = at => {
+        // Multiple records (and completions) on the same local calendar date
+        // share its computed boundary. Do not infer the date from a cached
+        // elapsed interval: a midnight DST shift can make legacy day ranges
+        // overlap. Retain the original calendarRange and start-keyed totals.
+        const date=new Date(at);
+        const key=date.getFullYear()*512+date.getMonth()*32+date.getDate();
+        const cached=byLocalDay.get(key);
+        if(cached)return cached;
         const {start,end}=calendarRange(at);
         if (!daily.has(start)) daily.set(start,{start,end,...totals()});
-        return daily.get(start);
+        const day=daily.get(start);
+        byLocalDay.set(key,day);
+        return day;
     };
     const add = (target, seconds, equivalent) => {
         target.seconds += seconds;
