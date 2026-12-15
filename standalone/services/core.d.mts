@@ -164,6 +164,7 @@ export interface CoreServices {
             sourceDigest?:string;rows:(LocalImageReference & {state:'readable'|'damaged'|'unclassified'|'absent';resourceId:string|null;
                 stageState?:'matching'|'changed'|'missingSource'|'unknownSource'|'sourceOnly'|'missingCopy'|'damagedCopy'|null})[]};
         commit?(signal:AbortSignal,available:number|null):Promise<'prepared'|'reused'>;
+        rehearse?(signal:AbortSignal,available:number|null):Promise<{resources:number;references:number;bytes:number;sourceDigest:string}>;
     }>;
     isImageHealthStorageKey(key: string|null): boolean;
     subscribeImageHealth(listener: () => void): () => void;

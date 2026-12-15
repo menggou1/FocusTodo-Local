@@ -189,7 +189,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const yieldTurn = () => new Promise(resolve => schedule(resolve, 0));
     const scanImages = (snapshot, signal, onReadable) => inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn, onReadable });
     const imageStage = createImageStage({
-        indexedDB, name: databaseName + '-image-stage', crypto: backupCrypto,
+        indexedDB, name: databaseName + '-image-stage', crypto: backupCrypto, keyRange,
         protectSource: data.themeStorageOperation, capture: captureImages, scan: scanImages,
         protectImport: body=>data.themeStorageOperation(body,{inspect:true,resourcePreparation:true}),
         resourceVersion: {clientVersion:storageVersion,schemaVersion:data.DB_VERSION},
@@ -266,8 +266,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             }};
         },
         async prepareResourceImport(signal) {
-            const {preview,commit}=await imageStage.prepareImport(signal);
-            return {preview,...(commit?{async commit(signal,available){
+            const {preview,commit,rehearse}=await imageStage.prepareImport(signal);
+            return {preview,...(rehearse?{rehearse}:{}),...(commit?{async commit(signal,available){
                 const result=await commit(signal,available);
                 if(result==='prepared')data.changed('image-stage');
                 return result;

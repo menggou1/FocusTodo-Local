@@ -4,13 +4,15 @@ import {useWorkspace} from './Context';
 import {remainingQuota} from './ImageStage';
 
 type Trial=Awaited<ReturnType<CoreServices['prepareResourceImport']>>;
-type State={mode:'idle'|'checking'|'saving'|'cancelled'|'stale'}|{mode:'preview'|'done';trial:Trial}|{mode:'failed';reason:string};
+type Rehearsal=Awaited<ReturnType<NonNullable<Trial['rehearse']>>>;
+type State={mode:'idle'|'checking'|'saving'|'rehearsing'|'stale'}|{mode:'cancelled';rehearsal:boolean}|{mode:'preview'|'done';trial:Trial}|{mode:'rehearsed';trial:Trial;result:Rehearsal}|{mode:'failed';reason:string;rehearsal:boolean};
 
 export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>string;display:(value:number)=>string}){
   const {services}=useWorkspace();
   const [state,setState]=useState<State>({mode:'idle'});
   const mode=useRef(state.mode);mode.current=state.mode;
-  const job=useRef<AbortController|null>(null),action=useRef<HTMLButtonElement>(null);
+  const job=useRef<AbortController|null>(null),action=useRef<HTMLButtonElement>(null),resultElement=useRef<HTMLElement>(null);
+  useEffect(()=>{if(state.mode==='rehearsed')resultElement.current?.scrollIntoView({block:'nearest'})},[state.mode]);
   useEffect(()=>{
     const invalidate=(sourceChange:boolean)=>{
       if(['idle','cancelled','stale','failed'].includes(mode.current)||mode.current==='saving'&&!sourceChange)return;
@@ -23,10 +25,10 @@ export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>
     window.addEventListener('storage',changed);
     return()=>{job.current?.abort();unsubscribe();window.removeEventListener('storage',changed)};
   },[services]);
-  function run(work:(signal:AbortSignal)=>Promise<State>,next:'checking'|'saving'){
+  function run(work:(signal:AbortSignal)=>Promise<State>,next:'checking'|'saving'|'rehearsing'){
     job.current?.abort();const controller=new AbortController();job.current=controller;mode.current=next;setState({mode:next});
     void work(controller.signal).then(value=>{if(!controller.signal.aborted){mode.current=value.mode;setState(value)}},error=>{
-      if(!controller.signal.aborted){mode.current='failed';setState({mode:'failed',reason:typeof error?.code==='string'?error.code:'failed'})};
+      if(!controller.signal.aborted){mode.current='failed';setState({mode:'failed',reason:typeof error?.code==='string'?error.code:'failed',rehearsal:next==='rehearsing'})};
     });
   }
   const check=()=>run(async signal=>({mode:'preview',trial:await services.prepareResourceImport(signal)}),'checking');
@@ -34,10 +36,13 @@ export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>
     await trial.commit!(signal,await remainingQuota(signal));
     return {mode:'done',trial};
   },'saving');
-  function cancel(){job.current?.abort();mode.current='cancelled';setState({mode:'cancelled'});action.current?.focus()}
+  const rehearse=(trial:Trial)=>run(async signal=>({mode:'rehearsed',trial,
+    result:await trial.rehearse!(signal,await remainingQuota(signal))}),'rehearsing');
+  function cancel(){const rehearsal=mode.current==='rehearsing';job.current?.abort();mode.current='cancelled';setState({mode:'cancelled',rehearsal});action.current?.focus()}
   const preview='trial' in state?state.trial.preview:null;
-  const waiting=state.mode==='checking'||state.mode==='saving';
+  const waiting=['checking','saving','rehearsing'].includes(state.mode);
   const canConfirm=state.mode==='preview'&&!!state.trial.commit;
+  const availableTrial='trial' in state&&(state.mode==='done'||state.mode==='rehearsed'||state.trial.preview.state==='prepared')&&state.trial.rehearse?state.trial:null;
   const roles={avatar:t('头像','Avatar'),avatarOriginal:t('头像原图','Avatar original'),wallpaper:t('壁纸显示图','Wallpaper display'),
     wallpaperOriginal:t('壁纸原图','Wallpaper original'),thumbnail:t('壁纸缩略图','Wallpaper thumbnail')};
   const statuses={readable:t('来源可读','Source readable'),absent:t('原本无此图','Not present in source'),damaged:t('来源损坏','Source damaged'),
@@ -56,7 +61,8 @@ export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>
   return <section className="image-stage" aria-labelledby="resource-import-title">
     <h3 id="resource-import-title">{t('资源导入准备','Resource import preparation')}</h3>
     <p>{t('核对当前版本、原图和既有暂存副本，生成稳定内容 ID 及独立角色引用的准备清单。仅在确认后保存到同一暂存副本，不切换读写来源、不删除原图、不进入备份。旧标签页是否已完全隔离仍未知，此记录不代表可以切换。','Verify the current version, originals and existing staged copy, then prepare stable content IDs and independent role references. Confirmation saves the manifest in the same staging copy; it does not switch reads or writes, delete originals or change backups. Older-tab isolation remains unverified. This record does not authorize switching.')}</p>
-    {waiting&&<p role="status">{state.mode==='checking'?t('正在核对版本、来源与暂存…','Checking version, sources and staged bytes…'):t('正在保存并核验准备清单…','Saving and verifying the preparation manifest…')}</p>}
+    <p>{t('保存准备清单后，可显式运行资源表导入演练：在独立暂存库的专用候选键空间测试资源行、引用行及 Blob 读回，然后主动回滚；不持久保存候选图片或完成标记，不代表正式库结构或迁移切换已通过。','After saving the manifest, explicitly rehearse the resource-table import: write resource/reference rows and reread Blobs in a dedicated candidate namespace within the isolated staging store, then deliberately roll back. No candidate images or completion marker are retained. This does not validate the production schema or authorize migration.')}</p>
+    {waiting&&<p role="status">{state.mode==='checking'?t('正在核对版本、来源与暂存…','Checking version, sources and staged bytes…'):state.mode==='rehearsing'?t('正在演练写入、读回与回滚…','Rehearsing writes, readback and rollback…'):t('正在保存并核验准备清单…','Saving and verifying the preparation manifest…')}</p>}
     {preview&&<>
       <table className="legacy-backup-analysis" aria-label={t('资源导入准备摘要','Resource import preparation summary')}><tbody>
         <tr><th scope="row">{t('已核对版本 / 库结构','Verified client / schema')}</th><td>{preview.clientVersion} / {preview.schemaVersion}</td></tr>
@@ -74,19 +80,29 @@ export function ResourceImportPreparation({t,display}:{t:(zh:string,en:string)=>
           {row.resourceId&&<><br/><code>{row.resourceId}</code></>}
         </li>)}</ul>
       </details>
-      {state.mode==='done'||preview.state==='prepared'?<p role="status">{t('本次来源与已保存准备清单一致，原数据已保留。此准备不等于正式资源表已迁移。','This source matches the saved preparation manifest. Originals were retained. Preparation is not a completed resource-table migration.')}</p>:
+      {state.mode==='done'||state.mode==='rehearsed'||preview.state==='prepared'?<p role="status">{t('本次来源与已保存准备清单一致，原数据已保留。此准备不等于正式资源表已迁移。','This source matches the saved preparation manifest. Originals were retained. Preparation is not a completed resource-table migration.')}</p>:
         preview.state==='ready'?<p role="status">{t('来源与暂存逐字节一致，可确认保存准备清单。','Source and staging match byte for byte. Confirm to save the preparation manifest.')}</p>:
         preview.state==='needs-stage'?<p role="status">{t('暂存副本不存在或与当前来源不完全一致。请先重新暂存。','The staged copy is missing or does not fully match the current source. Stage the images again first.')}</p>:
         preview.state==='empty'?<p role="status">{t('没有需要准备的本地图片。','No local images need preparation.')}</p>:
         <p role="alert">{t('存在未核实图片、主题、未知库条目或范围限制，本次不能保存准备清单。','Unverified images, themes, unknown library entries or scope limits prevent saving a preparation manifest.')}</p>}
     </>}
-    {state.mode==='failed'&&<p role="alert">{errors[state.reason]??t('无法完成资源导入准备。','Could not complete resource import preparation.')} {t('原数据已保留。','Originals were retained.')}</p>}
+    {state.mode==='rehearsed'&&<section ref={resultElement} className="image-health-details" aria-label={t('演练结果','Rehearsal result')}>
+      <p role="status"><strong>{t('候选行写入与读回核验通过，已确认整笔演练回滚。','Candidate rows written and verified; rehearsal rollback confirmed.')}</strong></p>
+      <p>{t('资源','Resources')}: {state.result.resources} · {t('引用','References')}: {state.result.references} · {display(state.result.bytes)}</p>
+      <p>{t('没有保存候选图片或完成标记；原图及暂存保持原样。','No candidate images or completion marker saved; originals and staging are unchanged.')}</p>
+    </section>}
+    {state.mode==='failed'&&<p role="alert">{state.rehearsal?({
+      'candidate-conflict':t('候选键空间被占用；未覆盖或清除已有条目。','The candidate namespace is occupied; existing entries were not overwritten or cleared.'),
+      verification:t('暂存清单、候选行或 Blob 读回核验失败。','Staged manifest, candidate rows or Blob readback could not be verified.'),
+      quota:t('浏览器配额不足，演练未完成。','Browser quota is too low; rehearsal did not complete.'),
+    } as Record<string,string>)[state.reason]??errors[state.reason]??t('无法完成演练。','Could not complete rehearsal.'):errors[state.reason]??t('无法完成资源导入准备。','Could not complete resource import preparation.')} {state.rehearsal?t('未记录演练完成，请重新检查。','No rehearsal completion recorded; check again.'):t('原数据已保留。','Originals were retained.')}</p>}
     {state.mode==='stale'&&<p role="status">{t('来源或暂存已变化，结果已作废，请重新检查。','Sources or staging changed. This result is stale; check again.')}</p>}
-    {state.mode==='cancelled'&&<p role="status">{t('已停止准备操作。可重新检查已保存的清单。','Preparation stopped. Check again to verify any saved manifest.')}</p>}
+    {state.mode==='cancelled'&&<p role="status">{state.rehearsal?t('已停止演练，未记录完成。请重新检查。','Rehearsal stopped; no completion recorded. Check again.'):t('已停止准备操作。可重新检查已保存的清单。','Preparation stopped. Check again to verify any saved manifest.')}</p>}
     <div className="image-stage-actions">
       <button ref={action} type="button" aria-disabled={waiting} onClick={()=>{if(!waiting)check()}}>{t('检查资源导入准备','Check resource import preparation')}</button>
       {canConfirm&&<button type="button" className="primary" onClick={()=>confirm(state.trial)}>{t('确认保存准备清单','Confirm preparation manifest')}</button>}
-      {(waiting||canConfirm)&&<button type="button" onClick={cancel}>{t('取消准备','Cancel preparation')}</button>}
+      {availableTrial&&<button type="button" className="primary" onClick={()=>rehearse(availableTrial)}>{t('执行资源导入演练','Run resource import rehearsal')}</button>}
+      {(waiting||canConfirm)&&<button type="button" onClick={cancel}>{state.mode==='rehearsing'?t('取消演练','Cancel rehearsal'):t('取消准备','Cancel preparation')}</button>}
     </div>
   </section>;
 }

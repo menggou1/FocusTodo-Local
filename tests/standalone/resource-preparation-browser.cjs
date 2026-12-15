@@ -31,6 +31,14 @@ async function stage(p){
         return {...copy,resources:await Promise.all(copy.resources.map(async row=>({digest:row.digest,blobBytes:Array.from(new Uint8Array(await row.blob.arrayBuffer()))})))};
     },stageName);
 }
+async function stageKeys(p){
+    return p.evaluate(name=>new Promise((resolve,reject)=>{
+        const q=indexedDB.open(name,1);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
+            const db=q.result,tx=db.transaction('snapshots','readonly'),keys=tx.objectStore('snapshots').getAllKeys();
+            tx.oncomplete=()=>{db.close();resolve(keys.result)};tx.onabort=()=>{db.close();reject(tx.error)};
+        };
+    }),stageName);
+}
 async function setting(p,values){
     await p.evaluate(({prefix,values})=>{for(const [key,value]of Object.entries(values)){if(value===null)localStorage.removeItem(prefix+key);else localStorage.setItem(prefix+key,value)}},{prefix,values});
 }
@@ -164,6 +172,69 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     assert.deepEqual(await original(p),stable);
     // Reopening does not trust a stored label: it rechecks current bytes/version.
     await close();await open();await check();await saved();await confirm.click();await saved();assert.deepEqual(await stage(p),copy);
+    // A real resource/ref row rehearsal uses the existing isolated stage,
+    // verifies row readback, deliberately aborts and leaves no scratch keys.
+    const rehearsal=prep.getByRole('button',{name:t('Run resource import rehearsal','执行资源导入演练'),exact:true});
+    const rehearsed=()=>status(/rehearsal rollback confirmed/,/已确认整笔演练回滚/).waitFor();
+    const keys=await stageKeys(p),catalog=await p.evaluate(()=>indexedDB.databases());
+    await rehearsal.scrollIntoViewIfNeeded();await layout(p);await shot(p,'rehearsal-entry');
+    await p.evaluate(()=>{
+        const add=IDBObjectStore.prototype.add;window.rehearsalWrites=[];
+        IDBObjectStore.prototype.add=function(value,key){
+            if(String(key).startsWith('resource-import-rehearsal/v1/'))window.rehearsalWrites.push({key,id:value.id,resourceId:value.resourceId,mime:value.blob?.type});
+            return add.call(this,value,key)
+        };
+        window.restoreRehearsalAdd=()=>{IDBObjectStore.prototype.add=add};
+    });
+    await rehearsal.click();await rehearsed();
+    const writes=await p.evaluate(()=>{window.restoreRehearsalAdd();return window.rehearsalWrites});
+    assert.equal(writes.filter(row=>row.key.includes('/resource/')).length,3);
+    assert.equal(writes.filter(row=>row.key.includes('/reference/')).length,6);
+    assert(writes.filter(row=>row.resourceId).every(row=>plan.resources.some(resource=>resource.id===row.resourceId)));
+    assert.deepEqual(await stageKeys(p),keys);assert.deepEqual(await stage(p),copy);assert.deepEqual(await original(p),stable);
+    const resultRegion=prep.getByRole('region',{name:t('Rehearsal result','演练结果'),exact:true});
+    await resultRegion.scrollIntoViewIfNeeded();await layout(p);
+    assert(await resultRegion.evaluate(el=>{const r=el.getBoundingClientRect(),body=el.closest('.migration-storage-scroll').getBoundingClientRect();return r.top>=body.top-1&&r.bottom<=body.bottom+1}));
+    assert((await resultRegion.innerText()).includes(t('Resources: 3 · References: 6','资源: 3 · 引用: 6')));await shot(p,'rehearsed');
+    await rehearsal.click();await rehearsed();assert.deepEqual(await stageKeys(p),keys);assert.deepEqual(await p.evaluate(()=>indexedDB.databases()),catalog);
+    // Quota and corrupt candidate data must not leave a success result or rows.
+    await check();await saved();await estimate(1);await rehearsal.click();await alert(/quota is too low/,/配额不足/).waitFor();
+    assert.deepEqual(await stageKeys(p),keys);await estimate(5e6);
+    await check();await saved();
+    await p.evaluate(()=>{const add=IDBObjectStore.prototype.add;let count=0;IDBObjectStore.prototype.add=function(value,key){
+        if(String(key).startsWith('resource-import-rehearsal/v1/')&&++count===2){IDBObjectStore.prototype.add=add;throw new DOMException('Synthetic candidate quota','QuotaExceededError')}
+        return add.call(this,value,key)
+    }});
+    await rehearsal.click();await alert(/quota is too low/,/配额不足/).waitFor();assert.deepEqual(await stageKeys(p),keys);
+    await check();await saved();
+    await p.evaluate(()=>{const add=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(value,key){
+        if(String(key).startsWith('resource-import-rehearsal/v1/resource/')){IDBObjectStore.prototype.add=add;value={...value,blob:new Blob([new Uint8Array(value.bytes)],{type:value.mime})}}
+        return add.call(this,value,key)
+    }});
+    await rehearsal.click();await alert(/Blob readback could not be verified/,/Blob 读回核验失败/).waitFor();assert.deepEqual(await stageKeys(p),keys);
+    await alert(/Blob readback could not be verified/,/Blob 读回核验失败/).scrollIntoViewIfNeeded();await shot(p,'rehearsal-corrupt');
+    // A source mutation after the candidate writes invalidates the entire attempt.
+    await check();await saved();
+    await p.evaluate(({prefix,themes})=>{const add=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(value,key){
+        if(String(key).startsWith('resource-import-rehearsal/v1/reference/')){IDBObjectStore.prototype.add=add;localStorage.setItem(prefix+'lexible-custom-themes',themes)}
+        return add.call(this,value,key)
+    }},{prefix,themes:JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Changed during rehearsal'}})});
+    await rehearsal.click();await alert(/Image sources changed/,/图片来源已变化/).waitFor();assert.deepEqual(await stageKeys(p),keys);
+    await setting(p,initial);await check();await saved();
+    // Hold readback after real candidate writes; cancellation must abort them.
+    await p.evaluate(()=>{const add=IDBObjectStore.prototype.add,read=Blob.prototype.arrayBuffer;IDBObjectStore.prototype.add=function(value,key){
+        if(String(key).startsWith('resource-import-rehearsal/v1/resource/')){
+            IDBObjectStore.prototype.add=add;Blob.prototype.arrayBuffer=function(){Blob.prototype.arrayBuffer=read;window.rehearsalHeld=true;return new Promise(resolve=>{window.releaseRehearsalRead=()=>read.call(this).then(resolve)})};
+        }
+        return add.call(this,value,key)
+    }});
+    await rehearsal.click();await p.waitForFunction(()=>window.rehearsalHeld===true);
+    await prep.getByRole('button',{name:t('Cancel rehearsal','取消演练'),exact:true}).click();
+    await status(/Rehearsal stopped/,/已停止演练/).waitFor();await p.evaluate(()=>window.releaseRehearsalRead());
+    assert.deepEqual(await stageKeys(p),keys);assert.deepEqual(await stage(p),copy);assert.deepEqual(await original(p),stable);
+    await check();await saved();await rehearsal.click();await rehearsed();assert.deepEqual(await stageKeys(p),keys);
+    await close();await open();await check();await saved();
+    assert.equal(await status(/rehearsal rollback confirmed/,/已确认整笔演练回滚/).count(),0,'No completion marker persists across reopening');
     // Same Blob content but different source metadata must not appear prepared.
     await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Renamed source'}})});
     await check();await readyStatus();assert.deepEqual(await stage(p),copy);
@@ -193,7 +264,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await clear.getByRole('status').getByText(t(/Staged images cleared/,/已清除暂存图片/)).waitFor();
     assert.deepEqual(await stage(p),{empty:true});assert.deepEqual(await original(p),stable);
     assert.deepEqual(h.errors,[]);assert.deepEqual(target.errors,[]);assert.deepEqual(h.external,[]);assert.deepEqual(target.external,[]);
-    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout');
+    console.log('PASS '+label+' exact version, bounded per-reference report, no new DB, explicit manifest, source bytes/IDs/links, cancel/quota/corrupt-write rollback, cross-tab staleness, reuse, V3 actual restore and original display, clear, layout, actual row rehearsal / repeats / rollback / quota / corrupt readback / source drift / cancellation');
  }catch(e){await shot(h.page,'failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
  finally{await h.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

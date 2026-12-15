@@ -185,6 +185,100 @@ function replaceVerified(db, expected, contents, checkSource, signal) {
     });
 }
 
+// The scratch namespace is inside the existing isolated staging store, never
+// the production database. Exercise row-shaped resource/reference writes and
+// readback in a real transaction; success means its intentional rollback
+// was observed, not that any candidate rows or readiness marker persisted.
+const rehearsalPrefix='resource-import-rehearsal/v1/';
+function rehearseRows(db,expected,plan,contents,generation,checkSource,signal,keyRange,crypto){
+    signal.throwIfAborted();
+    if(!keyRange?.bound)throw stageError('unavailable');
+    return new Promise((resolve,reject)=>{
+        const tx=db.transaction(storeName,'readwrite',{durability:'strict'}),store=tx.objectStore(storeName);
+        let failure,phase='checking',copy,rolledBack=false,abortRequested=false;
+        const stop=()=>fail(signal.reason);
+        const timer=setTimeout(()=>fail(stageError('locked')),transactionLimit);
+        signal.addEventListener('abort',stop,{once:true});
+        function abort(){
+            if(abortRequested)return;
+            abortRequested=true;tx.abort();
+        }
+        function fail(error){
+            failure ||= error;
+            try{abort()}catch{/* Native terminal event settles the operation. */}
+        }
+        function cleanup(){clearTimeout(timer);signal.removeEventListener('abort',stop)}
+        tx.onabort=()=>{
+            cleanup();
+            if(rolledBack&&!failure&&!signal.aborted)resolve({resources:plan.resources.length,references:plan.references.length,
+                bytes:plan.resources.reduce((n,row)=>n+row.bytes,0),sourceDigest:plan.sourceDigest});
+            else reject(failure||signal.reason||tx.error||stageError('verification'));
+        };
+        tx.oncomplete=()=>{cleanup();reject(stageError('verification'))};
+        const resourceKey=id=>rehearsalPrefix+'resource/'+id;
+        const refKey=id=>rehearsalPrefix+'reference/'+id;
+        function writeRows(){
+            const blobs=new Map(copy.resources.map(row=>[row.digest,row.blob]));
+            const resourceIds=new Set(plan.resources.map(row=>row.id)),refs=new Set(plan.references.map(row=>row.id));
+            if(resourceIds.size!==plan.resources.length||refs.size!==plan.references.length||
+                plan.references.some(row=>!resourceIds.has(row.resourceId)||row.ownerOriginalRef!==null&&!refs.has(row.ownerOriginalRef)))
+                throw stageError('verification');
+            for(const row of plan.resources){
+                // Reuse the verified staged Blob bytes; MIME comes from the
+                // verified manifest rather than the old Blob's empty type.
+                store.add({...row,blob:new Blob([blobs.get(row.digest)],{type:row.mime})},resourceKey(row.id));
+            }
+            for(const row of plan.references)store.add(row,refKey(row.id));
+            const resources=plan.resources.map(row=>requestResult(store.get(resourceKey(row.id))).then(async actual=>{
+                if(!actual)throw stageError('verification');
+                const {blob,...metadata}=actual;
+                if(!samePlan(metadata,row)||!(blob instanceof Blob)||blob.type!==row.mime||blob.size!==row.bytes)
+                    throw stageError('verification');
+                const bytes=new Uint8Array(await untilAbort(blob.arrayBuffer(),signal));
+                if(!sameBytes(bytes,contents.get(row.digest))||await digestHex(crypto,bytes,signal)!==row.digest)
+                    throw stageError('verification');
+            }));
+            const references=plan.references.map(row=>requestResult(store.get(refKey(row.id))).then(actual=>{
+                if(!samePlan(actual,row))throw stageError('verification');
+            }));
+            void Promise.all([...resources,...references]).then(()=>{phase='verified'},fail);
+        }
+        function keepAlive(){
+            store.getKey(copyKey).onsuccess=()=>{
+                try{
+                    signal.throwIfAborted();
+                    if(phase==='write'){checkSource();phase='reading';writeRows()}
+                    if(phase==='verified'){
+                        // Abort only within an active native event, after all
+                        // readbacks and a final source/lease check.
+                        checkSource();rolledBack=true;abort();return;
+                    }
+                    keepAlive();
+                }catch(error){fail(error)}
+            };
+        }
+        try{
+            if(store.keyPath!==null||store.autoIncrement||store.indexNames.length)throw stageError('verification');
+            // Reject any existing scratch key (including one from an unknown
+            // writer). Never clear the store, overwrite or delete such keys.
+            const occupied=store.getKey(keyRange.bound(rehearsalPrefix,rehearsalPrefix.slice(0,-1)+'0',false,true));
+            const gen=store.get(generationKey),readback=store.get(copyKey);
+            readback.onsuccess=()=>{
+                try{
+                    signal.throwIfAborted();checkSource();
+                    if(occupied.result!==undefined)throw stageError('candidate-conflict');
+                    if((gen.result??0)!==generation)throw stageError('cleared');
+                    copy=readback.result;
+                    keepAlive();
+                    void sameCopy(copy,{...expected,importPlan:plan},contents,signal).then(equal=>{
+                        if(!equal)fail(stageError('verification'));else phase='write';
+                    },fail);
+                }catch(error){fail(error)}
+            };
+        }catch(error){fail(error)}
+    });
+}
+
 function clearVerified(db, signal) {
     return new Promise((resolve, reject) => {
         signal.throwIfAborted();
@@ -213,7 +307,7 @@ function clearVerified(db, signal) {
     });
 }
 
-export function createImageStage({indexedDB, name, crypto, protectSource, protectImport, resourceVersion, capture, scan}) {
+export function createImageStage({indexedDB, name, crypto, protectSource, protectImport, resourceVersion, capture, scan, keyRange=globalThis.IDBKeyRange}) {
     async function coordinated(signal, work, protect=protectSource) {
         const budget = AbortSignal.any([signal, AbortSignal.timeout(transactionLimit)]);
         let entered = false;
@@ -368,7 +462,19 @@ export function createImageStage({indexedDB, name, crypto, protectSource, protec
         const reported={...summary,state:result.state,sourceDigest,rows:rows.map(ref=>({...ref,
             stageState:ref.state!=='readable'?null:result.state==='ready'||result.state==='prepared'?'matching':stageStates.get(referenceKey(ref))??'unknownSource'}))};
         if(result.state==='needs-stage')return {preview:reported};
-        return {preview:reported,async commit(commitSignal,available){
+        return {preview:reported,async rehearse(rehearsalSignal,available){
+            rehearsalSignal.throwIfAborted();checkSource(source);
+            if(available!==null&&available<preview.reserve)throw stageError('quota');
+            return coordinated(rehearsalSignal,async (budget,guard)=>{
+                const db=await existingStage(budget);
+                if(!db)throw stageError('cleared');
+                try{
+                    const assertCurrent=()=>{guard();checkSource(source)};
+                    assertCurrent();
+                    return await rehearseRows(db,expected,plan,contents,result.generation,assertCurrent,budget,keyRange,crypto);
+                }finally{db.close()}
+            },protectImport);
+        },async commit(commitSignal,available){
             commitSignal.throwIfAborted();checkSource(source);
             if(available!==null&&available<reserveBytes)throw stageError('quota');
             return coordinated(commitSignal,async (budget,guard)=>{

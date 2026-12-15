@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { IDBFactory,IDBObjectStore } = require('fake-indexeddb');
+const { IDBFactory,IDBObjectStore,IDBKeyRange } = require('fake-indexeddb');
 
 const signal = () => new AbortController().signal;
 const name = 'isolated-image-stage';
@@ -10,7 +10,7 @@ async function fixture() {
     const source = {value:'initial', reads:0, changeAt:Infinity, blocked:false};
     let tail=Promise.resolve();
     const {prepare,prepareImport,clear,inspect}=createImageStage({
-        indexedDB, name, crypto:globalThis.crypto,
+        indexedDB, name, crypto:globalThis.crypto,keyRange:IDBKeyRange,
         protectSource:body=>{
             const run=tail.then(async()=>{
                 if(source.blocked)throw Error('already locked');
@@ -272,4 +272,94 @@ test('resource preparation requires the exact published storage version in the r
         await assert.rejects(operation(()=>{entered++}),{code:'resource-version'});
         assert.equal(entered,1);
     }finally{db.close()}
+});
+
+async function stageKeys(factory,put){
+    const db=await new Promise((resolve,reject)=>{const q=factory.open(name);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+    try{
+        return await new Promise((resolve,reject)=>{
+            const tx=db.transaction('snapshots',put?'readwrite':'readonly'),store=tx.objectStore('snapshots');
+            if(put)store.put(put.value,put.key);
+            const req=store.getAllKeys();tx.oncomplete=()=>resolve(req.result);tx.onabort=()=>reject(tx.error);
+        });
+    }finally{db.close()}
+}
+test('resource rehearsal writes separate content and reference rows, reads exact bytes, then intentionally rolls back; repeated runs retain no copy',async()=>{
+    const {prepare,prepareImport,source,indexedDB,read}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const candidate=await prepareImport(signal()),unprepared=await read();
+    await assert.rejects(candidate.rehearse(signal(),null),{code:'verification'});
+    assert.deepEqual(await read(),unprepared);
+    await candidate.commit(signal(),null);
+    const before=await read(),keys=await stageKeys(indexedDB),writes=[],native=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(row,key){
+        if(String(key).startsWith('resource-import-rehearsal/v1/'))writes.push({row,key});
+        return native.call(this,row,key);
+    };
+    try{
+        for(let i=0;i<2;i++){
+            const result=await candidate.rehearse(signal(),null);
+            assert.deepEqual(result,{resources:1,references:2,bytes:7,sourceDigest:before.importPlan.sourceDigest});
+            assert.deepEqual(await stageKeys(indexedDB),keys);assert.deepEqual(await read(),before);
+        }
+    }finally{IDBObjectStore.prototype.add=native}
+    const resources=writes.filter(row=>row.key.includes('/resource/')),refs=writes.filter(row=>row.key.includes('/reference/'));
+    assert.equal(resources.length,2);assert.equal(refs.length,4);
+    assert.deepEqual(resources[0].row.id,before.importPlan.resources[0].id);
+    assert.deepEqual(new Uint8Array(await resources[0].row.blob.arrayBuffer()),new TextEncoder().encode('initial'));
+    assert.equal(resources[0].row.blob.type,'image/png');assert(refs.every(row=>row.row.resourceId===resources[0].row.id));
+    assert.equal((await indexedDB.databases()).length,1);
+});
+test('resource rehearsal rejects unknown candidate keys, stale source, quota and corrupt readback without altering stage',async()=>{
+    const {prepare,prepareImport,source,indexedDB,read}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const trial=await prepareImport(signal());await trial.commit(signal(),null);
+    const before=await read(),keys=await stageKeys(indexedDB),native=IDBObjectStore.prototype.add;
+    await assert.rejects(trial.rehearse(signal(),1),{code:'quota'});
+    source.versionBlocked=true;await assert.rejects(trial.rehearse(signal(),null),{code:'resource-version'});source.versionBlocked=false;
+    source.metadata='different';await assert.rejects(trial.rehearse(signal(),null),{code:'source-changed'});source.metadata=null;
+    try{
+        let count=0;
+        IDBObjectStore.prototype.add=function(row,key){
+            if(String(key).startsWith('resource-import-rehearsal/v1/')&&++count===2)throw new DOMException('Synthetic quota','QuotaExceededError');
+            return native.call(this,row,key);
+        };
+        await assert.rejects(trial.rehearse(signal(),null),{code:'quota'});
+        assert.deepEqual(await stageKeys(indexedDB),keys);
+        IDBObjectStore.prototype.add=function(row,key){
+            if(String(key).includes('/resource/'))row={...row,blob:new Blob([new Uint8Array(row.bytes)],{type:row.mime})};
+            return native.call(this,row,key);
+        };
+        await assert.rejects(trial.rehearse(signal(),null),{code:'verification'});
+        assert.deepEqual(await stageKeys(indexedDB),keys);
+        IDBObjectStore.prototype.add=function(row,key){
+            if(String(key).includes('/reference/'))source.metadata='changed mid-transaction';
+            return native.call(this,row,key);
+        };
+        await assert.rejects(trial.rehearse(signal(),null),{code:'source-changed'});
+        source.metadata=null;
+    }finally{IDBObjectStore.prototype.add=native}
+    assert.deepEqual(await read(),before);assert.deepEqual(await stageKeys(indexedDB),keys);
+    const occupied=await stageKeys(indexedDB,{key:'resource-import-rehearsal/v1/foreign',value:{sentinel:1}});
+    await assert.rejects(trial.rehearse(signal(),null),{code:'candidate-conflict'});
+    assert.deepEqual(await stageKeys(indexedDB),occupied);assert.deepEqual(await read(),before);
+});
+test('resource rehearsal abort during actual candidate readback restores all scratch keys and never returns a success result',async()=>{
+    const {prepare,prepareImport,source,indexedDB,read}=await fixture();source.complete=true;
+    await (await prepare(signal())).commit(signal(),null);
+    const trial=await prepareImport(signal());await trial.commit(signal(),null);
+    const before=await read(),keys=await stageKeys(indexedDB),native=IDBObjectStore.prototype.add,readBlob=Blob.prototype.arrayBuffer;
+    const controller=new AbortController();let release,entered;
+    const reached=new Promise(resolve=>entered=resolve);
+    IDBObjectStore.prototype.add=function(row,key){
+        if(String(key).includes('/resource/')){
+            Blob.prototype.arrayBuffer=function(){Blob.prototype.arrayBuffer=readBlob;entered();return new Promise(resolve=>{release=()=>readBlob.call(this).then(resolve)})};
+        }
+        return native.call(this,row,key);
+    };
+    try{
+        const pending=trial.rehearse(controller.signal,null);
+        await reached;controller.abort();await assert.rejects(pending,{name:'AbortError'});release();
+        assert.deepEqual(await stageKeys(indexedDB),keys);assert.deepEqual(await read(),before);
+    }finally{IDBObjectStore.prototype.add=native;Blob.prototype.arrayBuffer=readBlob}
 });
