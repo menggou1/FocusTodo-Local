@@ -1,5 +1,5 @@
 /* Actual download and preview from the production on-device report entry. */
-const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {assert,fs,path,evidence,launch,contextFor,deferred}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.env.FOCUS_EXPORTS_STANDALONE==='1';
@@ -81,6 +81,24 @@ function pngSize(bytes,width,height) {
         for(const [locale,mode] of [['en','light'],['zh-CN','dark']]){
             const zh=locale==='zh-CN', t=(en,cn)=>zh?cn:en;
             const {page,context,errors,external}=await contextFor(browser,origin,{locale,colorScheme:mode,timezoneId:'America/New_York',viewport:{width:375,height:720}});
+            // Hold the real bold face in a cold Chinese profile. The preview must
+            // wait for that face rather than let canvas paint with a fallback.
+            const boldFace=zh?deferred():null;
+            if(boldFace){
+                await page.route(/NotoSansSC-Bold-[^/]+\.ttf$/,async route=>{
+                    await boldFace.promise;
+                    await route.continue();
+                });
+                await page.addInitScript(()=>{
+                    const load=FontFaceSet.prototype.load;
+                    FontFaceSet.prototype.load=function(font,text){
+                        const pending=load.call(this,font,text);
+                        if(font.startsWith('700 ')&&text?.includes('专注纪念卡片'))
+                            document.documentElement.dataset.cardBoldRequested='true';
+                        return pending;
+                    };
+                });
+            }
             await page.clock.setFixedTime(now);
             await page.goto(origin+'/index.html');await page.getByTestId('app-shell').waitFor();
             const avatar=await seed(page,{nickname,listName,dark:mode==='dark'});
@@ -103,6 +121,17 @@ function pngSize(bytes,width,height) {
             assert.equal(await period.inputValue(),'year');
             const pngButton=card.getByRole('button',{name:t('Download PNG','下载 PNG'),exact:true});
             const preview=card.getByRole('img',{name:/Card preview|卡片预览/});
+            if(boldFace){
+                try {
+                    const requested=await Promise.race([
+                        page.locator('html[data-card-bold-requested]').waitFor({state:'attached'}).then(()=>true),
+                        preview.waitFor().then(()=>false),
+                    ]);
+                    assert(requested,'The first Chinese card must request its bold face before painting');
+                    assert.equal(await page.evaluate(()=>document.fonts.check('700 28px "Noto Sans SC"','专注纪念卡片')),false);
+                    assert(await pngButton.isDisabled(),'Download remains unavailable while the card font is pending');
+                } finally {boldFace.resolve()}
+            }
             pngSize(await download(page,pngButton),1200,700);
             assert.match(await preview.getAttribute('aria-label'),/7,200|7200/);
             await period.press('Enter');await period.press('Escape');

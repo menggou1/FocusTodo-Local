@@ -27,12 +27,20 @@ async function readAvatar(source:string,signal:AbortSignal) {
   });
 }
 
+const cleanText = (value:string) => value.replace(/[\r\n\t]+/g,' ').trim();
+
 export async function drawFocusCard(canvas:HTMLCanvasElement, card:Card, signal:AbortSignal) {
   const family=getComputedStyle(canvas).fontFamily||'sans-serif';
   // Canvas fonts use the same bundled workspace stack as the preview controls.
   if(document.fonts){
-    const characters=[card.title,card.nickname,card.list,card.empty,...card.metrics.flat()].join('').slice(0,800);
-    await within(document.fonts.load('500 28px '+family,characters),AbortSignal.any([signal,AbortSignal.timeout(4000)]));
+    const medium=[card.date,card.nickname,card.list,...card.metrics.map(([label])=>label),card.empty,'FocusTodo'];
+    const bold=[card.title,...card.metrics.map(([,value])=>value)];
+    const glyphs=(values:string[])=>values.map(value=>cleanText(value).slice(0,720)).join('')+'…';
+    const fonts=Promise.all([
+      document.fonts.load('500 28px '+family,glyphs(medium)),
+      document.fonts.load('700 28px '+family,glyphs(bold)),
+    ]);
+    await within(fonts,AbortSignal.any([signal,AbortSignal.timeout(4000)]));
   }
   signal.throwIfAborted();
   const avatar=card.avatar?await readAvatar(card.avatar,signal):null;
@@ -51,7 +59,7 @@ export async function drawFocusCard(canvas:HTMLCanvasElement, card:Card, signal:
   };
   const text=(value:string,x:number,y:number,width:number,size:number,color:string,weight=500)=>{
     if(!value)return;
-    const clean=value.replace(/[\r\n\t]+/g,' ').trim();
+    const clean=cleanText(value);
     const characters=Array.from(clean.slice(0,720)), limit=width;
     ctx.font=weight+' '+size+'px '+family;
     ctx.fillStyle=color;ctx.textBaseline='top';
