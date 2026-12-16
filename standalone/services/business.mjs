@@ -1,7 +1,7 @@
 import { activeTaskTags, inspectTrashGroups, permanentTaskFence, permanentChildFence, permanentTrashMarker, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { immutable, invariant, sameValue, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
-import { aggregateRecords, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
+import { createSnapshotReporter, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
 import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
 import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
@@ -175,6 +175,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
     const reportCache = new Map();
+    let reportSnapshot, reportFromSnapshot;
     let searchIndex;
     const searchCache = new Map();
     const refresh = async () => {
@@ -188,7 +189,12 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             searchIndex = undefined;
             searchCache.clear();
             state.publish({ ...value, projects: orderedProjects(value.projects) });
-            return state.getSnapshot();
+            const published = state.getSnapshot();
+            if (reportSnapshot !== published) {
+                reportSnapshot = undefined;
+                reportFromSnapshot = undefined;
+            }
+            return published;
         });
         return latestRefresh;
     };
@@ -551,7 +557,12 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             const key = `${start}:${end}`;
             if (!reportCache.has(key)) {
                 if (reportCache.size >= 2048) reportCache.clear();
-                const value = state.getSnapshot(), report = aggregateRecords(value.records, start, end, value.tasks);
+                const value = state.getSnapshot();
+                if (reportSnapshot !== value) {
+                    reportSnapshot = value;
+                    reportFromSnapshot = createSnapshotReporter(value.records, value.tasks);
+                }
+                const report = reportFromSnapshot(start, end);
                 Object.freeze(report.byTask); Object.freeze(report.byProject);
                 reportCache.set(key, Object.freeze(report));
             }
@@ -595,6 +606,13 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         progress(taskId) { return state.getSnapshot().records.filter(row=>visibleRecord(row)&&row.taskId===taskId).map(row=>Math.max(0,Math.min(row.interval/row.pomodoroInterval,1))); },
         buckets(start, end, unit) { const value = state.getSnapshot(); return reportBuckets(value.records, start, end, unit, value.tasks); },
         reminders(read = []) { return reminderState(state.getSnapshot().tasks, read, now()); },
-        dispose() { disposed = true; revision++; state.dispose(); },
+        dispose() {
+            disposed = true;
+            revision++;
+            reportSnapshot = undefined;
+            reportFromSnapshot = undefined;
+            reportCache.clear();
+            state.dispose();
+        },
     });
 }
