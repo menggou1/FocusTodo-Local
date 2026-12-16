@@ -1,7 +1,7 @@
 /* Full-dialog inventory and final regressions. Fresh contexts and generated data only. */
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {seed}=require('./ui-fixtures.cjs');
-const {repeatDeleteParity}=require('./repeat-delete-parity.cjs');
+const {clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
 const {contextFor}=require('./helpers.cjs');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/final-ui');
 const results=[];
@@ -51,7 +51,7 @@ async function run(locale,dark,width){
   await o.reload();await o.waitForFunction(()=>window.FocusLocalReady&&!document.documentElement.classList.contains('focus-starting'));await copyFixture(pair);
   await o.locator('#z-blue').click();await n.locator('.workspace-nav[data-project-id="z-blue"]').click();
   await o.locator('[class*=TaskItem-task]').filter({hasText:'Reports task 4'}).click({button:'right'});await n.locator('[data-task-id="reports-task-4"]').click({button:'right'});
-  await o.getByText(zh?'删除任务':'Delete Task',{exact:true}).click();await n.getByRole('menuitem',{name:zh?'删除任务':'Delete Task',exact:true}).click();await settle(pair);
+  await o.getByText(zh?'删除任务':'Delete Task',{exact:true}).click();await clickRepeatDelete(n,locale);await settle(pair);
   checks.push(await repeatDeleteParity(pair,locale));
   await cancel(pair,'[class*=MultiActionsDialog-cancel]','.legacy-task-delete.repeat footer button:last-child');
   // Same task lifecycle as legacy: running stopwatch, paused play, resumed stopwatch, stopped play.

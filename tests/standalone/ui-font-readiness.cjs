@@ -1,7 +1,7 @@
 /* Cold dialog fonts: geometry must wait for the actual face, not a timer. */
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {seed}=require('./ui-fixtures.cjs');
-const {repeatDeleteParity}=require('./repeat-delete-parity.cjs');
+const {clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/font-readiness');
 (async()=>{
  fs.mkdirSync(output,{recursive:true});
@@ -17,7 +17,7 @@ const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/fon
   await n.reload();await n.getByTestId('app-shell').waitFor();
   await o.locator('#z-blue').click();await n.locator('.workspace-nav[data-project-id="z-blue"]').click();
   await o.locator('[class*=TaskItem-task]').filter({hasText:'Reports task 4'}).click({button:'right'});await n.locator('[data-task-id="reports-task-4"]').click({button:'right'});
-  await o.getByText('删除任务',{exact:true}).click();await n.getByRole('menuitem',{name:'删除任务',exact:true}).click();
+  await o.getByText('删除任务',{exact:true}).click();await clickRepeatDelete(n,'zh-CN');
   await n.locator('.legacy-task-delete.repeat').waitFor();
   await n.waitForFunction(()=>[...document.fonts].some(f=>f.family==='Noto Sans SC'&&f.weight==='700'&&f.status==='loading'));
   await requestSeen;

@@ -24,6 +24,17 @@ const near=(actual,expected,label)=>assert(Math.abs(actual-expected)<=1,label+':
 const exact=(actual,expected,fields,label)=>fields.forEach(field=>assert.equal(actual[field],expected[field],label+' '+field));
 const normalize=text=>text.trim().replace(/\s+/g,' ');
 
+async function clickRepeatDelete(page,locale) {
+    // The menu is visible before its entry transform finishes. Wait for
+    // the open state and real transition so the pointer targets the final row.
+    const menu=page.locator('.legacy-context-menu.is-open');
+    await menu.evaluate(async element=>{
+        element.getBoundingClientRect();
+        await Promise.all(element.getAnimations().map(animation=>animation.finished));
+    });
+    await menu.getByRole('menuitem',{name:locale.startsWith('zh')?'删除任务':'Delete Task',exact:true}).click();
+}
+
 async function repeatDeleteParity(pair,locale) {
     const warning=pair.new.locator(currentSelectors.warning);
     await warning.waitFor();
@@ -93,4 +104,4 @@ async function repeatDeleteParity(pair,locale) {
     return {label:'repeating task deletion',actual,expected,withoutWarning,warningLines:lines.count};
 }
 
-module.exports={repeatDeleteParity};
+module.exports={clickRepeatDelete,repeatDeleteParity};
