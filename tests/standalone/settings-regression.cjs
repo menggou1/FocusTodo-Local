@@ -1,5 +1,5 @@
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
-const {assert,fs,path,root,evidence,launch,contextFor}=require('./helpers.cjs');
+const {assert,fs,path,downloadCompatibility,root,evidence,launch,contextFor}=require('./helpers.cjs');
 const version=require('../../release.json').localVersion;
 const prefix='FocusTodoStandalone.data.';
 const image=fs.readFileSync(path.join(root,'public/img/header-portrait.png'));
@@ -8,7 +8,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});const server=createStandaloneServer();await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port;
  try{for(const engine of engines){const browser=await launch(engine);try{
-  const {page:p,context,errors,requests}=await contextFor(browser,origin,{reducedMotion:'no-preference'});
+  const {page:p,context,errors,requests,failed}=await contextFor(browser,origin,{reducedMotion:'no-preference'});
   await context.addInitScript(prefix=>{
    localStorage.setItem(prefix+'FocusTodo.language','zh-CN');localStorage.setItem(prefix+'DarkMode','false');
    window.settingsProbe={writes:[],plays:[],tipElements:[],themeMutations:0,opens:0};
@@ -33,18 +33,27 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   for(const value of ['', 'not-an-image','data:image/png;base64,AAAA']){
    await p.evaluate(({prefix,value})=>localStorage.setItem(prefix+'Portrait',value),{prefix,value});await p.reload({waitUntil:'domcontentloaded'});await p.getByTestId('app-shell').waitFor();await avatar('.workspace-avatar');await open('account');await avatar('.domain-avatar');await close();await p.locator('[data-view=forest]').click();await avatar('.legacy-forest-user>img');await p.getByTestId('close-page').click();await p.getByTestId('forest-page').waitFor({state:'hidden'});
   }
-  await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]'),importInput=p.locator('input[type=file][accept^=".json"]');
+  await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]');
+  const importButton=p.getByTestId('settings-page').getByRole('button',{name:'导入数据',exact:true});
+  // Keep Firefox chooser interception enabled between selections.
+  p.on('filechooser',()=>{});
+  async function openImportChooser(){
+   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),importButton.click()]);
+   return chooser;
+  }
   const name=p.getByTestId('settings-page').locator('input[required]');await name.fill('保留取消后的资料');
-  for(const input of [profileInput,importInput]){await input.evaluate(e=>e.dispatchEvent(new Event('cancel',{bubbles:true})));assert.equal(await p.getByTestId('settings-page').isVisible(),true);assert.equal(await name.inputValue(),'保留取消后的资料')}
-  await profileInput.setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('invalid')});await p.locator('.legacy-settings-notice').waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);
-  await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await p.locator('.legacy-account-row button.primary').click();await p.waitForFunction(prefix=>localStorage.getItem(prefix+'Portrait')?.startsWith('data:image/png;base64,'),prefix);assert.equal(await p.getByTestId('settings-page').isVisible(),true);
-  await importInput.setInputFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
-  // Import a real export with an alternate avatar while keeping the same preference snapshot.
-  await p.getByRole('button',{name:'导出数据',exact:true}).click();
-  const exporter=p.locator('.legacy-backup-export');
-  await exporter.locator('input[value=json]').check();
-  const [backupDownload]=await Promise.all([p.waitForEvent('download'),exporter.locator('footer button.primary').click()]);
-  const backup=JSON.parse(fs.readFileSync(await backupDownload.path(),'utf8'));
+  const cancelSelection=input=>input.evaluate(e=>e.dispatchEvent(new Event('cancel',{bubbles:true})));
+  for(const cancel of [()=>cancelSelection(profileInput),async()=>cancelSelection((await openImportChooser()).element())]){
+   await cancel();
+   assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+   assert.equal(await name.inputValue(),'保留取消后的资料');
+  }
+  const crop=p.getByRole('dialog',{name:'裁剪头像'});
+  await profileInput.setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('invalid')});await crop.getByRole('alert').waitFor();await crop.getByRole('button',{name:'取消',exact:true}).click();await crop.waitFor({state:'detached'});assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+  await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await crop.locator('footer button.primary').click();await crop.waitFor({state:'detached'});await p.waitForFunction(prefix=>localStorage.getItem(prefix+'Portrait')?.startsWith('data:image/png;base64,'),prefix);assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+  await (await openImportChooser()).setFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
+  // Import a real export with an alternate avatar, one supported preference and an unknown key.
+  const backup=JSON.parse(await downloadCompatibility(p));
   assert.match(backup.localStorage.Portrait,/^data:image\/png;base64,/);
   const restoredAvatar=await p.evaluate(()=>{
    const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
@@ -55,10 +64,10 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   });
   assert.notEqual(backup.localStorage.Portrait,restoredAvatar);
   backup.localStorage.Portrait=restoredAvatar.replace('data:image/png;base64,','data:IMAGE/PNG;BASE64,').replace(/.{76}/g,'$&\r\n');
-  backup.localStorage.AvatarImportSentinel='preserved';
-  await exporter.locator('footer button').first().click();await exporter.waitFor({state:'hidden'});
+  backup.localStorage.AutoBreak='true';
+  backup.localStorage.AvatarImportSentinel='unrecognized';
   await p.setViewportSize({width:1280,height:550});
-  await importInput.setInputFiles({name:'restore.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))});
+  await (await openImportChooser()).setFiles({name:'restore.backup',mimeType:'application/octet-stream',buffer:Buffer.from(JSON.stringify(backup))});
   const importTrack=restore.locator('.legacy-backup-scroll>.legacy-scroll-track');
   await importTrack.waitFor();
   const importBody=restore.locator('form');
@@ -105,7 +114,8 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   assert.equal(await p.locator('.domain-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.locator('.workspace-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'Portrait'),prefix),backup.localStorage.Portrait);
-  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AvatarImportSentinel'),prefix),'preserved');
+  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AutoBreak'),prefix),'true');
+  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AvatarImportSentinel'),prefix),null);
   await p.setViewportSize({width:1280,height:900});
   await close();await p.locator('[data-view=forest]').click();
   const forestAvatar=p.locator('.legacy-forest-user>img');
@@ -276,7 +286,26 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
    assert.equal(response.status(),200);
    assert((await response.body()).toString('base64')===volumeTip,'The media-only fallback uses the original WAV bytes');
   }
-  await p.reload({waitUntil:'domcontentloaded'});await p.getByTestId('app-shell').waitFor();
+  const errorStart=errors.length,failedStart=failed.length;
+  const startup=p.locator('#prototype-startup'),startupError=p.locator('#prototype-startup[data-state=error]');
+  console.log('RUN '+engine+' settings persistence reload');
+  let status;
+  try{
+   status=(await p.reload({waitUntil:'domcontentloaded'}))?.status();
+   const shell=p.getByTestId('app-shell');
+   await shell.or(startupError).waitFor();
+   assert(await shell.isVisible(),'Workspace could not start after reloading settings');
+  }catch(error){
+   const state=await startup.evaluate(el=>({
+    state:el.dataset.state,failedStep:el.dataset.failedStep,pendingSteps:el.dataset.pendingSteps,
+    progress:el.querySelector('progress')?.value,message:el.querySelector('#prototype-status')?.textContent,
+    details:el.querySelector('#prototype-details')?.textContent,
+   }),null,{timeout:1000}).catch(()=>null);
+   console.error(JSON.stringify({engine,phase:'settings persistence reload',status,state,
+    pageErrors:errors.slice(errorStart),failedRequests:failed.slice(failedStart).slice(-10)}));
+   await p.screenshot({path:path.join(evidence,'settings-reload-failure-'+engine+'.png'),timeout:2000}).catch(()=>{});
+   throw error;
+  }
   assert.equal(await p.locator('.workspace-avatar').getAttribute('src'),restoredAvatar);
   await open('pomodoro');
   assert.equal(await taskSound.isChecked(),false);

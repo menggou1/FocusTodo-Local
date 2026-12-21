@@ -1,0 +1,178 @@
+import { readLegacyJson } from './legacy-json-keys.mjs';
+import { sameValue, ServiceError } from './errors.mjs';
+
+const header = new Uint8Array([70,84,82,69,83,67,85,69,1]); // FTRESCUE, version 1
+const maxBytes = 1024 * 1024, maxTasks = 50, maxSubtasks = 100;
+const stores = ['Project','Task','Subtask','Pomodoro','Schedule','TimerSession'];
+const excluded = Object.freeze(['other-lists','folders-tags','finished-trash','focus-schedules-timers',
+    'settings-images','forest-ledger','group-messages','device-sync']);
+const encoder = new TextEncoder();
+const fail = code => { throw new ServiceError(code, code); };
+const obj = value => value && typeof value === 'object' && !Array.isArray(value);
+const exact = (value, keys) => obj(value) && Object.keys(value).length === keys.length && keys.every(key=>Object.hasOwn(value,key));
+const id = value => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value) && !['__proto__','constructor','prototype'].includes(value);
+const title = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 1000;
+const int = (value,min,max) => Number.isSafeInteger(value) && value >= min && value <= max;
+const date = value => int(value,0,8640000000000000);
+const order = value => Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER;
+const boolean = value => typeof value === 'boolean';
+const projectFields = ['id','objType','creationDate','state','name','order','color','isDefault','parentId','orderingRule','type','imageName','expanded','sync'];
+const taskFields = ['id','objType','creationDate','name','state','estimatePomoNum','actualPomoNum','pomodoroInterval','projectId','deadline','isFinished','finishedDate','reminderDate','rCycle','rFirstDeadline','rUnit','rValue','rId','rStartDate','rEndDate','reminders','remark','order','hasSubtask','isExpanded','priority','tags','sync'];
+const subtaskFields = ['id','objType','creationDate','name','state','estimatedPomoNum','taskId','isFinished','finishedDate','order','sync'];
+function row(value, fields, type, source) {
+    if (!exact(value,fields) || value.objType!==type || !id(value.id) || !title(value.name) ||
+        value.state!==0 || !date(value.creationDate) || !order(value.order) || !int(value.sync,0,1) ||
+        (!source&&value.sync!==0)) fail('rescue-scope');
+    return {...value,sync:0};
+}
+function projectRow(value,source) {
+    const p=row(value,projectFields,'PROJECT',source);
+    if (p.type!==1000 || p.parentId!=='' || p.isDefault!==false || p.imageName!=='' ||
+        typeof p.color!=='string' || !/^[a-f0-9]{6}$/i.test(p.color) || !int(p.orderingRule,0,3) || !boolean(p.expanded)) fail('rescue-scope');
+    return p;
+}
+function taskRow(value,projectId,source) {
+    const t=row(value,taskFields,'TASK',source);
+    if(t.projectId!==projectId || t.isFinished!==false || t.finishedDate!==0 || t.actualPomoNum!==0 ||
+        t.tags!=='' || t.rCycle!==0 || t.rFirstDeadline!==0 || t.rUnit!=='' || t.rValue!=='' || t.rId!=='' ||
+        t.rStartDate!==0 || t.rEndDate!==0 || t.reminderDate!==0 || t.reminders!=='' ||
+        !date(t.deadline) || !int(t.priority,0,3) || !int(t.estimatePomoNum,0,1000) ||
+        !int(t.pomodoroInterval,1,28800) || typeof t.remark!=='string' || t.remark.length>16000 ||
+        !boolean(t.hasSubtask) || !boolean(t.isExpanded)) fail('rescue-scope');
+    return t;
+}
+function subtaskRow(value,taskIds,source) {
+    const s=row(value,subtaskFields,'SUBTASK',source);
+    if (!taskIds.has(s.taskId) || s.isFinished!==false || s.finishedDate!==0 || !int(s.estimatedPomoNum,0,1000)) fail('rescue-scope');
+    return s;
+}
+function validate(payload) {
+    if(obj(payload)&&payload.kind==='focus-range')fail('rescue-format');
+    if(!exact(payload,['kind','part','parts','created','excluded','counts','project','tasks','subtasks']) ||
+        payload.kind!=='root-list' || payload.part!==1 || payload.parts!==1 || !sameValue(payload.excluded,excluded) ||
+        !exact(payload.counts,['lists','tasks','subtasks']) || payload.counts.lists!==1 ||
+        !Array.isArray(payload.tasks) || !Array.isArray(payload.subtasks) ||
+        payload.counts.tasks!==payload.tasks.length || payload.counts.subtasks!==payload.subtasks.length)
+        fail('rescue-incomplete');
+    if(!payload.tasks.length)fail('rescue-empty');
+    if(payload.tasks.length>maxTasks || payload.subtasks.length>maxSubtasks)fail('rescue-size');
+    if(typeof payload.created!=='string' || !Number.isFinite(Date.parse(payload.created)) || new Date(payload.created).toISOString()!==payload.created)
+        fail('rescue-format');
+    const project=projectRow(payload.project,false);
+    const tasks=payload.tasks.map(t=>taskRow(t,project.id,false)), taskIds=new Set(tasks.map(t=>t.id));
+    const subtasks=payload.subtasks.map(s=>subtaskRow(s,taskIds,false));
+    if(new Set([project.id,...tasks.map(t=>t.id),...subtasks.map(s=>s.id)]).size!==1+tasks.length+subtasks.length)
+        fail('rescue-conflict');
+    return {...payload,project,tasks,subtasks};
+}
+
+// Advance only from IndexedDB request callbacks, so the transaction stays live
+// on engines which deactivate a transaction between asynchronous turns.
+function requests(tx, done, failTx, generator, signal) {
+    const iterator=generator(tx);
+    function advance(value) {
+        try {
+            signal?.throwIfAborted();
+            const step=iterator.next(value);
+            if(step.done){done(step.value);return;}
+            const request=step.value;
+            request.onsuccess=()=>advance(request.result);
+        }catch(error){failTx(error);}
+    }
+    advance();
+}
+function* noLinks(tx,taskIds,subtaskIds) {
+    for(const [key,ids] of [['taskId',taskIds],['subtaskId',subtaskIds]])
+        for(const value of ids)for(const table of ['Pomodoro','Schedule'])
+            if(yield tx.objectStore(table).index(key).count(value))fail('rescue-links');
+    const session=yield tx.objectStore('TimerSession').get('active');
+    if(session&&(taskIds.includes(session.taskId)||subtaskIds.includes(session.subtaskId)))fail('rescue-links');
+}
+function* scan(index,key,limit,accept) {
+    const request=index.openCursor(key);
+    let cursor=yield request,count=0;
+    while(cursor){
+        if(++count>limit)fail('rescue-size');
+        accept(cursor.value);
+        cursor.continue();
+        cursor=yield request;
+    }
+}
+function summary(payload) {
+    return Object.freeze({name:payload.project.name,created:payload.created,lists:1,tasks:payload.tasks.length,subtasks:payload.subtasks.length});
+}
+export function createEmergencyListService({data,crypto,now}) {
+    const supported=typeof crypto?.subtle?.digest==='function';
+    const checksum=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    function requireSupport(){if(!supported)fail('rescue-unavailable');}
+    async function encode(payload) {
+        const body=encoder.encode(JSON.stringify(payload));
+        if(body.length+header.length+32>maxBytes)fail('rescue-size');
+        const signed=new Uint8Array(header.length+body.length);
+        signed.set(header);signed.set(body,header.length);
+        return new Blob([signed,await checksum(signed)],{type:'application/octet-stream'});
+    }
+    async function readFile(file,signal) {
+        signal?.throwIfAborted();requireSupport();
+        if(!Number.isSafeInteger(file?.size) || file.size>maxBytes)fail('rescue-size');
+        if(file.size<=header.length+32)fail('rescue-format');
+        const bytes=new Uint8Array(await file.arrayBuffer());
+        signal?.throwIfAborted();
+        if(bytes.length!==file.size||!header.every((value,index)=>bytes[index]===value))fail('rescue-format');
+        const signed=bytes.subarray(0,-32),digest=await checksum(signed);
+        signal?.throwIfAborted();
+        if(!digest.every((value,index)=>bytes[bytes.length-32+index]===value))fail('rescue-checksum');
+        let payload;
+        try { payload=readLegacyJson(new TextDecoder('utf-8',{fatal:true}).decode(signed.subarray(header.length)),{strict:true}).data; }
+        catch {fail('rescue-format');}
+        return validate(payload);
+    }
+    return Object.freeze({supported,maxBytes,
+        async exportList(projectId,signal) {
+            signal?.throwIfAborted();requireSupport();if(!id(projectId))fail('rescue-scope');
+            const payload=await data.read(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
+                const project=projectRow(yield tx.objectStore('Project').get(projectId),true);
+                if(yield tx.objectStore('Project').index('parentId').count(projectId))fail('rescue-scope');
+                const tasks=[],subtasks=[];
+                let measured=encoder.encode(JSON.stringify(project)).length;
+                function add(rows,value){
+                    measured+=encoder.encode(JSON.stringify(value)).length+1;
+                    if(measured>maxBytes)fail('rescue-size');
+                    rows.push(value);
+                }
+                yield* scan(tx.objectStore('Task').index('projectId'),projectId,maxTasks,value=>add(tasks,taskRow(value,projectId,true)));
+                if(!tasks.length)fail('rescue-empty');
+                const taskIds=new Set(tasks.map(t=>t.id));
+                for(const task of tasks)yield* scan(tx.objectStore('Subtask').index('taskId'),task.id,maxSubtasks-subtasks.length,
+                    value=>add(subtasks,subtaskRow(value,taskIds,true)));
+                yield* noLinks(tx,[...taskIds],subtasks.map(s=>s.id));
+                return validate({kind:'root-list',part:1,parts:1,created:new Date(now()).toISOString(),
+                    excluded,counts:{lists:1,tasks:tasks.length,subtasks:subtasks.length},project,tasks,subtasks});
+            },signal));
+            signal?.throwIfAborted();
+            const file=await encode(payload);signal?.throwIfAborted();
+            return {file,summary:summary(payload)};
+        },
+        async prepare(file,signal) {
+            const payload=await readFile(file,signal);
+            // The preview closes over the exact verified candidate, never a
+            // caller-supplied mutable object or a subsequent file selection.
+            return Object.freeze({summary:summary(payload),restore:()=>data.write(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
+                const records=[['Project',payload.project],...payload.tasks.map(row=>['Task',row]),...payload.subtasks.map(row=>['Subtask',row])];
+                let exists=0,identical=0;
+                for(const [table,row] of records){
+                    const current=yield tx.objectStore(table).get(row.id);
+                    if(current){exists++;if(sameValue(current,row))identical++;}
+                }
+                if(exists)fail(identical===records.length?'rescue-duplicate':'rescue-conflict');
+                if((yield tx.objectStore('Project').index('parentId').count(payload.project.id)) ||
+                    (yield tx.objectStore('Task').index('projectId').count(payload.project.id)))fail('rescue-conflict');
+                for(const t of payload.tasks)if(yield tx.objectStore('Subtask').index('taskId').count(t.id))fail('rescue-conflict');
+                yield* noLinks(tx,payload.tasks.map(t=>t.id),payload.subtasks.map(s=>s.id));
+                // Only add, never put or clear. All rows commit together or abort.
+                for(const [table,row] of records)yield tx.objectStore(table).add(row);
+                return summary(payload);
+            }))});
+        },
+    });
+}

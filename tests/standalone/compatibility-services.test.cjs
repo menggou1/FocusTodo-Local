@@ -50,6 +50,7 @@ test('newer client protocol and legacy database names reject writers before muta
     await h.app.business.command({type:'addTask',values:{id:'keep',name:'Original'}});
     await seed(h.app.repository,'LocalMeta',[{id:'client-protocol',protocol:2,family:'FocusTodoStandalone',schemaVersion:3}]);
     await assert.rejects(h.app.business.command({type:'updateTask',id:'keep',changes:{name:'discard'}}),error=>error.code==='incompatible-client');
+    await assert.rejects(h.app.inspectLocalRecords(),error=>error.code==='incompatible-client');
     await assert.rejects(createHarness({indexedDB:h.indexedDB,storage:h.physicalStorage}),error=>error.code==='incompatible-client');
     const {createDataService}=await import('../../standalone/services/data.mjs');let opened=0;
     assert.throws(()=>createDataService({indexedDB:{open(){opened++}},storage:h.storage,databaseName:'PomodoroDB6',timerCore:h.core,backupCodec:h.codec,now:()=>h.clock.value,randomUUID:()=>crypto.randomUUID(),encodeBase64:value=>value}),/isolated/);assert.equal(opened,0);
@@ -89,7 +90,15 @@ test('v1/v2 imports preserve historical compatibility records and unsupported fo
         await h.app.backup.restore(JSON.stringify(input));const after=(await h.app.backup.export({format:'json'})).data;
         for(const table of ['Group','GroupUser','Message'])assert.deepEqual(after.indexedDB[table],input.indexedDB[table]);assert.equal(after.localStorage.Unknown,'preserve');
     }
+    const full=await h.app.backupV3.export();
+    assert.equal(new Uint8Array(await full.arrayBuffer())[9],3);
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const {data}=await createV3Backup({crypto:globalThis.crypto,validate:h.data.validate}).open(full);
+    assert(!Object.hasOwn(data.localStorage,'Unknown'));
     const before=await h.app.backup.export({format:'json'}),bad=clone(before.data);bad.meta.dbVersion=4;
+    const conflict=clone(before.data);conflict.localStorage.Unknown='would replace';
+    await assert.rejects(h.app.backup.restore(JSON.stringify(conflict)),{code:'backup-setting-conflict'});
+    assert.equal((await h.app.backup.export({format:'json'})).data.localStorage.Unknown,'preserve');
     await assert.rejects(h.app.backup.restore(JSON.stringify(bad)));assert.deepEqual((await h.app.backup.export({format:'json'})).data.indexedDB,before.data.indexedDB);
 });
 test('legacy backup keeps the historical default and an explicit Someday round-trips as zero', async t => {

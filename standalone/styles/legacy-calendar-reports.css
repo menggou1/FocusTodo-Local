@@ -28,7 +28,6 @@
 
 .legacy-goal-weekdays{display:grid;grid-template-columns:repeat(7,1fr);height:40px;align-items:center;text-align:center;font-size:12px;color:var(--workspace-muted)}.legacy-goals .domain-goal-grid{display:grid;grid-template-columns:repeat(7,1fr);gap:0;grid-auto-rows:40px}.domain-goal-grid>button{position:relative;border:0;padding:0;background:transparent;text-align:center;font-size:12px;font-weight:500;color:var(--workspace-text)}.domain-goal-grid>button>svg{position:absolute;left:calc(50% - 18px);top:2px;width:36px;height:36px;max-height:none;z-index:0}.domain-goal-grid>button>span{position:relative;z-index:1}.domain-goal-grid>button[data-other-month]{color:var(--workspace-muted)}.domain-goal-grid>button[data-today]{color:#ff5155}
 .legacy-bar-chart header>.legacy-period-tabs{width:204px;margin-left:auto;margin-right:16px}.legacy-bar-chart header>div:last-child{display:flex;gap:8px}.legacy-bar-chart header>div:last-child>button{background:#f5f5f7;border-radius:5px;width:24px;height:24px;font-size:18px;padding:0}.legacy-bar-chart>svg{width:100%;height:300px;max-height:none;padding-top:16px}.legacy-bar-chart .legacy-report-detail{margin-bottom:0}
-.workspace-task-scroll:has(>.legacy-history)>.workspace-summary{display:none}
 .legacy-history{position:relative;min-height:calc(100% - 58px)}.legacy-history-add{position:absolute!important;right:-6px;top:-58px;width:40px;height:40px;padding:0!important;border-radius:5px!important;background:var(--workspace-panel)!important}.legacy-history-empty{position:absolute;top:190px;left:0;right:0;text-align:center;font-size:14px;line-height:20px;margin:0}
 .legacy-history-day{margin:24px 0 0}.legacy-history-day h2{font-size:14px;font-weight:500;line-height:20px;margin:0 4px 8px}
 .legacy-history .domain-history-row,.legacy-history .legacy-history-task{display:flex;align-items:center;gap:12px;padding:6px 12px;margin:4px 0 0;border:0;background:var(--workspace-panel);border-radius:8px;flex-wrap:nowrap;cursor:default}
@@ -442,3 +441,25 @@
 /* Report controls use the same subtle hover fill as 1.9.x. */
 .legacy-report-date>button:hover,.legacy-bar-chart header>div:last-child>button:hover,.legacy-goals header>button:hover,.legacy-focus-mode>button:hover{background:var(--workspace-selected)}
 .legacy-reports button:disabled{cursor:default;opacity:1}.legacy-review-scroll{cursor:default}.legacy-report-overlay>.legacy-scroll-track{z-index:6}
+
+/* The report’s existing top margin gives the export actions room without moving charts. */
+.focus-report-actions{position:absolute;top:2px;left:max(24px,calc((100vw - 1152px)/2));display:flex;gap:8px;max-width:calc(100vw - 48px)}
+.focus-report-actions button{padding:3px 10px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);font-size:13px;line-height:18px;white-space:nowrap}
+@media(max-width:420px){.focus-report-actions{gap:4px;overflow-x:auto;scrollbar-width:thin}.focus-report-actions button{flex:none;padding-inline:6px}}
+.focus-export-dialog footer button{padding:7px 14px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
+.focus-export-dialog[open]{width:760px;display:flex;flex-direction:column;overflow:hidden}
+.focus-export-dialog>header,.focus-export-dialog>footer{flex:none}
+.focus-export-dialog>footer{gap:8px;padding-top:12px}
+.focus-export-dialog footer button.primary{background:var(--workspace-accent);border-color:var(--workspace-accent);color:#fff}
+.focus-export-dialog footer button:disabled{opacity:.55}
+.focus-export-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;font:13px/1.55 var(--workspace-font)}
+.focus-export-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(145px,100%),1fr));gap:10px}
+.focus-export-dialog .focus-export-fields>label{display:flex;flex-direction:column;justify-content:flex-start;align-items:stretch;gap:4px;min-width:0;min-height:0;border:0}
+.focus-export-dialog .focus-export-fields .legacy-settings-select{display:block;width:100%;min-width:0;max-width:100%}
+.focus-export-dialog .focus-export-fields :is(select,input:not(.legacy-settings-search)){box-sizing:border-box;width:100%;max-width:100%;height:33px;min-width:0;border:1px solid var(--workspace-line);border-radius:6px;padding:4px 8px;background:var(--workspace-panel);color:var(--workspace-text);font:inherit}
+.focus-export-privacy{margin:12px 0 0;display:flex;gap:8px 14px;flex-wrap:wrap;border:1px solid var(--workspace-line);border-radius:7px}
+.focus-export-dialog .focus-export-privacy label{display:flex;gap:4px;align-items:center;min-height:30px;border:0}
+.focus-card-preview{margin:12px 0}.focus-card-preview canvas{display:block;width:100%;max-width:100%;max-height:440px;object-fit:contain;border-radius:8px}
+.focus-card-preview canvas[hidden]{display:none}
+.focus-export-totals{display:flex;flex-wrap:wrap;gap:12px 24px}.focus-export-totals dd{margin:0;font-weight:600}
+@media(max-width:480px){.focus-export-dialog[open]{max-height:calc(100dvh - 24px)}}

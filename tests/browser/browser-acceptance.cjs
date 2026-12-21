@@ -158,8 +158,9 @@ async function waitForStartup(page) {
             if (bing) localStorage.setItem('lexible-active-custom-theme', '__bing_daily__');
         }, bing);
     }
-    async function appearance(page) {
+    async function appearance(page, afterOpen) {
         await page.mouse.click(1255, 25); await page.getByText('外观', { exact: true }).click();
+        await afterOpen?.();
         await page.locator('[data-theme-id="custom_a"]').waitFor();
     }
     async function delayedBing(page) {
@@ -377,15 +378,38 @@ async function waitForStartup(page) {
             assert.equal(await page.evaluate(() => localStorage.getItem('Theme')), 'Leaf');
             assert.match(await page.locator('[class*="Timer-bgi"]').getAttribute('style'), /timer-bg-leaf\.jpg/);
         }, page => themeFixture(page)));
-        await check('theme switching ignores an obsolete automatic Bing refresh', () => app(async page => {
-            const bing = await delayedBing(page); await appearance(page); await bing.started;
-            await page.locator('[data-theme-id="custom_b"]').click(); bing.release();
-            await page.waitForFunction(() => JSON.parse(localStorage.getItem('lexible-custom-themes')).__bing_daily__.updatedAt > 1);
-            await page.getByText('Bing 每日', { exact: true }).waitFor();
-            assert.equal(await page.evaluate(() => localStorage.getItem('Theme')), 'custom_b');
-            const image = await page.evaluate(() => JSON.parse(localStorage.getItem('lexible-custom-themes')).custom_b.dataUrl);
-            assert((await page.locator('[class*="Timer-bgi"]').getAttribute('style')).includes(image));
-        }, page => themeFixture(page, true)));
+        await check('theme switching ignores an obsolete automatic Bing refresh', async () => {
+            let bing;
+            await app(async page => {
+                await appearance(page, () => page.clock.runFor(1000));
+                // Run the archive's initial 8 s refresh, keeping the request's own
+                // deadline paused while the browser drives the competing selection.
+                const request = page.waitForRequest('https://bing.biturl.top/**');
+                await page.clock.fastForward(8000);
+                await request;
+                await bing.started;
+                const image = await page.evaluate(() => JSON.parse(localStorage.getItem('lexible-custom-themes')).custom_b.dataUrl);
+                const applied = page.locator(`[class*="Timer-bgi"][style*="${image}"]`);
+                const choice = () => page.evaluate(() => [localStorage.getItem('Theme'), localStorage.getItem('lexible-active-custom-theme')]);
+                await page.locator('[data-theme-id="custom_b"]').click();
+                await applied.waitFor();
+                assert.deepEqual(await choice(), ['custom_b', 'custom_b']);
+                assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('lexible-custom-themes')).__bing_daily__.updatedAt), 1);
+                const metadata = page.waitForResponse(response => new URL(response.url()).hostname === 'bing.biturl.top' && response.ok());
+                bing.release();
+                await metadata;
+                await page.clock.resume();
+                await page.waitForFunction(() => JSON.parse(localStorage.getItem('lexible-custom-themes')).__bing_daily__.updatedAt > 1);
+                await page.getByText('Bing 每日', { exact: true }).waitFor();
+                assert.deepEqual(await choice(), ['custom_b', 'custom_b']);
+                assert.equal(await applied.count(), 1);
+            }, async page => {
+                await page.clock.install({ time: new Date('2026-12-04T11:00:00Z') });
+                await page.clock.pauseAt(new Date('2026-12-04T12:00:00Z'));
+                await themeFixture(page, true);
+                bing = await delayedBing(page);
+            });
+        });
         await check('fresh app starts without external requests', () => app(async (page, context, errors, external) => {
             await page.waitForTimeout(1200);
             assert.match(await page.locator('body').innerText(), /本地用户/); assert.deepEqual(external, []);

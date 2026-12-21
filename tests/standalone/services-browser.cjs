@@ -195,6 +195,46 @@ async function main() {
                         catch(error){if(error.code!=='incompatible-client')throw error}
                     });
                 });
+                await run(browser, engine, 'protocol guard rejects a native request whose transaction is aborted during disposal', async ({page}) => {
+                    await page.evaluate(async () => {
+                        await startServices();
+                        await coreServices.business.command({type:'addTask',values:{id:'sentinel',name:'Keep'}});
+                        await coreServices.repository.write(['LocalMeta'],tx=>tx.objectStore('LocalMeta').put({id:'client-protocol',protocol:2,family:'FocusTodoStandalone'}));
+                        // A pending native success event can outlive disposal. Arrange
+                        // the actual incompatible protocol request's listener order
+                        // deterministically rather than racing two tabs on a timer.
+                        const get = IDBObjectStore.prototype.get;
+                        let disposedDuringGuard = false, bodyRan = false;
+                        IDBObjectStore.prototype.get = function(key) {
+                            const request = get.call(this,key);
+                            if (!disposedDuringGuard && this.name === 'LocalMeta' && key === 'client-protocol') {
+                                request.addEventListener('success', () => {
+                                    if (request.result?.protocol !== 2 || disposedDuringGuard) return;
+                                    disposedDuringGuard = true;
+                                    coreServices.dispose();
+                                }, {once:true});
+                            }
+                            return request;
+                        };
+                        try {
+                            let rejected = false;
+                            try { await coreServices.repository.read(['Task'], () => { bodyRan = true; }); }
+                            catch (error) { if (error.code !== 'incompatible-client') throw error; rejected = true; }
+                            if (!disposedDuringGuard || !rejected || bodyRan) throw new Error('Disposed protocol guard did not fail closed');
+                        } finally { IDBObjectStore.prototype.get = get; }
+                        const persisted = await new Promise((resolve,reject) => {
+                            const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6');
+                            request.onerror = () => reject(request.error);
+                            request.onsuccess = () => {
+                                const db = request.result, tx = db.transaction(['Task','LocalMeta'],'readonly');
+                                const task = tx.objectStore('Task').get('sentinel'), protocol = tx.objectStore('LocalMeta').get('client-protocol');
+                                tx.oncomplete = () => { db.close(); resolve([task.result?.name,protocol.result?.protocol]); };
+                                tx.onabort = () => { db.close(); reject(tx.error); };
+                            };
+                        });
+                        if (persisted[0] !== 'Keep' || persisted[1] !== 2) throw new Error('Disposed guard changed persisted data');
+                    });
+                });
                 await run(browser, engine, 'native fetch rejects redirects before the target is contacted; image conversion and theme persistence work', async ({page}) => {
                     let target=false;
                     await page.route('https://evil.invalid/**',route=>{target=true;return route.abort()});

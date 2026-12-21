@@ -1,5 +1,7 @@
 import { invariant, snapshotSource } from './errors.mjs';
 const bingId = '__bing_daily__';
+const libraryLimit = 2 * 1024 * 1024;
+export const wallpaperSourceLimit = 10 * 1024 * 1024;
 
 export function createWallpaperService({ themes, settings, network, image, parseImage, now, randomUUID }) {
     let revision = 0, pending = null, disposed = false;
@@ -21,7 +23,7 @@ export function createWallpaperService({ themes, settings, network, image, parse
     };
     const libraryJSON = value => {
         const raw = JSON.stringify(value);
-        invariant(raw.length <= 2 * 1024 * 1024 || raw.length < (themes.read().themes || '').length, 'Custom themes exceed storage limit'); return raw;
+        invariant(raw.length <= libraryLimit || raw.length < (themes.read().themes || '').length, 'Custom themes exceed storage limit', 'validation'); return raw;
     };
     async function loadBing(cached, activate, stillCurrent) {
         if (pending) return pending.promise;
@@ -53,11 +55,26 @@ export function createWallpaperService({ themes, settings, network, image, parse
     }
     return Object.freeze({
         read: () => read(), fresh, cancel, subscribe: state.subscribe, getSnapshot: state.getSnapshot,
-        async add(blob, name = '') {
+        async add(blob, name = '', crop) {
             cancel(); const token = revision;
-            invariant(blob.size <= 10 * 1024 * 1024 && /^image\//.test(blob.type), 'Invalid theme image');
-            const converted = await image(blob); const id = 'custom_' + randomUUID();
-            const rows = read(); rows[id] = { ...converted, name, originalName: name, createdAt: now(), type: 'custom' };
+            invariant(blob.size <= wallpaperSourceLimit && /^image\//.test(blob.type), 'Invalid theme image');
+            let originalDataUrl;
+            if (crop) {
+                invariant(/^image\/[a-z0-9.+-]+$/i.test(blob.type), 'Invalid cropped wallpaper type');
+                // The base64 source alone must fit before allocating or decoding it.
+                invariant(Math.ceil(blob.size / 3) * 4 < libraryLimit, 'Original wallpaper exceeds the theme library limit', 'validation');
+                const bytes = new Uint8Array(await blob.arrayBuffer());
+                let binary = '';
+                for (let offset = 0; offset < bytes.length; offset += 32768) {
+                    binary += String.fromCharCode(...bytes.subarray(offset, offset + 32768));
+                }
+                originalDataUrl = 'data:' + blob.type + ';base64,' + btoa(binary);
+            }
+            const converted = crop ? await image(blob, { crop }) : await image(blob);
+            const id = 'custom_' + randomUUID();
+            const rows = read();
+            rows[id] = { ...converted, ...(originalDataUrl ? { originalDataUrl } : {}),
+                name, originalName: name, createdAt: now(), type: 'custom' };
             await save({ themes: libraryJSON(rows), active: id, theme: id }, token); return id;
         },
         async select(id) {

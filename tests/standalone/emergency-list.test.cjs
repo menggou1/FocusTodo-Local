@@ -1,0 +1,100 @@
+const test=require('node:test');
+const assert=require('node:assert/strict');
+const {createHash}=require('node:crypto');
+const {IDBObjectStore}=require('fake-indexeddb');
+const {createApplication,seed,rows}=require('./core-helpers.cjs');
+
+async function fixture(h){
+    const project=await h.app.business.command({type:'addProject',values:{name:'Rescue list',type:1000}});
+    const task=await h.app.business.command({type:'addTask',values:{name:'Rescue task',projectId:project.id,remark:'Notes 包含中文',deadline:Date.UTC(2026,11,15),priority:2,estimatePomoNum:3}});
+    const child=await h.app.business.command({type:'addSubtask',values:{name:'Rescue child',taskId:task.id}});
+    return {project,task,child};
+}
+async function mutate(file,action){
+    const bytes=Buffer.from(await file.arrayBuffer()),payload=JSON.parse(bytes.subarray(9,-32));
+    action(payload);
+    const signed=Buffer.concat([bytes.subarray(0,9),Buffer.from(JSON.stringify(payload))]);
+    return new Blob([signed,createHash('sha256').update(signed).digest()]);
+}
+test('one bounded list batch is read-only, adds exact relationships, rejects duplicate/conflict and never becomes a full backup',async t=>{
+    const source=await createApplication(),target=await createApplication();t.after(source.dispose);t.after(target.dispose);
+    const {project,task,child}=await fixture(source);
+    const before=await source.data.snapshotForInspection();
+    const {file,summary}=await source.app.emergencyList.exportList(project.id);
+    assert.equal(summary.tasks,1);assert.equal(summary.subtasks,1);
+    assert.deepEqual(await source.data.snapshotForInspection(),before);
+    await assert.rejects(source.app.backupV3.inspect(file),{code:'v3-format'});
+    await assert.rejects(source.app.backup.inspectImport(file));
+    const sentinel=await target.app.business.command({type:'addTask',values:{name:'Keep existing'}});
+    const prior=await target.data.snapshotForInspection(),preview=await target.app.emergencyList.prepare(file);
+    assert.deepEqual(await target.data.snapshotForInspection(),prior);
+    await preview.restore();
+    const after=await target.data.snapshotForInspection();
+    assert.deepEqual(after.localStorage,prior.localStorage);
+    assert.deepEqual(after.indexedDB.Pomodoro,prior.indexedDB.Pomodoro);
+    assert.deepEqual(after.indexedDB.Schedule,prior.indexedDB.Schedule);
+    for(const [table,row] of [['Project',project],['Task',task],['Subtask',child],['Task',sentinel]])
+        assert.deepEqual(after.indexedDB[table].find(value=>value.id===row.id),row);
+    await assert.rejects(preview.restore(),{code:'rescue-duplicate'});
+    assert.deepEqual(await target.data.snapshotForInspection(),after);
+    await target.app.business.command({type:'updateTask',id:task.id,changes:{name:'Edited after rescue'}});
+    const edited=await target.data.snapshotForInspection();
+    await assert.rejects(preview.restore(),{code:'rescue-conflict'});
+    assert.deepEqual(await target.data.snapshotForInspection(),edited);
+    assert.equal(target.backups.length,0,'Rescue never invokes the complete safety backup or replacement path');
+});
+test('missing, malformed, duplicate, bad checksum and oversized rescue input never becomes a candidate',async t=>{
+    const h=await createApplication();t.after(h.dispose);const {project}=await fixture(h);
+    const {file}=await h.app.emergencyList.exportList(project.id);
+    const before=await h.data.snapshotForInspection(),bytes=Buffer.from(await file.arrayBuffer());
+    for(const value of [new Blob([bytes.subarray(0,-1)]),new Blob([Buffer.from(bytes).fill(0,10,11)])])
+        await assert.rejects(h.app.emergencyList.prepare(value),{code:'rescue-checksum'});
+    await assert.rejects(h.app.emergencyList.prepare({size:1024*1024+1,arrayBuffer(){assert.fail('must reject before reading')}}),{code:'rescue-size'});
+    for(const [action,code] of [
+        [p=>p.parts=2,'rescue-incomplete'],[p=>delete p.excluded,'rescue-incomplete'],[p=>p.subtasks=[],'rescue-incomplete'],
+        [p=>{p.tasks.push({...p.tasks[0]});p.counts.tasks++},'rescue-conflict'],
+        [p=>p.subtasks[0].taskId='missing','rescue-scope'],[p=>p.tasks[0].tags='unknown-tag','rescue-scope'],
+        [p=>p.tasks[0].trash={id:'invalid'},'rescue-scope'],
+    ])await assert.rejects(h.app.emergencyList.prepare(await mutate(file,action)),{code});
+    assert.deepEqual(await h.data.snapshotForInspection(),before);
+});
+test('unsupported source and dangling destination links are refused, failure after first add rolls back',async t=>{
+    const source=await createApplication(),target=await createApplication();t.after(source.dispose);t.after(target.dispose);
+    const {project,task}=await fixture(source);
+    const {file}=await source.app.emergencyList.exportList(project.id);
+    await seed(source.data,'Pomodoro',[{id:'historic',taskId:task.id,endDate:source.clock.value,interval:60,pomodoroInterval:60}]);
+    await assert.rejects(source.app.emergencyList.exportList(project.id),{code:'rescue-links'});
+    // A dangling child link in the destination is not silently reattached.
+    await seed(target.data,'Subtask',[{id:'dangling',taskId:task.id,name:'Keep dangling'}]);
+    const prior=await target.data.snapshotForInspection();
+    const preview=await target.app.emergencyList.prepare(file);
+    await assert.rejects(preview.restore(),{code:'rescue-conflict'});
+    assert.deepEqual(await target.data.snapshotForInspection(),prior);
+    const clean=await createApplication();t.after(clean.dispose);
+    const pending=await clean.app.emergencyList.prepare(file),before=await clean.data.snapshotForInspection();
+    const add=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(value,...args){if(this.name==='Task'&&value.id===task.id)throw Error('Synthetic middle write failure');return add.call(this,value,...args)};
+    try{await assert.rejects(pending.restore(),/middle write failure/)}
+    finally{IDBObjectStore.prototype.add=add}
+    assert.deepEqual(await clean.data.snapshotForInspection(),before);
+    const peer=await createApplication({storage:clean.physicalStorage,indexedDB:clean.indexedDB});t.after(peer.dispose);
+    const other=await peer.app.emergencyList.prepare(file);
+    const results=await Promise.allSettled([pending.restore(),other.restore()]);
+    assert.equal(results.filter(row=>row.status==='fulfilled').length,1);
+    assert.equal(results.find(row=>row.status==='rejected').reason.code,'rescue-duplicate');
+});
+test('source bounds, unrelated oversized data and aborted reads leave original data untouched',async t=>{
+    const h=await createApplication();t.after(h.dispose);const {project,task}=await fixture(h);
+    const empty=await h.app.business.command({type:'addProject',values:{name:'Empty list',type:1000}});
+    await assert.rejects(h.app.emergencyList.exportList(empty.id),{code:'rescue-empty'});
+    // A different list can be huge without entering this bounded cursor.
+    await seed(h.data,'Task',[{...task,id:'unrelated-huge',projectId:'id-task-tasks',remark:'x'.repeat(33*1024*1024)}]);
+    const {file}=await h.app.emergencyList.exportList(project.id);
+    assert.equal((await h.app.emergencyList.prepare(file)).summary.tasks,1);
+    assert.equal((await rows(h.data,'Task')).find(row=>row.id==='unrelated-huge').remark.length,33*1024*1024);
+    const abort=new AbortController();abort.abort();
+    await assert.rejects(h.app.emergencyList.exportList(project.id,abort.signal),{name:'AbortError'});
+    await assert.rejects(h.app.emergencyList.prepare(file,abort.signal),{name:'AbortError'});
+    await seed(h.data,'Task',Array.from({length:50},(_,i)=>({...task,id:'extra-'+i})));
+    await assert.rejects(h.app.emergencyList.exportList(project.id),{code:'rescue-size'});
+});

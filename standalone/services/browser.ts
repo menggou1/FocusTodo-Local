@@ -1,7 +1,11 @@
+import { downloadV3 } from './v3-download';
 import { confirmInApp } from './confirmation';
 import type { PersistenceScope } from './isolation';
 import type { PreferenceState } from './core.mjs';
 import { createCoreServices } from './core.mjs';
+import { storageClientVersion } from './storage-version.mjs';
+import { inspectV3InWorker } from './v3-inspection';
+import { exportV3InWorker } from './v3-export';
 import { createImageConverter } from './images.mjs';
 import notificationIcon from '../../public/focus-app.ico?url';
 import completeSound from '../../public/audio/Complete.m4a?inline';
@@ -55,13 +59,42 @@ export async function loadStartupSounds(prefs: PreferenceState, signal: AbortSig
     }));
 }
 
-export function createBrowserServices(scope: PersistenceScope) {
+function decodeStoredImage(bytes: Uint8Array<ArrayBuffer>, mime: string, signal: AbortSignal): Promise<'readable'|'damaged'|'unclassified'> {
+    if (typeof Image.prototype.decode !== 'function') return Promise.resolve('unclassified');
+    return new Promise<'readable'|'damaged'|'unclassified'>(resolve => {
+        const image = new Image();
+        const url = URL.createObjectURL(new Blob([bytes], {type: mime}));
+        let finished = false;
+        const stop = () => finish('unclassified');
+        const timeout = window.setTimeout(stop, 1500);
+        function finish(result: 'readable'|'damaged'|'unclassified') {
+            if(finished)return;
+            finished=true;
+            window.clearTimeout(timeout);
+            signal.removeEventListener('abort', stop);
+            image.removeAttribute('src');
+            URL.revokeObjectURL(url);
+            resolve(result);
+        }
+        if (signal.aborted) { stop(); return; }
+        signal.addEventListener('abort', stop, {once:true});
+        image.src = url;
+        void image.decode().then(() => finish('readable'), () => finish('damaged'));
+    });
+}
+
+export function createBrowserServices(scope: PersistenceScope, startupSignal?: AbortSignal, onStorageBlocked?: (error: unknown) => void) {
     return createCoreServices({
         storage: localStorage, indexedDB, now: () => Date.now(), randomUUID: () => crypto.randomUUID(), random: () => Math.random(),
-        ...scope, encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
-        decodeBase64: value => decodeURIComponent(escape(atob(value))), compression: window,
+        ...scope, storageVersion: storageClientVersion, startupSignal,
+        onEvent: (type, detail) => { if (type === 'storage-incompatible') queueMicrotask(() => onStorageBlocked?.(detail)); },
+        encodeBase64: value => btoa(unescape(encodeURIComponent(value))),
+        decodeBase64: value => decodeURIComponent(escape(atob(value))), compression: window, backupCrypto: globalThis.crypto,
         locks: navigator.locks, channel: typeof BroadcastChannel === 'function' ? new BroadcastChannel(scope.databaseName + ':services') : null,
         languages: navigator.languages, origin: location.origin, fetch: (...args) => fetch(...args),
+        decodeStoredImage,
+        inspectV3InWorker: typeof Worker === 'function' ? inspectV3InWorker : undefined,
+        exportV3InWorker: typeof Worker === 'function' ? exportV3InWorker : undefined,
         createAudio: file => new Audio(soundURL(file)),
         notification: typeof Notification === 'function' ? Notification : undefined,
         notificationIcon,
@@ -69,12 +102,17 @@ export function createBrowserServices(scope: PersistenceScope) {
         image: createImageConverter({ createImage: () => new Image(), createCanvas: () => document.createElement('canvas'),
             createObjectURL: blob => URL.createObjectURL(blob), revokeObjectURL: url => URL.revokeObjectURL(url),
             setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: handle => window.clearTimeout(handle as number) }),
-        async saveBackup(snapshot, prefix) {
-            const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: 'application/json' }));
-            try { const link = document.createElement('a'); link.href = url; link.download = prefix + '-' + Date.now() + '.json';
-                document.body.appendChild(link); link.click(); link.remove();
-                if (!await confirmInApp('FocusTodo', document.documentElement.lang.startsWith('zh') ? '请确认完整备份已保存并可读取，然后继续覆盖。取消将保留当前数据。' : 'Confirm the complete backup has been saved and is readable before replacement. Cancel to preserve current data.')) throw Object.assign(new Error('Backup confirmation cancelled'), {code:'cancelled'});
-            } finally { window.setTimeout(() => URL.revokeObjectURL(url), 30000); }
+        async saveBackup(file, prefix, compressionFallback) {
+            downloadV3(file, prefix);
+            const zh = document.documentElement.lang.startsWith('zh');
+            const fallback = compressionFallback ? (zh
+                ? '当前浏览器不支持 gzip，备份中的记录未压缩。'
+                : ' Gzip is unavailable in this browser. The backup contains uncompressed records.') : '';
+            if (!await confirmInApp('FocusTodo', (zh ?
+                '已发起完整 V3 安全备份下载。请确认文件已保存且可读取，再继续操作。取消将保留当前数据。' :
+                'The complete V3 safety backup download has started. Confirm the file is saved and readable before continuing. Cancel to preserve current data.') + fallback)) {
+                throw Object.assign(new Error('Backup confirmation cancelled'), {code:'cancelled'});
+            }
         },
         observe(handlers) {
             const entries: [EventTarget, string, EventListener][] = [

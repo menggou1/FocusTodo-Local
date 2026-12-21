@@ -84,6 +84,26 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
 @media(max-width:760px){.workspace-layout.has-details .workspace-content{display:block}.workspace-header nav{gap:16px}.workspace-avatar{display:block}}
 @media(max-width:540px){.workspace-header{padding:0 13px 0 16px;gap:0}.workspace-header .workspace-mobile-toggle{display:none}.workspace-header nav button{padding:0}.workspace-layout{display:flex}.workspace-sidebar,.workspace-layout.has-details .workspace-sidebar{display:flex}.workspace-layout:has(.workspace-sidebar[data-open=true])>:not(.workspace-sidebar){display:revert}.workspace-content{padding:30px 16px 16px}}
 
+/* Use the existing mobile list switch for Completed and details opened from it. */
+@media(max-width:540px){
+  .workspace-shell[data-completed-compact]{min-width:0}
+  .workspace-shell[data-completed-compact] .workspace-header{flex-wrap:nowrap}
+  .workspace-shell[data-completed-compact] .workspace-mobile-toggle{display:block;flex:none;width:32px;height:36px;margin-right:8px;padding:0}
+  .workspace-shell[data-completed-compact] .workspace-profile-container,
+  .workspace-shell[data-completed-compact] .workspace-profile{min-width:0}
+  .workspace-shell[data-completed-compact] .workspace-profile{max-width:100%}
+  .workspace-shell[data-completed-compact] .workspace-profile>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .workspace-shell[data-completed-compact] .workspace-header nav{flex:none}
+  .workspace-shell[data-completed-compact] .workspace-layout>.workspace-sidebar:not([data-open=true]),
+  .workspace-shell[data-completed-compact] .workspace-layout>.workspace-resize,
+  .workspace-shell[data-completed-compact] .workspace-layout:has(>.workspace-sidebar[data-open=true])>.workspace-content,
+  .workspace-shell[data-completed-compact] .workspace-layout.has-details .workspace-task-scroll{display:none}
+  .workspace-shell[data-completed-compact] .workspace-layout>.workspace-sidebar[data-open=true]{flex:1;width:100%;min-width:0;max-width:none}
+  .workspace-shell[data-completed-compact] .workspace-layout>.workspace-content{padding:0}
+  .workspace-shell[data-completed-compact] .workspace-task-scroll{padding-bottom:90px}
+  .workspace-shell[data-completed-compact] .workspace-details{width:100%;margin:0;padding-inline:16px;height:calc(100% - 64px)}
+}
+
 .workspace-summary{font-size:14px;color:var(--workspace-text)}.workspace-header{width:100vw;min-width:0}
 
 .workspace-shell{position:relative}.workspace-projects>div[data-custom=true]:not([data-custom=true]~[data-custom=true]){border-top:1px solid var(--workspace-line);margin:16px 16px 0;padding-top:16px}.workspace-projects>div[data-custom=true]:not([data-custom=true]~[data-custom=true])>.workspace-nav{width:calc(100% + 16px);margin-left:-8px}.workspace-nested{border-left:1px solid #aebdc3;margin-left:24px}.workspace-nested .workspace-nav{margin-left:8px;width:calc(100% - 16px)}
@@ -114,3 +134,19 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
 .workspace-completed-toggle:after{height:20px;vertical-align:bottom;transform-origin:4px 10.5px}.workspace-completed-toggle[aria-expanded=false]:after{transform:none}
 .workspace-completed-section>.workspace-task-group{margin-top:24px}
 .workspace-shell .workspace-task-start:disabled{opacity:1}
+
+.workspace-trash-icon{color:var(--workspace-muted)}
+.trash-task-name{display:block;border:0;background:none;padding:0;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.trash-task-origin{display:block;color:var(--workspace-muted);font-size:12px;line-height:17px;overflow-wrap:anywhere}
+@media(max-width:540px){
+  .workspace-shell:has(.workspace-layout[data-trash=true]){min-width:0}
+  .workspace-layout[data-trash=true] .workspace-sidebar{flex-basis:145px;width:145px;min-width:0}
+  .workspace-layout[data-trash=true] .workspace-nav-estimate{display:none}
+  .workspace-layout[data-trash=true] .workspace-sidebar>footer button:first-child{font-size:0}
+  .workspace-summary[data-trash-summary]>.workspace-summary-item{min-width:max-content}
+}
+
+.trash-selection-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin:0 0 12px 4px;color:var(--workspace-muted);font-size:13px}
+.trash-selection-bar button{border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);color:var(--workspace-text);padding:4px 9px;font:inherit}
+.trash-selection-bar button:disabled{opacity:.5}
+.workspace-task input.trash-task-select{flex:none;margin-right:8px}

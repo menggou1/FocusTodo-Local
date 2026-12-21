@@ -158,7 +158,7 @@ jobs:
     container:
       image: ${{ matrix.playwright_image }}
       options: --ipc=host
-    timeout-minutes: ${{ matrix.playwright_image && 30 || 25 }}
+    timeout-minutes: ${{ matrix.playwright_image && 40 || 25 }}
     strategy:
       fail-fast: false
       matrix:

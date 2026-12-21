@@ -54,6 +54,16 @@ Enable Focus Forest in Settings → General and open it from the top bar. Focus 
 
 ![Forest](../guide-images/forest.png)
 
+### Browse the Tree guide
+
+Open “Tree guide” in Focus Forest for all twelve original tree appearances and sunlight thresholds. Select the level readout in the forest to open the current tree. In the detail screen you can enlarge the tree, step between levels or return to the guide. A recorded medal purchase matching the current threshold can establish that you previously reached the maximum. Other past levels are marked unknown. Previewing a tree leaves your forest and sunlight intact.
+
+### Download a focus card or statistics CSV
+
+Open Reports, then choose “Focus keepsake card” or “Export focus statistics CSV.” Select a year, month or inclusive custom date range and optionally a list. The landscape and portrait previews let you show your nickname, avatar, list name and dates separately. The available forest ledger cannot reproduce past artwork. “Download PNG” saves the preview.
+
+CSV uses local calendar dates and elapsed seconds, with the time zone and UTC day boundaries included. It splits focus time at local midnight, follows each task’s current list and counts task completions with a retained completion date. A range without records exports headers only. Both files are generated locally and cannot restore app data.
+
 ## Settings and backups
 
 General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account holds the local name/avatar and backup controls; it does not provide account sync. About links to the repository and this guide.
@@ -61,6 +71,30 @@ General controls language, forest and notifications; Pomodoro and sound controls
 ![Account and backup controls](../guide-images/account.png)
 
 ![About links](../guide-images/about.png)
+
+### Setting presets
+
+Open Settings → Setting presets or find the page using settings search. Choose which categories to save, then name the preset. When applying one, select categories and review the differences before confirming. Running or paused timers keep their configuration. The new timing settings apply to the next new session. Appearance includes color mode and built-in wallpapers. Deleting a preset keeps your current settings. Resetting application data clears presets. Full V3 backups retain presets, and the lossy 2.2.1 export omits them.
+
+### 3.x backups and rollback
+
+Download a full V3 .ftbackup under Settings → Account → Local data. The file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. Use “Inspect V3 backup” to preview or confirm restoration. The separate “Import data” button accepts V1 JSON and V2 Gzip. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
+
+To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
+
+The compatibility file is unencrypted. It can carry supported tasks, lists, subtasks, schedules, focus history, settings, the displayed avatar and wallpaper, and wallpapers' thumbnails. It omits the forest balance, ledger, shop, scene and stage, image originals used for cropping, and running sessions. The preview lists adjustments and omissions. 2.2.1 applies its own rules to imported focus history. Other 2.x versions are unverified.
+
+Keep your original complete pre-upgrade backup for rollback without conversion. The compatibility export cannot recover newer data it omitted.
+
+### Check local images
+
+Open “Migration storage check · Local image integrity” under Settings → Account → Local data. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
+
+### Try image staging
+
+In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Account → Local data and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
+
+The following instructions apply through 2.2.1.
 
 1. Under Settings → Account, export a complete backup. The default is `.json.gz`; plain JSON and wallpaper omission are options.
 2. Check the browser downloads folder and keep the file safely, especially before clearing site data or changing browser/address.

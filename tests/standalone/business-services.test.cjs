@@ -108,8 +108,10 @@ test('settings defaults, values and clamps match old getters and failed writes r
     const h = await pair(t), {preferenceDefinitions}=await import('../../standalone/services/preferences.mjs');
     const widgetLegacy=h.oracle.module(299).default.shared;
     const oldValue=field=>field==='widgetOrder'?clone(widgetLegacy.allWidgets).map(Number):field==='visibleWidgets'?clone(widgetLegacy.widgets).map(Number):field==='widgetExpanded'?widgetLegacy.expanded:h.oracle.settings()[field];
+    assert.equal(h.app.settings.getSnapshot().forestScene,'meadow');
+    assert.equal(h.app.settings.getSnapshot().forestStage,'auto');
     for(const [field,[key]] of Object.entries(preferenceDefinitions)){
-        if(['language','externalNetwork'].includes(field))continue;
+        if(['language','externalNetwork','forestScene','forestStage'].includes(field))continue;
         assert.deepEqual(h.app.settings.getSnapshot()[field], oldValue(field),field);
         if(['widgetOrder','visibleWidgets','widgetExpanded'].includes(field))for(const value of field==='widgetExpanded'?['true','false','']:['2,0,1','1','']){h.storage.setItem(key,value);h.old.storage.setItem(key,value);h.app.settings.refresh();assert.deepEqual(h.app.settings.getSnapshot()[field],oldValue(field),field+' '+value)}
         if(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros','ringtoneVolume','whiteNoiseVolume','projectRegionWidth'].includes(field)){
@@ -260,20 +262,107 @@ test('project visibility/folders/reordering and schedule/record edits preserve u
     await h.app.business.command({type:'addSubtask',values:{id:'child',taskId:'task',name:'Child'}});await h.app.business.command({type:'updateSubtask',id:'child',changes:{name:'Edited'}});await h.app.business.command({type:'removeSubtask',id:'child'});
     assert.equal(h.app.business.getSnapshot().subtasks[0].state,-1);
 });
-test('forest rewards and achievement metrics match the old ledger and remain idempotent',async t=>{
-    const h=await pair(t);h.clock.value=Date.now();
-    vm.runInNewContext(fs.readFileSync(require('../helpers/legacy-runtime.cjs').file('src/js/local-achievements.js'),'utf8'),{window:h.old.window,document:{},setTimeout:()=>0,clearTimeout:()=>{}});
-    const reward={itemType:0,id:'synthetic-reward',date:h.clock.value-86401000,powerValue:5};
-    assert.deepEqual(await h.app.forest.collect(reward),clone(await h.old.data.collectForest(reward)));
-    assert.deepEqual(await h.app.forest.collect(reward),clone(await h.old.data.collectForest(reward)));
-    for(const value of [{id:'a',state:0,endDate:h.clock.value,interval:3600,pomodoroInterval:1500},{id:'deleted',state:-1,endDate:h.clock.value,interval:3600,pomodoroInterval:1500}]){
-        await seed(h.app.repository,'Pomodoro',[value]);await h.old.data.putPomodoro(value);
+test('forest migrates balances, clips pending once and posts actual collectible grams atomically',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const forest=h.app.forest,now=h.clock.value,day=86400000;
+    h.storage.setItem('Sunlight','700000');
+    const focus=(id,age,seconds)=>({id,interval:seconds,endDate:now-age,state:0});
+    await seed(h.app.repository,'Pomodoro',[focus('expired',2*day,240),focus('small',day+1,59),...['a','b','c','d'].map(id=>focus(id,day,99999)),focus('fresh',1,120)]);
+    const pending=await forest.rewards(),s=forest.read();
+    assert.equal(s.lifetime,700000);assert.equal(s.badges,2);assert.equal(forest.get('Sunlight'),40200);
+    assert.deepEqual(pending.map(row=>row.powerValue),[1,480,480,479]);assert.equal(s.focus['id:d'],0);assert.equal(s.focus['id:expired'],0);
+    await forest.purchase('badge');assert.equal(forest.get('Sunlight'),4200);assert.equal(forest.read().badges,3);assert.equal(forest.read().lifetime,700000);
+    h.clock.value+=3*day;
+    const before=forest.read();h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    await assert.rejects(forest.collectAll(pending),/quota/);assert.deepEqual(forest.read(),before);
+    h.physicalStorage.fault=()=>{};assert.equal((await forest.collectAll(pending)).amount,1440);
+    assert.equal((await forest.collectAll(pending)).amount,0);assert.deepEqual(await forest.rewards(),[]);
+    await seed(h.app.repository,'Pomodoro',[focus('new',-3*day,119)]);
+    const [immature]=await forest.rewards();assert.equal(immature.powerValue,1);
+    h.clock.value+=day-1;assert.equal((await forest.collect(immature)).amount,0);
+    h.clock.value++;assert.equal((await forest.collect(immature)).amount,1);
+});
+test('real dates are unique across tabs and rollback, makeup cannot earn a real streak achievement',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(other.dispose);
+    h.storage.setItem('Sunlight','100');const forest=h.app.forest,day=86400000,start=h.clock.value;
+    await Promise.all([forest.dailyLaunch(),other.app.forest.dailyLaunch()]);assert.equal(forest.get('Sunlight'),104);
+    const {localDay}=await import('../../standalone/domain/forest.mjs');
+    h.clock.value+=2*day;await forest.dailyLaunch();
+    const missed=localDay(h.clock.value,-1);
+    assert.equal(forest.read().makeupCards,undefined);
+    assert.equal(await forest.redeemMakeup(missed),'no-card');
+    const original=forest.read();
+    assert.deepEqual(await Promise.all([forest.buyMakeupCard(),other.app.forest.buyMakeupCard()]),[true,true]);
+    let current=forest.read();
+    assert.equal(current.makeupCards,2);
+    assert.equal(forest.get('Sunlight'),original.fields.Sunlight-60);
+    assert.deepEqual(current.calendar,original.calendar);
+    assert.deepEqual(current.pending,original.pending);
+    assert.equal(current.lifetime,original.lifetime);
+    assert.deepEqual(current.log.slice(-2).map(({kind,amount})=>[kind,amount]),[['makeup',-30],['makeup',-30]]);
+    const expense=current.log;
+    h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    await assert.rejects(forest.buyMakeupCard(),/quota/);
+    await assert.rejects(forest.redeemMakeup(missed),/quota/);
+    assert.deepEqual(forest.read(),current);
+    h.physicalStorage.fault=()=>{};
+    const both=await Promise.all([forest.redeemMakeup(missed),other.app.forest.redeemMakeup(missed)]);
+    assert.deepEqual(both.sort(),['redeemed','unavailable']);
+    current=forest.read();
+    assert.equal(current.calendar[missed],'makeup');
+    assert.equal(current.makeupCards,1);
+    assert.deepEqual(current.log,expense);
+    assert.equal(await forest.redeemMakeup(localDay(h.clock.value)),'unavailable');
+    const yesterday=missed;
+    h.clock.value+=day;
+    assert.equal(await forest.redeemMakeup(yesterday),'unavailable');
+    assert.deepEqual(forest.read(),current);
+    h.clock.value-=day;
+    const before=forest.read();h.clock.value=start;await forest.dailyLaunch();assert.deepEqual(forest.read(),before);
+    for(let i=3;i<=361;i++){
+        h.clock.value=start+i*day;await forest.dailyLaunch();
+        if(i===3)assert.equal(forest.read().log.at(-1).amount,7);
+        if(i===30)assert.equal((await forest.syncAchievements()).metrics.login,29);
     }
-    const actual=await h.app.forest.syncAchievements(),expected=clone(await h.old.data.syncAchievements());
-    const normalize=value=>({...value,earned:Object.fromEntries(Object.keys(value.earned).map(key=>[key,0]))});
-    assert.deepEqual(normalize(actual),normalize(expected));assert.equal((await h.app.forest.syncAchievements()).reward,0);
-    assert.equal(h.app.forest.get('Sunlight'),h.old.data.forestGet('Sunlight'));
-    await h.app.forest.set('DailyTaskReward','[]');assert.equal(h.app.forest.get('DailyTaskReward'),'[]');
-    const before=h.app.forest.read();h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw new Error('quota')};
-    await assert.rejects(h.app.forest.collect({...reward,id:'failed'}),/quota/);assert.deepEqual(h.app.forest.read(),before);
+    const result=await forest.syncAchievements();assert.equal(result.metrics.login,360);assert.deepEqual(result.unlocked,['login-30','login-180','login-360']);assert.equal((await forest.syncAchievements()).reward,0);
+});
+
+test('old login and task entitlements retain maturity without funding a real streak or taking focus capacity',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    h.clock.value=new Date(2026,10,8,0,0,0,0).getTime();
+    const forest=h.app.forest,day=86400000,now=h.clock.value;
+    h.storage.setItem('LaunchReward',JSON.stringify([
+        {date:now-2*day,count:99},{date:now-day,count:80,isGotDailyLoginReward:true},
+        {date:now-1,count:81,isGotContinueLoginReward:true}
+    ]));
+    h.storage.setItem('TaskReward',JSON.stringify([{id:'claimed'}]));
+    await seed(h.app.repository,'Task',['valid','claimed','expired'].map(id=>({id,isFinished:true,state:0,finishedDate:now-(id==='expired'?2:1)*day})));
+    const pending=await forest.rewards();assert.deepEqual(pending.map(x=>x.powerValue),[5,480,30]);
+    assert.equal((await forest.collectAll(pending)).amount,485);
+    await forest.dailyLaunch();assert.equal((await forest.syncAchievements()).metrics.login,1);
+    h.clock.value+=day;assert.equal((await forest.collectAll(pending)).amount,30);
+    assert.equal((await forest.collectAll(pending)).amount,0);
+});
+
+test('migration freezes the half-open legacy reward window and defers new future focus',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const forest=h.app.forest,now=h.clock.value,day=86400000;
+    const ends={future:now+day,now,inside:now-2*day+1,expired:now-2*day};
+    const records=Object.entries(ends).map(([id,endDate])=>({id,endDate,interval:id==='future'?28800:60,state:0}));
+    await seed(h.app.repository,'Pomodoro',records);
+    await seed(h.app.repository,'Task',records.map(r=>({...r,isFinished:true,finishedDate:r.endDate})));
+    h.storage.setItem('FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{
+        Sunlight:'0',LaunchReward:JSON.stringify(records.map(r=>({date:r.endDate,count:1})))
+    }}));
+    const pending=await forest.rewards();
+    assert.deepEqual([...new Set(pending.map(r=>r.date))].sort(),[ends.inside,now].sort());
+    assert.equal(pending.length,8);assert.equal(forest.read().focus['id:future'],0);
+    assert.equal(forest.read().focus['id:expired'],0);
+    await seed(h.app.repository,'Pomodoro',[{id:'later',endDate:now+day,interval:120,state:0}]);
+    await forest.rewards();assert.equal(Object.hasOwn(forest.read().focus,'id:later'),false);
+    h.clock.value+=day;const later=(await forest.rewards()).find(r=>r.id==='later');
+    assert.equal(later.powerValue,2);assert.equal((await forest.collect(later)).amount,0);
+    h.clock.value+=day;assert.equal((await forest.collectAll(await forest.rewards())).amount,86);
+    assert.deepEqual(await forest.rewards(),[]);assert.equal(forest.read().focus['id:future'],0);
 });

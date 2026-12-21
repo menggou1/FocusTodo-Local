@@ -1,3 +1,4 @@
+const { createHash } = require('node:crypto');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -113,4 +114,38 @@ async function diagnoseClick(page, name, selector, click) {
     }
 }
 
-module.exports = { assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+async function downloadCompatibility(page) {
+    await page.getByTestId('backup-v2-compat').click();
+    const dialog = page.locator('.legacy-backup-export');
+    await dialog.getByTestId('backup-compat-summary').waitFor();
+    const [file] = await Promise.all([page.waitForEvent('download'), dialog.locator('footer button.primary').click()]);
+    await dialog.locator('footer button:not(.primary)').click();
+    await dialog.waitFor({ state: 'detached' });
+    return fs.readFileSync(await file.path());
+}
+
+async function readV3Archive(bytes) {
+    assert.deepEqual(bytes.subarray(0,9), Buffer.from('FTBACKUP\x03'));
+    assert([2,3].includes(bytes[9]));
+    const content = bytes.subarray(0,-32);
+    assert.deepEqual(bytes.subarray(-32), createHash('sha256').update(content).digest());
+    if(bytes[9]===2){
+        const payload=JSON.parse(content.subarray(10));
+        assert.equal(payload.schema,3);
+        return payload;
+    }
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const {createTimerCore}=await import('../../standalone/domain/timer-core.mjs');
+    const {createBackupCodec}=await import('../../standalone/services/backup-codec.mjs');
+    const {validateBackup}=await import('../../standalone/services/backup-validation.mjs');
+    const timerCore=createTimerCore(),{validateScope}=createBackupCodec();
+    const {data}=await createV3Backup({crypto:require('node:crypto').webcrypto,
+        validate:input=>validateBackup(input,{timerCore,validateScope})}).open(new Blob([bytes]));
+    return {schema:data.meta.dbVersion,created:data.meta.exportDate,indexedDB:data.indexedDB,localStorage:data.localStorage};
+}
+async function readV3Download(file) {
+    assert.match(file.suggestedFilename(), /\.ftbackup$/);
+    return readV3Archive(fs.readFileSync(await file.path()));
+}
+
+module.exports = { readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

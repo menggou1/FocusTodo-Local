@@ -1,21 +1,67 @@
 import { invariant } from '../services/errors.mjs';
 import { orderedProjects } from './project-order.mjs';
 export const visibleRecord = row => row && row.state !== -1 && Number.isFinite(row.interval) && row.interval > 0 && Number.isFinite(row.endDate) && row.endDate > 0;
-export function aggregateRecords(records, start, end, tasks = []) {
+const reportEndMargin = 28800000;
+export function reportOverlap(row, start, end) {
+    if (row.endDate < start || row.endDate >= end + reportEndMargin) return null;
+    // The legacy report uses elapsed overlap in [start, end), including across DST.
+    return Math.max(0, (Math.min(end, row.endDate) - Math.max(start, row.endDate - row.interval * 1000)) / 1000);
+}
+export const reportEquivalent = (row, seconds) => Math.min(seconds / row.pomodoroInterval, 1);
+function validateReportRange(start, end) {
     invariant(Number.isFinite(start) && Number.isFinite(end) && end > start, 'Invalid report range');
+}
+
+function aggregateVisibleRecords(records, start, end, projects) {
     let seconds = 0, count = 0; const byTask = Object.create(null), byProject = Object.create(null);
-    const projects = new Map(tasks.map(row => [row.id, row.projectId]));
-    for (const row of records.filter(visibleRecord)) {
-        // Legacy report intervals are [start, end); overlap is elapsed time,
-        // independent of wall-clock labels on DST days.
-        if (row.endDate < start || row.endDate >= end + 28800000) continue;
-        const amount = Math.max(0, (Math.min(end, row.endDate) - Math.max(start, row.endDate - row.interval * 1000)) / 1000);
-        seconds += amount; count += Math.min(amount / row.pomodoroInterval, 1);
+    for (const row of records) {
+        const amount = reportOverlap(row, start, end);
+        if (amount === null) continue;
+        seconds += amount; count += reportEquivalent(row, amount);
         const task = row.taskId || 'null', project = projects.get(row.taskId) || 'null';
         if (amount) { byTask[task] = (byTask[task] || 0) + amount; byProject[project] = (byProject[project] || 0) + amount; }
     }
     return { time: seconds, count, byTask: { ...byTask }, byProject: { ...byProject } };
 }
+const projectByTask = tasks => new Map(tasks.map(row => [row.id, row.projectId]));
+
+export function aggregateRecords(records, start, end, tasks = []) {
+    validateReportRange(start, end);
+    return aggregateVisibleRecords(records.filter(visibleRecord), start, end, projectByTask(tasks));
+}
+
+function lowerEndBound(ordered, endDate) {
+    let left = 0, right = ordered.length;
+    while (left < right) {
+        const middle = Math.floor((left + right) / 2);
+        if (ordered[middle].endDate < endDate) left = middle + 1;
+        else right = middle;
+    }
+    return left;
+}
+
+// Reuse a private index for all report windows on one immutable snapshot.
+export function createSnapshotReporter(records, tasks) {
+    const visible = records.filter(visibleRecord);
+    const projects = projectByTask(tasks);
+    let ordered;
+    return (start, end) => {
+        validateReportRange(start, end);
+        // Small histories and all-history summaries are cheaper as a direct
+        // scan. Defer the sorting cost until the first selective window.
+        if (visible.length < 1024 || start <= 0) return aggregateVisibleRecords(visible, start, end, projects);
+        ordered ??= visible.map(({endDate}, position) => ({endDate, position})).sort((a, b) => a.endDate - b.endDate);
+        const first = lowerEndBound(ordered, start);
+        // Keep both endpoints consistent with reportOverlap, including
+        // records ending exactly at start and its legacy eight-hour margin.
+        const last = lowerEndBound(ordered, end + reportEndMargin);
+        if (last - first > visible.length / 4) return aggregateVisibleRecords(visible, start, end, projects);
+        // The legacy input order determines addition rounding and key order.
+        const positions = ordered.slice(first, last).map(row => row.position).sort((a, b) => a - b);
+        return aggregateVisibleRecords(positions.map(position => visible[position]), start, end, projects);
+    };
+}
+
 export function calendarRange(value, unit = 'day') {
     const lower = new Date(value); lower.setHours(0, 0, 0, 0);
     if (unit === 'week') lower.setDate(lower.getDate() - (lower.getDay() + 6) % 7);

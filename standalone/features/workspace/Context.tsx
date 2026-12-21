@@ -27,7 +27,7 @@ export function WorkspaceProvider({ services, text, children }: { services: Appl
       if (code.code==='cancelled'&&!code.recoveryRequired) return false;
       if (['incompatible-client', 'disposed'].includes(code.code || '') || code.recoveryRequired || ['VersionError', 'InvalidStateError'].includes(code.name || '')) {
         stopped.current = true; setBlocked(true); setError('blocked');
-      } else setError(code.code === 'conflict' ? 'conflict' : code.code === 'validation' ? 'validation' : 'failed');
+      } else setError(code.code === 'conflict' ? 'conflict' : code.code === 'validation' ? 'validation' : code.code === 'trash-unavailable' ? 'trashUnavailable' : 'failed');
       return false;
     } finally { guard.current = false; setBusy(false); finish(); }
   };
@@ -38,7 +38,7 @@ export function WorkspaceProvider({ services, text, children }: { services: Appl
     else setError(previous=>previous||'failed');
   },[]);
   return <Context value={{ services, text, run, queue, report, busy, blocked, error }}>
-    {error && <div className="workspace-error" role="alert"><span data-selectable>{text[error as 'blocked' | 'conflict' | 'validation' | 'failed']}</span>
+    {error && <div className="workspace-error" role="alert"><span data-selectable>{text[error as 'blocked' | 'conflict' | 'validation' | 'failed' | 'trashUnavailable']}</span>
       {blocked ? <button onClick={() => location.reload()}>{text.reload}</button> : <button onClick={() => setError('')}>{text.dismiss}</button>}</div>}
     <span className="workspace-sr" role="status">{busy ? text.busy : ''}</span>
     {children}
