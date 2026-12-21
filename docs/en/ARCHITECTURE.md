@@ -4,7 +4,7 @@
 
 ## Entry and distribution
 
-FocusTodo 2.0.0 builds from complete React/TypeScript sources under standalone/ with Vite. app/main.tsx waits for required styles, constructs explicit browser capabilities/services, then mounts ErrorBoundary and App. Production never loads the legacy bundle, patch.js, Redux or FocusLocal globals. Legacy bundles and patch tools are removed from the production source tree. Differential and UI tests read the separate immutable archive/1.9.4 checkout.
+FocusTodo builds from complete React/TypeScript sources under standalone/ with Vite. app/main.tsx waits for required styles, constructs explicit browser capabilities/services, then mounts ErrorBoundary and App. Production never loads the legacy bundle, patch.js, Redux or FocusLocal globals. Legacy bundles and patch tools are removed from the production source tree. Differential and UI tests read the separate immutable archive/1.9.4 checkout.
 
 features/workspace owns business views and shared dialogs; domain owns pure timer/recurrence/calendar/report/version rules; services owns data, settings, transactions, timers, audio, wallpaper, network, forest and backups. shared owns generated catalogs and types; public owns upstream assets. Scripts own generation, builds, startup, packaging and deployment gates.
 
@@ -14,7 +14,7 @@ Production outputs dist/app/site, isolated preview dist/standalone/site. Relativ
 
 Production explicitly selects PomodoroDB6 v3 and legacy unprefixed preferences. Preview uses FocusTodoStandalone.PomodoroDB6 and FocusTodoStandalone.data.*, rejecting unrelated data before service creation. Production does not require preview attestation or indexedDB.databases and can run on Pages. Data services still default to rejecting the legacy database unless the production adapter supplies matching explicit capabilities.
 
-Project, Task, Subtask, Pomodoro and Schedule hold business data; Group/GroupUser/Message preserve backup compatibility only; TimerSession holds the timer and LocalMeta holds protocol/recovery state. Group uses groupId, Message messageId, others id. Group indexes include membersNum. Locks use a separate database. App version 2.0.0 does not change schema v3, backup exportVersion 2 or legacy Version='6.5'.
+Project, Task, Subtask, Pomodoro and Schedule hold business data; Group/GroupUser/Message preserve backup compatibility only; TimerSession holds the timer and LocalMeta holds protocol/recovery state. Group uses groupId, Message messageId, others id. Group indexes include membersNum. Locks use a separate database. Database schema v3, the V3 backup container, legacy snapshot exportVersion 2 and legacy Version='6.5' are maintained independently. The container version is distinct from its internal legacy snapshot version.
 
 Startup recovers import/theme journals before preferences, timer and business snapshots. Maintenance ownership, protocol checks and expected fields protect concurrent writes. Restore/reset wait for a complete safety-backup confirmation, preserve DB/settings consistency through journals and fail closed when recovery cannot complete. Legacy JSON/Gzip validate format, references, capacity and fields while preserving unknown compatible data.
 
@@ -50,7 +50,7 @@ Domain failures include validation/conflict/network-blocked/timeout/cancelled/in
 
 ## Additional business contracts
 
-Frozen v1 commands/behavior remain valid. These additions supply the complete UI without direct component writes, partial sequential ordering commits or fabricated rewards/goals. DB v3, backup exportVersion 2, namespaces and client protocol 1 are unchanged.
+Frozen v1 commands/behavior remain valid. These additions supply the complete UI without direct component writes, partial sequential ordering commits or fabricated rewards/goals. Database schema, backup container, namespaces and client protocol have separate version boundaries; see the current implementations and the [backlog](../BACKLOG.md) for migration and compatibility work.
 
 | Entry/adapter | Contract |
 |---|---|

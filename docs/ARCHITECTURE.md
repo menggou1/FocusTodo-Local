@@ -4,7 +4,7 @@
 
 ## 入口与构建
 
-FocusTodo 2.0.0 从 standalone/ 的完整 React / TypeScript 源码经 Vite 构建。standalone/app/main.tsx 等待必需样式后构造浏览器能力和服务，挂载错误边界与 App。正式构建不加载 src/js/main.js、patch.js、旧 React/Redux 或 FocusLocal 全局。1.x 主包与补丁工具已从正式源码移除；历史差分和 UI 对照只读独立 archive/1.9.4 归档。
+FocusTodo 从 standalone/ 的完整 React / TypeScript 源码经 Vite 构建。standalone/app/main.tsx 等待必需样式后构造浏览器能力和服务，挂载错误边界与 App。正式构建不加载 src/js/main.js、patch.js、旧 React/Redux 或 FocusLocal 全局。1.x 主包与补丁工具已从正式源码移除；历史差分和 UI 对照只读独立 archive/1.9.4 归档。
 
 | 目录 | 职责 |
 |---|---|
@@ -23,7 +23,7 @@ FocusTodo 2.0.0 从 standalone/ 的完整 React / TypeScript 源码经 Vite 构�
 
 正式浏览器适配器明确选择 PomodoroDB6 和不带前缀的既有设置；隔离构建使用 FocusTodoStandalone.PomodoroDB6 与 FocusTodoStandalone.data.*，启动前核对 loopback 证明、数据库与设置隔离。正式构建不依赖候选证明接口或 indexedDB.databases，因此可以在 Pages 上运行。数据服务默认仍拒绝正式数据库，只有正式适配器提供匹配的显式能力才允许使用。
 
-数据库版本为 3。Project、Task、Subtask、Pomodoro、Schedule 保存业务数据；Group、GroupUser、Message 仅保留旧备份兼容；TimerSession 保存计时；LocalMeta 保存客户端协议、维护及恢复日志。Group 的主键为 groupId，Message 为 messageId，其余为 id。Group 索引包括 membersNum。锁库独立于业务数据库。应用版本2.0.0不改变 schema、exportVersion 2 或旧偏好 Version='6.5'。
+数据库版本为 3。Project、Task、Subtask、Pomodoro、Schedule 保存业务数据；Group、GroupUser、Message 仅保留旧备份兼容；TimerSession 保存计时；LocalMeta 保存客户端协议、维护及恢复日志。Group 的主键为 groupId，Message 为 messageId，其余为 id。Group 索引包括 membersNum。锁库独立于业务数据库。数据库 schema、V3 备份容器和旧格式的 exportVersion 2、兼容偏好 Version='6.5' 分别维护；V3 容器版本不等同于内部旧格式快照的 exportVersion。
 
 启动依次恢复导入/主题日志、身份和设置、计时及业务快照，再显示界面。维护锁、协议检查与原值校验覆盖并发写入。导入/清空先等待完整安全备份确认，再通过日志保持 IndexedDB 和设置的一致性；失败回滚，恢复未完成则停写。旧 JSON 和 Gzip 均验证格式、引用、容量及业务字段，未知兼容数据保留。
 

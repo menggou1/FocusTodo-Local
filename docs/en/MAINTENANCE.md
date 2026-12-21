@@ -4,7 +4,7 @@
 
 ## Environment and entry points
 
-FocusTodo 2.0.0 is the React / TypeScript / Vite standalone application. Development requires Node.js 22.12+, npm and Python 3.12+. Install locked dependencies with npm ci. Portable archives need no npm install; the Python fallback uses only the standard library.
+FocusTodo is the React / TypeScript / Vite standalone application. Development requires Node.js 22.12+, npm and Python 3.12+. Install locked dependencies with npm ci. Portable archives need no npm install; the Python fallback uses only the standard library.
 
 | Command | Purpose |
 |---|---|
@@ -52,7 +52,7 @@ Update Chinese and English strings together. public/i18n owns translations; buil
 
 ## Versioning
 
-release.json owns version, author, date, repository and updates. build:release synchronizes app-version.json and package/lock metadata. About reads the same source. Dates use Asia/Shanghai YYYY-MM-DD and change when an unpublished version is updated on another day. App/tags use independent three-part versions; 7.1.1 is provenance. Schema v3, backup exportVersion 2 and legacy Version='6.5' remain independent.
+release.json owns version, author, date, repository and updates. build:release synchronizes app-version.json and package/lock metadata. About reads the same source. Dates use Asia/Shanghai YYYY-MM-DD and change when an unpublished version is updated on another day. App/tags use independent three-part versions; 7.1.1 is provenance. Database schema v3, the V3 backup container, legacy snapshot exportVersion 2 and legacy Version='6.5' are maintained independently.
 
 Keep every pushed tag permanently, including tags for failed, cancelled or unpublished candidates. Never move, delete, recreate or reuse a pushed tag. Preserve the historical record, archives, copyright and licenses. Never overwrite public assets.
 

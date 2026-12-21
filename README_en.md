@@ -1,12 +1,12 @@
 # FocusTodo
 
-Local browser focus and task app · Local version **2.1.4** · **Lexible** · [中文](README.md)
+Local browser focus and task app · Current version metadata **2.2.1** · **Lexible** · [中文](README.md)
 
-[2.1.4 update report](docs/en/releases/UPDATE-2.1.4.md)
+[2.2.1 update report](docs/en/releases/UPDATE-2.2.1.md) · [3.0.0 development record](docs/NEXT-UPDATE.md)
 
 The application builds from complete React, TypeScript and Vite sources. Tasks, focus history and preferences stay in the browser; no account server is required. It derives from [Lâm Ngọc Khương's FocusTodo 7.1.1](https://github.com/lamngockhuong/focustodo). Original source and history remain on `upstream/7.1.1`.
 
-`dev` integrates daily work. On first publication, the version tag points to the verified head of remote `release/x.x.x`. After publication, synchronize that commit to `main` and `dev`. Pages deploys only from `main`. See [Maintenance](docs/en/MAINTENANCE.md) for the complete process.
+The 3.0.0 development work has been merged into `dev` and accepted by the user. Version metadata remains 2.2.1; there is no 3.0.0 release tag yet. Development features may differ from the stable release; remaining technical verification is tracked in the [backlog](docs/BACKLOG.md). `dev` integrates daily work. On first publication, the version tag points to the verified head of remote `release/x.x.x`. After publication, synchronize that commit to `main` and `dev`. Pages deploys only from `main`. See [Maintenance](docs/en/MAINTENANCE.md) for the complete process.
 
 ## Install and run
 
@@ -35,7 +35,7 @@ Development uses `npm run dev` on port 5511 with isolated storage. Historical UI
 - Day/week/month schedules, quick creation, drag edits, manual records, completed history and reports.
 - Local forest sunlight and achievements; the feature switch controls its header entry.
 - Light/dark appearance, bundled/uploaded wallpapers and opt-in Bing sources.
-- JSON/Gzip backups, legacy import, size inspection, wallpaper scope and explicit safety-backup confirmation.
+- Full V3 binary backups, legacy JSON/Gzip import, lossy 2.2.1 compatibility export, size inspection and safety-backup confirmation.
 - System language, Simplified Chinese and English; existing system-language catalogs fall back to English.
 
 Groups, cloud sync and server rankings are excluded. System notifications, sound, downloads and Document PiP depend on browser/system support. Reduced motion disables relevant transitions.
@@ -44,7 +44,7 @@ Groups, cloud sync and server rankings are excluded. System notifications, sound
 
 Production retains `PomodoroDB6` v3 and legacy setting keys. The application uses its own three-part version number and lists 7.1.1 as its source version. The database schema, backup format, and legacy `Version='6.5'` are maintained independently. Keep the same browser, protocol, hostname, and port to retain existing data. Export and import a backup when changing origin. Development previews use `FocusTodoStandalone.PomodoroDB6` and `FocusTodoStandalone.data.*`.
 
-Export a complete backup before upgrading. Import accepts legacy JSON and content-detected Gzip, with 128 MB file/decoded limits. Export falls back to JSON without compression support; older apps need decompressed JSON. Wallpaper data remains in localStorage and is quota-limited. Replacement/reset downloads a complete safety backup and requires confirmation that it is saved/readable. Cancel preserves data. Clearing site storage deletes local content.
+Export and securely retain a complete backup before upgrading. The development version uses unencrypted V3 `.ftbackup` files and still imports legacy JSON and Gzip. To return to 2.2.1, use an isolated environment and the lossy compatibility export; see [backups and rollback](docs/en/GUIDE.md#3x-backups-and-rollback). Images remain subject to browser storage quotas. Replacement/reset downloads a complete safety backup and requires confirmation that it is saved/readable. Cancel preserves data. Clearing site storage deletes local content.
 
 TimerSession persists the timer. Execution gaps over five minutes require review; stopping saves eligible focus segments of at least 25 seconds. Close all app windows before rollback and keep a complete backup. Never delete databases to bypass compatibility checks.
 

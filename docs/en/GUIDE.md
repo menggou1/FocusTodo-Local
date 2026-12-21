@@ -6,7 +6,7 @@ This guide follows the main screen, tasks, timer, reports and settings, with cal
 
 ## Installation and upgrade
 
-2.0.0 is an independent React app. Extract portable archives and run the launcher without npm install. Source checkouts must generate metadata and build first; see [Maintenance](MAINTENANCE.md). Export a complete backup before upgrading. Production retains same-origin legacy data; preview5511 is isolated. About reads release metadata, while live-site updates depend on actual deployment.
+The local edition is an independent React app. Extract portable archives and run the launcher without npm install. Source checkouts must generate metadata and build first; see [Maintenance](MAINTENANCE.md). Export a complete backup before upgrading. Production retains same-origin legacy data; preview5511 is isolated. About reads release metadata, while live-site updates depend on actual deployment.
 
 ## Concepts and first steps
 

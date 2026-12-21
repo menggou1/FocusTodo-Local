@@ -4,7 +4,7 @@
 
 ## 环境与正式入口
 
-FocusTodo 2.0.0 是 React / TypeScript / Vite standalone 应用。开发需要 Node.js 22.12+、npm 和 Python 3.12+，使用 npm ci 安装锁定依赖。便携包无需 npm 安装，Python 备用服务只用标准库。
+FocusTodo 是 React / TypeScript / Vite standalone 应用。开发需要 Node.js 22.12+、npm 和 Python 3.12+，使用 npm ci 安装锁定依赖。便携包无需 npm 安装，Python 备用服务只用标准库。
 
 | 命令 | 用途 |
 |---|---|
@@ -58,7 +58,7 @@ FocusTodo 2.0.0 是 React / TypeScript / Vite standalone 应用。开发需要 N
 
 ## 版本与日期
 
-release.json 是版本、作者、日期、仓库与更新条目的人工来源。build:release 同步 standalone/app-version.json、package.json 和锁文件；关于页读取同一份元信息。日期为 Asia/Shanghai 的 YYYY-MM-DD，跨日修改同步当前版本条目。应用和 Tag 使用独立三段式版本；7.1.1 是来源版本。schema v3、备份 exportVersion 2 和兼容偏好 Version='6.5' 独立维护。
+release.json 是版本、作者、日期、仓库与更新条目的人工来源。build:release 同步 standalone/app-version.json、package.json 和锁文件；关于页读取同一份元信息。日期为 Asia/Shanghai 的 YYYY-MM-DD，跨日修改同步当前版本条目。应用和 Tag 使用独立三段式版本；7.1.1 是来源版本。数据库 schema v3、V3 备份容器、旧快照 exportVersion 2 和兼容偏好 Version='6.5' 独立维护。
 
 Tag 一经推送即永久保留，包括失败、取消及未公开候选的 Tag。不得移动、删除、重建或复用。保留真实历史、归档、版权和许可证，不得覆盖已公开附件。
 
