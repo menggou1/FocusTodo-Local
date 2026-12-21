@@ -92,6 +92,41 @@ async function sampleFrames(card, count) {
     }), count);
 }
 
+async function watchRollback(card, property) {
+    // Observe the commit that removes the pending edit, before the renderer
+    // can skip intermediate frames or the database refresh delays the rollback.
+    await card.evaluate((node, property) => {
+        window.calendarRollbackFrames = new Promise((resolve, reject) => {
+            const observer = new MutationObserver(() => {
+                if (node.hasAttribute('data-calendar-edit')) return;
+                observer.disconnect();
+                clearTimeout(timeout);
+                try {
+                    const animation = node.getAnimations().find(item => item.transitionProperty === property);
+                    const duration = animation?.effect.getComputedTiming().duration;
+                    if (!(duration > 0)) throw new Error('Missing calendar rollback transition for ' + property);
+                    animation.pause();
+                    const frames = [0, .25, .5, .75, 1].map(fraction => {
+                        animation.currentTime = duration * fraction;
+                        const box = node.getBoundingClientRect(), axis = node.parentElement?.getBoundingClientRect();
+                        return {connected: node.isConnected, top: box.top - (axis?.top || 0), height: box.height};
+                    });
+                    animation.currentTime = 0;
+                    animation.play();
+                    animation.finished.then(() => resolve(frames), reject);
+                } catch (error) { reject(error); }
+            });
+            const timeout = setTimeout(() => {
+                observer.disconnect();
+                reject(new Error('Calendar rollback did not clear the pending edit'));
+            }, 12000);
+            observer.observe(node, {attributes: true, attributeFilter: ['data-calendar-edit']});
+        });
+        // The caller awaits the result after the pointer and write are released.
+        window.calendarRollbackFrames.catch(() => {});
+    }, property);
+}
+
 const cases = [
     ['schedule drag cancelled over the completed lane or outside the viewport keeps the stored time', {}, async ({page}, {rows}) => {
         const endDate = when('09:30'), interval = 1800;
@@ -252,9 +287,10 @@ const cases = [
         await drag(page, card, 0, 124, '10:30–11:45');
         const failed = await readGeometry(card);
         const axisTop = (await page.locator(scroll).boundingBox()).y;
+        await watchRollback(card, 'top');
         await page.mouse.up();
         await page.evaluate(() => window.releaseCalendarWrite());
-        const rollback = await sampleFrames(card, 24);
+        const rollback = await page.evaluate(() => window.calendarRollbackFrames);
         await page.getByRole('alert').filter({hasText: /changed in another window/i}).waitFor();
         close((await page.locator(scroll).boundingBox()).y, axisTop, 'the error notice does not displace the timeline');
         const saved = (await rows(page, 'Schedule')).find(row => row.id === 'moving');
@@ -262,6 +298,8 @@ const cases = [
         assert.equal(saved.interval, latest.interval);
         const restored = await readGeometry(card);
         close(restored.top, 9.75 * 124, 'rollback uses the concurrent saved time');
+        close(rollback[0].top, failed.top, 'rollback starts from the dragged position');
+        close(rollback.at(-1).top, restored.top, 'rollback ends at the saved position');
         assert(rollback.some(frame => frame.top < failed.top - 2 && frame.top > restored.top + 2), 'rollback animates from the last painted position');
         assert(rollback.every(frame => frame.connected && frame.top >= restored.top - 1 && frame.top <= failed.top + 1));
 
@@ -279,9 +317,13 @@ const cases = [
         });
         await drag(page, card, 0, 62, '09:45–11:30', true);
         const unsaved = await readGeometry(card);
+        await watchRollback(card, 'height');
         await page.mouse.up();
-        const shrink = await sampleFrames(card, 24);
+        const shrink = await page.evaluate(() => window.calendarRollbackFrames);
         await page.getByRole('alert').waitFor();
+        close(shrink[0].height, unsaved.height, 'failed resize starts from the dragged height');
+        close(shrink.at(-1).height, restored.height, 'failed resize ends at the saved height');
+        assert(shrink.every(frame => frame.connected && frame.height >= restored.height - 1 && frame.height <= unsaved.height + 1));
         assert(shrink.some(frame => frame.height < unsaved.height - 2 && frame.height > restored.height + 2), 'failed resize animates back to saved height');
         close((await readGeometry(card)).height, restored.height, 'failed resize restores height');
         assert.deepEqual((await rows(page, 'Schedule')).find(row => row.id === 'moving'), saved);
