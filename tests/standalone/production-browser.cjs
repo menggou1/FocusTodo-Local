@@ -2,11 +2,14 @@
 const http=require('node:http');
 const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
-const {readV3Archive,assert,fs,path,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
+const {readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime}=require('./helpers.cjs');
 const {exerciseStorageVersion}=require('./storage-version-browser.cjs');
 const release=require('../../release.json');
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
+ const buildInfo=JSON.parse(fs.readFileSync(path.join(root,'dist/app/site/build-info.json'),'utf8'));
+ assert.equal(buildInfo.schemaVersion,4);
+ assert.equal(buildInfo.backupSchemaVersion,3);
  const old=createServer(),app=createAppServer({basePath:'/FocusTodo-Local/'});
  let upgraded=false;
  const server=http.createServer((req,res)=>(upgraded?app:old).emit('request',req,res));
