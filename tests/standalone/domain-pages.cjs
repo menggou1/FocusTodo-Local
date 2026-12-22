@@ -1226,7 +1226,12 @@ function snapshot(page){return page.evaluate(async()=>{
    assert(await settings.locator('.legacy-settings-content').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await settings.getByTestId('data-rescue-menu').click();
    const rescue=page.getByRole('dialog',{name:t('Emergency data rescue','应急数据救援')});
-   assert.equal(await rescue.locator('.data-management-choices button').count(),6);
+   assert.deepEqual(await rescue.locator('.data-management-choices button').allTextContents(),[
+    t('Emergency list export','应急导出清单'),t('Restore emergency list','恢复应急清单'),
+    t('Emergency focus history export','应急导出专注历史'),t('Restore emergency focus history','恢复应急专注历史'),
+    t('Restore emergency timer defaults','恢复应急基础计时设置'),t('Restore emergency timer behavior','恢复应急计时行为设置'),
+    t('Restore emergency avatar','恢复应急头像'),t('Restore emergency appearance','恢复应急基础外观设置'),
+   ]);
    await page.screenshot({path:path.join(evidence,engine+'-data-rescue-'+locale+'.png')});
    await rescue.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();await rescue.waitFor({state:'detached'});
    await settings.getByTestId('data-export-menu').click();
