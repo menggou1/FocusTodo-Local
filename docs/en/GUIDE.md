@@ -74,13 +74,15 @@ General controls language, forest and notifications; Pomodoro and sound controls
 
 ### Setting presets
 
-Open Settings → Setting presets or find the page using settings search. Choose which categories to save, then name the preset. When applying one, select categories and review the differences before confirming. Running or paused timers keep their configuration. The new timing settings apply to the next new session. Appearance includes color mode and built-in wallpapers. Deleting a preset keeps your current settings. Resetting application data clears presets. Full V3 backups retain presets, and the lossy 2.2.1 export omits them.
+Open Settings → Setting presets or find the page using settings search. Choose which categories to save, then name the preset. When applying one, select categories and review the differences before confirming. Running or paused timers keep their configuration. The new timing settings apply to the next new session. Appearance includes color mode and built-in or custom wallpapers. A preset can reapply a custom wallpaper after it was removed from the theme list. Deleting a preset keeps your current settings. Resetting application data clears presets. Full V3 backups retain presets and their images. The lossy 2.2.1 export omits presets.
 
 ### 3.x backups and rollback
 
 Under Settings → Data management → Export data, choose “Download full V3 backup”. Select record compression in the next step and confirm after saving the file. The .ftbackup file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. “Import data” detects V1 JSON, V2 Gzip and V3 by content and previews the restore scope after validation. “Check historical backup” and “Inspect V3 backup” also offer read-only inspection. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
 
 Valid focus records from historical JSON or Gzip backups appear in reports. When a legacy backup cannot establish per-record rewards, the preview tells you how many records will count in reports without earning focus sunlight or focus achievement rewards. If the backup ledger cannot be verified, the app keeps the current ledger. Follow the timer recovery prompts for any unfinished work.
+
+Save a full backup and close old windows before upgrading. On the first startup, the app migrates your profile picture, wallpapers and preset references into the database. If the upgrade is interrupted, follow the startup prompt before retrying. To remove unreferenced images, open Data management → Storage health → Images and storage and review the persistent image resource results before confirming cleanup.
 
 To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)” from Export data, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
 
