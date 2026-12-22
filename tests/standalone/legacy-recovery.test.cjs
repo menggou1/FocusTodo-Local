@@ -268,3 +268,38 @@ test('uncertain forest settlement preserves the ledger and restores history with
     await (await h.app.backupV3.prepareRestore(v3)).restore();
     assert.deepEqual(h.app.business.getSnapshot().records, expected);
 });
+
+test('history replacement rolls back every request batch after a mid-write failure', async t => {
+    const h=await createApplication();
+    t.after(h.dispose);
+    const baseline=fixture();
+    await h.app.backup.restoreImport(JSON.stringify(baseline));
+    const before=h.app.business.getSnapshot();
+    const input=fixture();
+    input.indexedDB.Pomodoro=Array.from({length:400},(_,i)=>({...input.indexedDB.Pomodoro[0],id:'history-'+i}));
+    const {IDBObjectStore}=require('fake-indexeddb');
+    const add=IDBObjectStore.prototype.add;
+    let blocked=false;
+    const progress=[];
+    IDBObjectStore.prototype.add=function(row,...rest){
+        if(this.name==='Pomodoro'&&row.id==='history-257'){
+            blocked=true;
+            throw new DOMException('Synthetic later-batch quota failure','QuotaExceededError');
+        }
+        return add.call(this,row,...rest);
+    };
+    try {
+        await assert.rejects(h.app.backup.restoreImport(JSON.stringify(input),(written,total)=>progress.push([written,total])),/later-batch quota failure/);
+    } finally { IDBObjectStore.prototype.add=add; }
+    assert(blocked);
+    assert(progress.length>0);
+    assert(progress.every(([written,total])=>written<total));
+    await h.app.business.refresh();
+    assert.deepEqual(h.app.business.getSnapshot(),before);
+    progress.length=0;
+    await h.app.backup.restoreImport(JSON.stringify(input),(written,total)=>progress.push([written,total]));
+    assert(progress.length>1);
+    const [written,total]=progress.at(-1);
+    assert.equal(written,total);
+    assert.deepEqual(h.app.business.getSnapshot().records.map(row=>row.id).sort(),input.indexedDB.Pomodoro.map(row=>row.id).sort());
+});

@@ -473,24 +473,56 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         await saveBackup({ ...snapshot, localStorage: portableSettings(snapshot.localStorage) }, prefix);
     }
     const validate = input => validateBackup(input, { timerCore, validateScope: backupCodec.validateScope, translate });
-    async function replaceRows(db, dataset, journal, operation, phase) {
+    async function replaceRows(db, dataset, journal, operation, phase, onProgress) {
         journalOwned(journal, operation);
-        return ownedTransaction(db, operation, ALL, (tx, done, fail, marker) => {
-            DATA.forEach(name => {
-                const store = tx.objectStore(name); store.clear();
-                (dataset.indexedDB[name] || []).forEach(row => store.add(row));
-            });
-            // Do not clear unrelated metadata or overwrite another operation's log.
-            const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal');
-            request.onsuccess = () => {
+        return ownedTransaction(db, operation, DATA, (tx, done, fail, marker) => {
+            const total = DATA.reduce((sum, name) => sum + (dataset.indexedDB[name]?.length ?? 0), 0);
+            let written = 0;
+            function* writes() {
+                for (const name of DATA) {
+                    const store = tx.objectStore(name);
+                    yield store.clear();
+                    for (const row of dataset.indexedDB[name] || []) {
+                        written++;
+                        yield store.add(row);
+                    }
+                }
+            }
+            const pending = writes();
+            function writeBatch() {
                 try {
-                    if (request.result) journalOwned(request.result, operation);
-                    meta.put({ ...journal, phase });
-                    meta.put({ ...marker, phase });
-                    fault('replacement-rows', { transaction: tx, phase });
-                    done();
+                    operation.lease.assert();
+                    let last;
+                    for (let i = 0; i < 128; i++) {
+                        const next = pending.next();
+                        if (next.done) break;
+                        last = next.value;
+                    }
+                    // Bound outstanding native requests. Schedule the next batch
+                    // in a success callback so the transaction stays atomic.
+                    if (last) {
+                        last.onsuccess = () => {
+                            if (written && onProgress) {
+                                try { onProgress(written, total); } catch { /* Observers cannot cancel the transaction. */ }
+                            }
+                            writeBatch();
+                        };
+                        return;
+                    }
+                    const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal');
+                    request.onsuccess = () => {
+                        try {
+                            operation.lease.assert();
+                            if (request.result) journalOwned(request.result, operation);
+                            meta.put({ ...journal, phase });
+                            meta.put({ ...marker, phase });
+                            fault('replacement-rows', { transaction: tx, phase });
+                            done();
+                        } catch (error) { fail(error); }
+                    };
                 } catch (error) { fail(error); }
-            };
+            }
+            writeBatch();
         });
     }
     async function clearOperation(db, operation, allowJournal) {
@@ -662,7 +694,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     }
                 }
                 const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup,reset:options.reset===true };
-                await replaceRows(db, target, journal, operation, 'settings');
+                await replaceRows(db, target, journal, operation, 'settings', options.onProgress);
                 fault('replacement-committed');
                 await finishJournal(db, journal, operation);
                 succeeded = settled = true;

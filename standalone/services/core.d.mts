@@ -323,7 +323,7 @@ export interface CoreServices {
         } }>;
         inspect(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupInspection>;
         inspectImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<LegacyImportInspection>;
-        restoreImport(input: string | Blob | ArrayBuffer | ArrayBufferView): Promise<BackupSnapshot>;
+        restoreImport(input: string | Blob | ArrayBuffer | ArrayBufferView, onProgress?: (written:number,total:number)=>void): Promise<BackupSnapshot>;
         reset(): Promise<BackupSnapshot>;
         restore(input: string | Blob | ArrayBuffer | ArrayBufferView, options?: { backup?: boolean }): Promise<BackupSnapshot>;
     };

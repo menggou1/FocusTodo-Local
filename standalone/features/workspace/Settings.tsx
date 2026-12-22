@@ -260,7 +260,10 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       setBackupStatus(t('已发起下载。请在浏览器下载列表确认文件已保存。','Download started. Check your browser downloads to confirm the file was saved.'));
     }
     else if(modal==='restore'&&file&&inspection){
-      try { await services.backup.restoreImport(file) }
+      try { await services.backup.restoreImport(file,(written,total)=>setBackupStatus(t(
+        `正在写入记录 ${written}/${total}，完成前请保持页面开启。`,
+        `Writing records ${written}/${total}. Keep this page open until restore finishes.`,
+      ))) }
       catch(error) {
         const code=(error as {code?:string}).code;
         if(code==='v3-size'||code==='v3-chunks')
@@ -269,7 +272,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
         else if(code==='backup-setting-conflict')
           setBackupError(t('旧备份中的未知设置与本地冲突，当前数据已保留。','An unrecognized legacy setting conflicts with local data. Current data was kept.'));
         throw error;
-      }
+      } finally { setBackupStatus('') }
     }
     else if(modal==='reset'){
       try { await services.backup.reset() }
@@ -333,7 +336,7 @@ function LegacyRecoverySummary({recovery}:{recovery:BackupRecovery}) {
     invalid:t('无法补齐，留在原文件','Unable to repair, kept in original'),invalidField:t('无效可选字段已省略','Invalid optional field omitted'),
     orphan:t('原关联保留，未修复','Unresolved link retained'),missing:t('缺失或不可读','Missing or unreadable'),ignored:t('未导入','Skipped')};
   return <section className="legacy-recovery-summary"  aria-label={t('旧备份恢复报告','Legacy recovery report')}>
-    <p><strong>{t('此旧备份存在缺失或异常。请保留原文件。','This legacy backup is incomplete or has issues. Keep the original file.')}</strong></p>
+    <p><strong>{t('请核对旧备份的恢复范围并保留原文件。','Review the legacy restore scope and keep the original file.')}</strong></p>
     {recovery.conflicts>0&&<p>{t(`检测到 ${recovery.conflicts} 处冲突。建议重新导出 JSON 或选择正确备份。若只剩此文件，可继续尽力恢复。`,`Found ${recovery.conflicts} conflict${recovery.conflicts===1?'':'s'}. Export a new JSON file or choose the correct backup if possible. You can continue best-effort recovery with this file.`)}</p>}
     {recovery.preserveForest&&<p>{t('原文件的阳光结算无法确认。本次保留当前森林账目。','The file’s sunlight settlement could not be verified. This import keeps the current forest accounts.')}</p>}
     {!!recovery.rewardExcluded&&<p>{recovery.rewardExcluded} {t('条历史专注记录将计入统计，且不会重新发放专注阳光或专注成就奖励。','historical focus records will count in reports without granting focus sunlight or focus achievement rewards again.')}</p>}

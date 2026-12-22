@@ -43,18 +43,22 @@ async function inspect(page){return page.evaluate(async({name,prefix})=>{
         return {schema:db.version,rows,settings:Object.fromEntries([...Object.keys(localStorage)].filter(key=>key.startsWith(prefix)).map(key=>[key.slice(prefix.length),localStorage.getItem(key)]))};
     }finally{db.close()}
 },{name,prefix})}
-async function ready(page,origin){
-    await page.goto(origin);
-    try { await page.getByTestId('app-shell').waitFor(); }
+async function waitForWorkspace(page,label){
+    const shell=page.getByTestId('app-shell');
+    try {
+        await shell.or(page.locator('#prototype-startup[data-state=error]')).waitFor();
+        assert(await shell.isVisible());
+    }
     catch (error) {
         const startup=await page.evaluate(()=>({
             state:document.querySelector('#prototype-startup')?.dataset.state,
             details:document.querySelector('#prototype-details')?.textContent,
         }));
-        await page.screenshot({path:path.join(evidence,'migration-startup-failure.png')});
-        throw new Error('Migration did not start: '+JSON.stringify(startup),{cause:error});
+        await page.screenshot({path:path.join(evidence,'migration-startup-failure-'+label+'.png')});
+        throw new Error('Migration did not start after '+label+': '+JSON.stringify(startup),{cause:error});
     }
 }
+async function ready(page,origin){await page.goto(origin);await waitForWorkspace(page,'navigation')}
 async function dataPage(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()}
 async function verify(page){
     await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
@@ -165,7 +169,7 @@ async function verify(page){
             if(failure!=='cutover'){assert.equal(partial.rows.ImageSettings.length,0);assert.equal(partial.settings.Portrait,portrait)}
             else{assert.equal(partial.rows.ImageSettings[0].phase,'copied');assert.equal(partial.settings.Theme,'custom_legacy')}
             await blocked.page.screenshot({path:path.join(evidence,'migration-'+failure+'-blocked.png')});
-            await blocked.page.evaluate(()=>sessionStorage.setItem('retry','yes'));await blocked.page.reload();await blocked.page.getByTestId('app-shell').waitFor();
+            await blocked.page.evaluate(()=>sessionStorage.setItem('retry','yes'));await blocked.page.reload();await waitForWorkspace(blocked.page,failure);
             await verify(blocked.page);await blocked.context.close();
         }
         const old=await contextFor(browser,origin,{locale:'en'});await seed(old.page,origin,true);
@@ -173,7 +177,7 @@ async function verify(page){
         await other.getByRole('button',{name:/retry|reload/i}).first().waitFor();
         assert.equal(await other.getByTestId('app-shell').count(),0);
         assert.equal(await old.page.evaluate(()=>window.legacyConnection.version),3);await old.page.evaluate(()=>window.legacyConnection.close());
-        await other.reload();await other.getByTestId('app-shell').waitFor();await verify(other);
+        await other.reload();await waitForWorkspace(other,'closing-old-connection');await verify(other);
         await other.screenshot({path:path.join(evidence,'migration-after-old-connection.png')});
         const authoritative=await inspect(normal.page);
         await normal.page.evaluate(({prefix,wallpaper})=>localStorage.setItem(prefix+'Portrait',wallpaper),{prefix,wallpaper});

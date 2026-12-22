@@ -383,9 +383,9 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
             inspectImport,
-            async restoreImport(input) {
+            async restoreImport(input, onProgress) {
                 const prepared = await inspectImport(input);
-                return restorePrepared(prepared.data, { backup: true, preserveForest: prepared.recovery?.preserveForest === true });
+                return restorePrepared(prepared.data, { backup: true, preserveForest: prepared.recovery?.preserveForest === true, onProgress });
             },
             async restore(input, options) { return restorePrepared((await codec.decode(input)).data, options); },
         }),

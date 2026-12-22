@@ -120,6 +120,9 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
                 const other=await h.context.newPage();
                 await other.clock.setFixedTime(clock);
                 await other.goto(url);
+                const shell=other.getByTestId('app-shell');
+                await shell.or(other.locator('#prototype-startup[data-state=error]')).waitFor();
+                if(!await shell.isVisible())throw new Error('Second tab startup failed: '+await other.locator('#prototype-details').textContent());
                 const form=other.locator('main .workspace-add-task input');
                 await form.fill('Added while a backup was encoding');await form.press('Enter');
                 await other.getByRole('button',{name:'Added while a backup was encoding',exact:true}).waitFor();

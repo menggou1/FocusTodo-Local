@@ -88,10 +88,36 @@ async function main() {
         const exportedAchievements=JSON.parse(exported.localStorage['FocusTodo.forestState']).achievements??{};
         assert.equal(exported.indexedDB.Pomodoro.length,count);
         assert.deepEqual(exported.indexedDB.TimerSession,[session]);
+        await oldPage.close();
 
         const page=await open(browser,current.origin);
+        await page.evaluate(()=>{
+            const native=IDBDatabase.prototype.transaction;
+            window.compatTransactions=[];
+            window.compatWrites={queued:0,completed:0};
+            const add=IDBObjectStore.prototype.add;
+            IDBObjectStore.prototype.add=function(row,...rest){
+                const request=add.call(this,row,...rest);
+                if(this.name==='Pomodoro'){
+                    window.compatWrites.queued++;
+                    request.addEventListener('success',()=>window.compatWrites.completed++,{once:true});
+                }
+                return request;
+            };
+            IDBDatabase.prototype.transaction=function(stores,mode,...options){
+                const tx=native.call(this,stores,mode,...options);
+                if(window.compatTransactions.length>=100)window.compatTransactions.shift();
+                const entry={stores,mode,outcome:'pending',start:performance.now()};
+                window.compatTransactions.push(entry);
+                for(const event of ['complete','abort'])tx.addEventListener(event,()=>{
+                    entry.outcome=event;entry.elapsedMs=Math.round(performance.now()-entry.start);
+                },{once:true});
+                return tx;
+            };
+        });
         await page.locator('[data-view=settings]').click();
         await page.locator('[data-settings-tab=data]').click();
+        const restoreTimes=[];
         async function restore() {
             const [chooser]=await Promise.all([
                 page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click(),
@@ -105,8 +131,32 @@ async function main() {
                 page.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and import',exact:true}).click(),
             ]);
             await readV3Download(safety);
-            await page.locator('.legacy-task-delete button.primary').click();
-            await dialog.waitFor({state:'detached'});
+            const confirmation=page.locator('.legacy-task-delete');
+            const started=performance.now();
+            await confirmation.locator('button.primary').click();
+            await confirmation.waitFor({state:'detached'});
+            try {
+                // The backend can take multiple seconds per batch in WebKit.
+                // Require advancing write progress under the normal wait budget.
+                for(const count of [100,500,1000,1453])await page.waitForFunction(count=>{
+                    const modal=document.querySelector('.legacy-backup-restore');
+                    if(!modal)return true;
+                    const text=modal.querySelector('[role=status]')?.textContent??'';
+                    return Number(/Writing records (\d+)\//.exec(text)?.[1])>=count;
+                },count);
+                await dialog.waitFor({state:'detached'});
+            } catch (error) {
+                await page.screenshot({path:path.join(evidence,'legacy-220-restore-failure.png')});
+                fs.writeFileSync(path.join(evidence,'legacy-220-transactions.json'),JSON.stringify(await page.evaluate(()=>({
+                    transactions:window.compatTransactions,
+                    error:document.querySelector('.workspace-error')?.textContent,
+                    busy:document.querySelector('.legacy-backup-restore button.primary')?.disabled,
+                    writes:window.compatWrites,
+                    visibility:document.visibilityState,
+                })),null,2));
+                throw new Error('Legacy restore did not finish: '+await dialog.innerText(),{cause:error});
+            }
+            restoreTimes.push(Math.round(performance.now()-started));
             const {result:[rows,sessions,tasks,children],forest}=await database(page,null);
             const narrow=items=>items.map(row=>recordFields.map(key=>row[key]));
             assert.deepEqual(narrow(rows),narrow(history));
@@ -130,7 +180,7 @@ async function main() {
         await page.getByRole('group',{name:'Report period options'}).getByRole('button',{name:'Yearly',exact:true}).click();
         assert.equal(await page.getByTestId('report-total').textContent(),'4356');
         await page.screenshot({path:path.join(evidence,'legacy-220-report.png')});
-        console.log('Published 2.2.0 Gzip → current browser: 1453 focus records, 261360 s, 1 idle session, stable ledger after repeated import.');
+        console.log('Published 2.2.0 Gzip → current browser: 1453 focus records, 261360 s, 1 idle session, stable ledger after repeated import. Restore ms: '+restoreTimes.join(', '));
     } finally {
         await browser.close();
         await Promise.all([old.server,current.server].map(server=>new Promise(resolve=>server.close(resolve))));
