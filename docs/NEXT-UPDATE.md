@@ -20,6 +20,12 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · 在 Chromium 的 1.9.4 同源升级验收基础上，以相同不可变归档和合成样本补充 Windows Firefox、WebKit 实际启动、V3 下载和确认恢复。核对历史任务 ID、设置、阳光账本及刷新后状态。 Firefox and WebKit also passed the actual 1.9.4 to schema 4 path and V3 restore on Windows.
+
+- 2026-12-23 · 正式 Chromium 从四个实际下载的应急文件原子恢复 800 条专注记录、共 2,880,000 秒。核对原记录关联、奖励排除标记、阳光账本及 V3 恢复。缺引用、坏文件、重复、取消、跨标签身份变化及第二批写入失败均未留下部分记录，故障解除后重试成功。 Production Chromium restored 800 synthetic focus records from four actual rescue downloads and verified atomic retry, an unchanged ledger, and V3 round-trip.
+
+- 2026-12-23 · 近上限 V3 快照按每次读取 32 条做原型对照。Windows Chromium 两种压缩模式前后各三轮真实下载，文件逐字节一致。点击至 Worker 接收快照的中位数非压缩 802 → 901 ms、gzip 729 → 829 ms，原型未达到优化目标，保留现行快照路径。 Batched IndexedDB reads showed no overall gain, so the existing consistent snapshot remains in use.
+
 - 2026-12-22 · 正式入口新增 schema 1、2 的合成迁移矩阵。三引擎核对八张历史业务表的完整行、未知兼容字段、清单与任务关联、专注和日程引用、图片原字节及 V3 导出内容，保存 schema 3 迁移、配额及中断恢复回归。独立的 1.9.4 运行时样本另通过 Chromium 同源升级及 V3 恢复。 Synthetic schema 1 and 2 fixtures preserve all eight historical business tables through schema 4 and V3 export. V07 continues to track authorized long-term data separately.
 
 - 2026-12-22 · V3 预览对严格解析的 JSON 直接做只读校验，避免复制整份记录和图片字符串。旧格式与正式恢复仍走完整规范化，活动计时仍要求确认中断区间。Windows Chromium Worker 用同一约 25.5 MiB 混合图片／记录备份交替前后各三轮，解码后最大渲染进程峰值工作集，非压缩中位数 521.5 → 495.4 MiB，gzip 499.2 → 453.3 MiB。解码中位数分别为 1432 → 1335 ms、1624 → 1589 ms，单次有波动。前后备份在各格式内逐字节一致。正式入口复验旧标记 2、当前标记 3、取消、故障回滚及近上限恢复。 V3 preview avoids a full JSON round trip during validation and keeps the original activity snapshot for the restore transaction.
