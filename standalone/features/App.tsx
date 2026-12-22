@@ -5,6 +5,7 @@ import {isRecycledSchedule} from '../domain/schedule-trash.mjs';
 import {FocusTrash} from './workspace/FocusTrash';
 import {isRecycledFocus} from '../domain/focus-trash.mjs';
 import {SubtaskTrash} from './workspace/SubtaskTrash';
+import {EmptyTrash} from './workspace/EmptyTrash';
 import {isRecycledSubtask} from '../domain/subtask-trash.mjs';
 import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
@@ -627,10 +628,11 @@ function Workspace({storageReady}:{storageReady:boolean}) {
               }}/></div>
             </PickerField>}
           </form>}
-          {trashView&&(trashRows.length>0||trashSelection||restoredCount>0||purgedCount>0)&&<div className="trash-selection-bar">
+          {trashView&&<div className="trash-selection-bar">
             {(trashRows.length>0||trashSelection)&&<button type="button" onClick={()=>{
               setRestoredCount(0);setPurgedCount(0);setTrashSelection(trashSelection?null:new Set());
             }}>{trashSelection?text.cancel:text.trashSelect}</button>}
+            {!trashSelection&&<EmptyTrash/>}
             {trashSelection?<>
               <span role="status">{text.trashBatchSelected.replace('{count}',String(selectedTrashRows.length))}</span>
               <button type="button" ref={batchReviewButton} disabled={!selectedTrashRows.length||busy||blocked}

@@ -656,6 +656,62 @@ test('tasks with consistent schedule links enter a v3 trash group while schedule
     await assert.rejects(restore(app,tomb),{code:'conflict'});
 });
 
+test('empty Trash reviews every deleted row and commits mixed ID fences as one protected transaction',async t=>{
+    let fail=false,foreign;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){
+        if(phase==='business-commit'&&fail)transaction.abort();
+        if(phase==='business-commit'&&foreign)h.storage.setItem('FocusTodo.forestState',foreign);
+    }}}),target=await openProtected();t.after(h.dispose);t.after(target.dispose);
+    const {app,data,storage}=h,parent=await add(app),group=await add(app);
+    const child=await app.business.command({type:'addSubtask',values:{name:'Independent child',taskId:parent.id}});
+    const member=await app.business.command({type:'addSubtask',values:{name:'Group member',taskId:group.id}});
+    const schedule=await app.business.command({type:'addSchedule',values:{endDate:h.clock.value+3600000,interval:900}});
+    const history={id:'empty-trash-focus',state:0,taskId:'',subtaskId:'',endDate:h.clock.value-3600000,interval:900,pomodoroInterval:1500,emergencyHistory:true};
+    await seed(data,'Pomodoro',[history]);
+    await app.business.command({type:'removeSubtask',id:child.id});
+    await remove(app,group);
+    await app.business.command({type:'removeSchedule',id:schedule.id});
+    await app.business.command({type:'removeRecord',id:history.id});
+    const before=await data.snapshotForInspection(),review=await app.business.prepareEmptyTrash();
+    assert.deepEqual(review.counts,{tasks:1,subtasks:2,schedules:1,focus:1,lists:0});assert.equal(review.total,5);
+    assert.equal(review.reason,null);assert.equal(typeof review.confirm,'function');
+    assert.deepEqual(await data.snapshotForInspection(),before);
+    const legacy={id:'legacy-unmarked',name:'Unverified old removal',state:-1,projectId:listId};
+    await seed(data,'Task',[legacy]);
+    await assert.rejects(review.confirm(),{code:'conflict'});
+    const blocked=await app.business.prepareEmptyTrash();assert.equal(blocked.reason,'legacy');assert.equal(blocked.confirm,undefined);
+    assert.equal((await rows(data,'Task')).find(row=>row.id===legacy.id).name,legacy.name);
+    await data.write(['Task'],tx=>tx.objectStore('Task').delete(legacy.id));
+    const prepared=await app.business.prepareEmptyTrash();
+    fail=true;await assert.rejects(prepared.confirm());fail=false;
+    assert.deepEqual(await data.snapshotForInspection(),before);
+    const original=storage.getItem('FocusTodo.forestState'),pending=JSON.parse(original);
+    pending.pending.push({itemType:1,id:group.id,date:h.clock.value,powerValue:5});foreign=JSON.stringify(pending);
+    await assert.rejects(prepared.confirm(),{code:'conflict'});
+    assert.deepEqual((await data.snapshotForInspection()).indexedDB,before.indexedDB);
+    assert.equal((await app.business.prepareEmptyTrash()).reason,'pending-rewards');
+    foreign=null;storage.setItem('FocusTodo.forestState',original);
+    assert.equal(await prepared.confirm(),5);
+    const after=await data.snapshotForInspection();
+    assert.deepEqual(after.localStorage,before.localStorage);
+    assert.deepEqual(after.indexedDB.Task.find(row=>row.id===parent.id),parent);
+    assert.deepEqual(after.indexedDB.Task.find(row=>row.id===group.id),{id:group.id,state:-1,trash:{version:2,permanent:true}});
+    assert.deepEqual(after.indexedDB.Subtask.find(row=>row.id===member.id),{id:member.id,taskId:group.id,state:-1,trashGroup:{version:2,permanent:true}});
+    assert.deepEqual(after.indexedDB.Subtask.find(row=>row.id===child.id),{id:child.id,taskId:parent.id,state:-1,subtaskTrash:{version:2,permanent:true}});
+    assert.deepEqual(after.indexedDB.Schedule,[{id:schedule.id,state:-1,scheduleTrash:{version:2,permanent:true}}]);
+    assert.deepEqual(after.indexedDB.Pomodoro,[{id:history.id,state:-1,focusTrash:{version:2,permanent:true}}]);
+    assert.equal((await app.business.prepareEmptyTrash()).reason,'empty');
+    await assert.rejects(prepared.confirm(),{code:'conflict'});
+    const inconsistent=JSON.parse(original);
+    inconsistent.focus['id:'+history.id]=15;
+    inconsistent.pending.push({itemType:0,id:history.id,date:history.endDate,powerValue:15});
+    storage.setItem('FocusTodo.forestState',JSON.stringify(inconsistent));
+    await assert.rejects(app.backupV3.export(),{code:'v3-content'});
+    storage.setItem('FocusTodo.forestState',original);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual((await target.data.snapshotForInspection()).indexedDB,after.indexedDB);
+});
+
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
     const h=await openProtected();t.after(h.dispose);const {app,data}=h;
     const ids=[];

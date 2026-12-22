@@ -3,6 +3,9 @@ import { parsePresets, presetKey } from './preset-model.mjs';
 import { avatarSourceType } from './avatar-source.mjs';
 import { readLegacyJson } from './legacy-json-keys.mjs';
 import {isScheduleFence} from '../domain/schedule-trash.mjs';
+import {isFocusFence} from '../domain/focus-trash.mjs';
+import {permanentTaskFence,permanentChildFence} from '../domain/task-trash.mjs';
+import {isSubtaskFence} from '../domain/subtask-trash.mjs';
 
 // Envelope: F T B A C K U P, version 3, encoding 2, UTF-8 JSON, SHA-256
 // of the preceding bytes. Encoding 1 was an unreleased prototype.
@@ -69,7 +72,7 @@ const amount = value => Number.isSafeInteger(value) && value >= 0;
 const legacyForestKeys = ['LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward'];
 function parseBackupObject(text) { return readLegacyJson(text, { strict: true }).data; }
 
-function inspectForest(storage) {
+function inspectForest(storage, indexedDB) {
     function legacy(fields) {
         if (fields.Sunlight !== undefined && (typeof fields.Sunlight !== 'string' ||
             !fields.Sunlight.trim() || !amount(Number(fields.Sunlight)))) fail('v3-content');
@@ -96,6 +99,9 @@ function inspectForest(storage) {
         (achievements !== undefined && (!record(achievements) || Object.values(achievements).some(value => !date(value)))) ||
         log.some(row => !record(row) || typeof row.kind !== 'string' || !row.kind || !Number.isSafeInteger(row.amount) || !date(row.time))) fail('v3-content');
     const identifiers = new Set();
+    const permanentFocus=new Set(indexedDB.Pomodoro.filter(isFocusFence).map(row=>row.id));
+    const permanentTasks=new Set(indexedDB.Task.filter(permanentTaskFence).map(row=>row.id));
+    for(const child of indexedDB.Subtask)if(permanentChildFence(child)||isSubtaskFence(child))permanentTasks.add(child.id);
     let reserved = 0;
     for (const row of pending) {
         if (!record(row) || ![0, 1, 2, 3].includes(row.itemType) || typeof row.id !== 'string' || !date(row.date) ||
@@ -103,6 +109,7 @@ function inspectForest(storage) {
         const key = JSON.stringify([row.itemType, row.id, row.date]);
         if (identifiers.has(key)) fail('v3-content');
         identifiers.add(key);
+        if(row.itemType===0&&permanentFocus.has(row.id)||row.itemType===1&&permanentTasks.has(row.id))fail('v3-content');
         if (row.itemType === 0) {
             if (!row.id || !row.powerValue || focus['id:' + row.id] !== row.powerValue) fail('v3-content');
             reserved += row.powerValue;
@@ -161,7 +168,7 @@ function inspectContent(payload, validate) {
         if (theme.thumbnail !== undefined) { countImage(theme.thumbnail); resources.thumbnails++; }
         if (theme.originalDataUrl !== undefined) { countImage(theme.originalDataUrl); resources.originals++; }
     }
-    const forest = inspectForest(localStorage);
+    const forest = inspectForest(localStorage,indexedDB);
     return { data, summary: Object.freeze({ created: payload.created,
         counts: Object.freeze(Object.fromEntries(tables.map(key => [key, indexedDB[key].length]))),
         presets: parsePresets(localStorage[presetKey]).length,

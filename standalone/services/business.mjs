@@ -174,6 +174,44 @@ function permanentBatchReview(values,ids,readLedger){
     return {entries,children,overLimit:children>permanentBatchMembersLimit};
 }
 
+function emptyTrashReview(values,readLedger){
+    const tasks=values.tasks.filter(row=>row.state===-1&&!permanentTaskFence(row));
+    const children=values.subtasks.filter(row=>row.state===-1&&!permanentChildFence(row)&&!isSubtaskFence(row));
+    const schedules=values.schedules.filter(row=>row.state===-1&&!isScheduleFence(row));
+    const records=values.records.filter(row=>row.state===-1&&!isFocusFence(row));
+    const lists=values.projects.filter(row=>row.state===-1);
+    const counts={tasks:tasks.length,subtasks:children.length,schedules:schedules.length,focus:records.length,lists:lists.length};
+    const total=Object.values(counts).reduce((count,n)=>count+n,0);
+    if(!total)return {counts,total,reason:'empty'};
+    if(total>2000||tasks.length>permanentBatchLimit)return {counts,total,reason:'limit'};
+    if(lists.length)return {counts,total,reason:'relations'};
+    const raw=readLedger?.(),ledger=readFocusTrashLedger(raw);
+    if(!ledger)return {counts,total,reason:'unverified-rewards'};
+    const taskReview=tasks.length?permanentBatchReview(values,tasks.map(row=>row.id),()=>raw):{entries:[],overLimit:false};
+    if(taskReview.overLimit)return {counts,total,reason:'limit'};
+    const blockedTask=taskReview.entries.find(entry=>entry.reason);
+    if(blockedTask)return {counts,total,reason:blockedTask.reason};
+    const groups=taskReview.entries.map(entry=>entry.review);
+    const grouped=new Set(groups.flatMap(group=>group.children.map(child=>child.id)));
+    const independent=children.filter(row=>!grouped.has(row.id));
+    const {canPurge}=subtaskTrashAvailability(values);
+    if(independent.some(row=>!canPurge(row))||schedules.some(row=>!schedulePurgeAvailable(row)))
+        return {counts,total,reason:'relations'};
+    const rewards=pendingPurgeReward(()=>raw,new Set(independent.map(row=>row.id)),new Set());
+    if(!rewards||rewards.count)return {counts,total,reason:rewards?'pending-rewards':'unverified-rewards'};
+    for(const row of records){
+        const reason=focusTrashReason(row,values,ledger,true);
+        if(reason)return {counts,total,reason:reason==='pending'?'pending-rewards':reason==='ledger'?'unverified-rewards':'relations'};
+    }
+    return {counts,total,reason:null,groups,independent,schedules,records};
+}
+
+const taskFence=id=>({id,state:-1,trash:permanentTrashMarker()});
+const groupChildFence=(id,taskId)=>({id,state:-1,taskId,trashGroup:permanentTrashMarker()});
+const subtaskFence=(id,taskId)=>({id,state:-1,taskId,subtaskTrash:{version:2,permanent:true}});
+const scheduleFence=id=>({id,state:-1,scheduleTrash:{version:2,permanent:true}});
+const focusFence=id=>({id,state:-1,focusTrash:{version:2,permanent:true}});
+
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {}, readPurgeLedger }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
     let disposed = false, revision = 0, latestRefresh;
@@ -215,11 +253,21 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
         const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords',
-            'purgeSubtasks'].includes(request.type)?data.writePermanentTrash:data.write;
+            'purgeSubtasks','confirmEmptyTrash'].includes(request.type)?data.writePermanentTrash:data.write;
         const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
             const update = (table, row, changes) => put(table, { ...row, ...changes, id: row.id, sync: 0 });
+            const eraseTaskGroup = review => {
+                for(const child of review.children){
+                    const fence=groupChildFence(child.id,review.task.id);
+                    invariant(permanentChildFence(fence),'Invalid permanent subtask fence');
+                    put('Subtask',fence);
+                }
+                const fence=taskFence(review.task.id);
+                invariant(permanentTaskFence(fence),'Invalid permanent task fence');
+                return put('Task',fence);
+            };
             const check = row => {
                 if (input.expected) invariant(Object.entries(input.expected).every(([key, value]) => JSON.stringify(row[key]) === JSON.stringify(value)), 'Record changed; refresh and retry', 'conflict');
             };
@@ -359,17 +407,18 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     'Permanent deletion is unavailable for this selection','trash-unavailable');
                 // Validate every group before the first write. All fences share
                 // this one protected transaction, never independent commands.
-                const erased=reviews.map(review=>{
-                    for(const child of review.children){
-                        const fence={id:child.id,state:-1,taskId:review.task.id,trashGroup:permanentTrashMarker()};
-                        invariant(permanentChildFence(fence),'Invalid permanent subtask fence');
-                        put('Subtask',fence);
-                    }
-                    const fence={id:review.task.id,state:-1,trash:permanentTrashMarker()};
-                    invariant(permanentTaskFence(fence),'Invalid permanent task fence');
-                    return put('Task',fence);
-                });
+                const erased=reviews.map(eraseTaskGroup);
                 return batch?erased:erased[0];
+            }
+            case 'confirmEmptyTrash': {
+                const review=emptyTrashReview(values,readPurgeLedger);
+                invariant(sameValue(review,input.review),'Trash or reward state changed; review emptying again','conflict');
+                invariant(!review.reason,'Trash contains items that cannot be permanently deleted','trash-unavailable');
+                for(const group of review.groups)eraseTaskGroup(group);
+                for(const row of review.independent)put('Subtask',subtaskFence(row.id,row.taskId));
+                for(const row of review.schedules)put('Schedule',scheduleFence(row.id));
+                for(const row of review.records)put('Pomodoro',focusFence(row.id));
+                return review.total;
             }
             case 'restoreTask': {
                 const task = values.tasks.find(row => row.id === input.id && row.state === -1);
@@ -471,7 +520,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     const rewards=pendingPurgeReward(readPurgeLedger,new Set(rows.map(row=>row.id)),new Set());
                     invariant(rewards&&rewards.count===0,'Subtask reward state could not be verified','trash-unavailable');
                     return rows.map(row=>{
-                        const fence={id:row.id,taskId:row.taskId,state:-1,subtaskTrash:{version:2,permanent:true}};
+                        const fence=subtaskFence(row.id,row.taskId);
                         invariant(isSubtaskFence(fence),'Invalid subtask fence');
                         return put('Subtask',fence);
                     });
@@ -516,7 +565,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 });
                 return rows.map(row=>{
                     if(purge){
-                        const fence={id:row.id,state:-1,scheduleTrash:{version:2,permanent:true}};
+                        const fence=scheduleFence(row.id);
                         invariant(isScheduleFence(fence),'Invalid schedule fence');
                         return put('Schedule',fence);
                     }
@@ -555,7 +604,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 });
                 return rows.map(row=>{
                     if(purge){
-                        const fence={id:row.id,state:-1,focusTrash:{version:2,permanent:true}};
+                        const fence=focusFence(row.id);
                         invariant(isFocusFence(fence),'Invalid focus fence');
                         return put('Pomodoro',fence);
                     }
@@ -629,6 +678,14 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 needsDestination: review.needsDestination,
                 confirm: (fallback, acceptExcluded) => command({type:'confirmTrashRestore',ids,review,fallback,acceptExcluded}),
             });
+        },
+        async prepareEmptyTrash() {
+            const review=immutable(await data.themeStorageOperation(async guard=>{
+                const result=await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>emptyTrashReview(values,readPurgeLedger)));
+                guard();return result;
+            },{inspect:true,resourcePreparation:true}));
+            return Object.freeze({counts:review.counts,total:review.total,reason:review.reason,
+                ...(!review.reason?{confirm:()=>command({type:'confirmEmptyTrash',review})}:{})});
         },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,
         batch: commands => command({type:'batch',commands}),

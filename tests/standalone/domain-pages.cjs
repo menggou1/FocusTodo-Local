@@ -1,7 +1,7 @@
 const {installV3ExportProbe}=require('./v3-export-probe.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
-const {logicalSettings,seedSettingsFixture,waitLogicalSetting,readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,waitLogicalSetting,waitForestReady,readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
@@ -192,7 +192,7 @@ function snapshot(page){return page.evaluate(async()=>{
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});const server=createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'});await new Promise(r=>server.listen(0,'127.0.0.1',r));const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/';
  const engines=process.env.FOCUS_STANDALONE_ENGINES?.split(',').filter(Boolean)||['chromium','firefox','webkit'];
- async function run(browser,engine,name,fn,options={}){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const h=await contextFor(browser,origin,{locale:'en',...options});try{if(name.startsWith('forest daily check-in'))await h.context.addInitScript(()=>{if(!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))localStorage.setItem('FocusTodoStandalone.data.Sunlight','35994')});if(name.startsWith('forest daily'))await h.page.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await h.page.goto(url);await ready(h.page);await fn(h);assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);await assertNoLegacyRuntime(h.page,h.requests);results.push({engine,name,passed:true});console.log('PASS '+engine+': '+name)}catch(error){results.push({engine,name,passed:false,error:error.stack});console.error('FAIL '+engine+': '+name+'\n'+error.stack);await h.page.screenshot({path:path.join(evidence,'domain-failure-'+engine+'-'+results.length+'.png')}).catch(()=>{})}finally{await h.context.close()}}
+ async function run(browser,engine,name,fn,options={}){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const {fixedTime,...contextOptions}=options;const h=await contextFor(browser,origin,{locale:'en',...contextOptions});try{if(fixedTime)await h.page.clock.setFixedTime(new Date(fixedTime));if(name.startsWith('forest daily check-in'))await h.context.addInitScript(()=>{if(!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))localStorage.setItem('FocusTodoStandalone.data.Sunlight','35994')});if(name.startsWith('forest daily'))await h.page.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await h.page.goto(url);await ready(h.page);await fn(h);assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);await assertNoLegacyRuntime(h.page,h.requests);results.push({engine,name,passed:true});console.log('PASS '+engine+': '+name)}catch(error){results.push({engine,name,passed:false,error:error.stack});console.error('FAIL '+engine+': '+name+'\n'+error.stack);await h.page.screenshot({path:path.join(evidence,'domain-failure-'+engine+'-'+results.length+'.png')}).catch(()=>{})}finally{await h.context.close()}}
  try{for(const engine of engines){const browser=await launch(engine);versions[engine]=browser.version();try{
   await run(browser,engine,'calendar creates task/schedules atomically, edits, duplicates, resizes and switches day/week/month',async({page})=>{
    await page.clock.setFixedTime(new Date('2026-11-12T08:00:00+08:00'));
@@ -1213,7 +1213,14 @@ function snapshot(page){return page.evaluate(async()=>{
   },{locale:'zh-CN'});
   for(const [locale,colorScheme,width] of [['en','light',1280],['zh-CN','dark',375]])await run(browser,engine,'unified data management '+locale,async({page})=>{
    const zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
-   await page.waitForFunction(()=>!!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'));
+   await waitForestReady(page,'FocusTodoStandalone.data.');
+   let phase='open settings';
+   page.once('crash',()=>{
+    const memory=Object.fromEntries(['memory.events','memory.peak','memory.max'].flatMap(file=>{
+     try{return [[file,fs.readFileSync('/sys/fs/cgroup/'+file,'utf8').trim()]]}catch{return []}
+    }));
+    console.error('Data management renderer crash',JSON.stringify({engine,locale,phase,memory}));
+   });
    const settings=page.getByTestId('settings-page');
    const openData=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()};
    const importButton=settings.getByRole('button',{name:t('Import data','导入数据'),exact:true});
@@ -1225,15 +1232,29 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.screenshot({path:path.join(evidence,engine+'-data-management-'+locale+'.png')});
    assert(await settings.locator('.legacy-settings-content').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await settings.getByTestId('data-rescue-menu').click();
-   const rescue=page.getByRole('dialog',{name:t('Emergency data rescue','应急数据救援')});
+   const rescueTitle=t('Emergency data rescue','应急数据救援');
+   // Firefox's role-name lookup on this nested native dialog crashes the
+   // Playwright renderer. Check the labelled heading and click the real footer.
+   const rescue=page.locator('dialog[open].workspace-dialog').filter({has:page.locator('header h2').getByText(rescueTitle,{exact:true})});
+   phase='open emergency menu';
+   await rescue.waitFor();
+   assert.equal(await rescue.evaluate(dialog=>document.getElementById(dialog.getAttribute('aria-labelledby'))?.textContent),rescueTitle);
+   await rescue.evaluate(async dialog=>{
+    await document.fonts.ready;
+    await Promise.all(dialog.getAnimations().map(animation=>animation.finished));
+   });
    assert.deepEqual(await rescue.locator('.data-management-choices button').allTextContents(),[
     t('Emergency list export','应急导出清单'),t('Restore emergency list','恢复应急清单'),
     t('Emergency focus history export','应急导出专注历史'),t('Restore emergency focus history','恢复应急专注历史'),
     t('Restore emergency timer defaults','恢复应急基础计时设置'),t('Restore emergency timer behavior','恢复应急计时行为设置'),
     t('Restore emergency avatar','恢复应急头像'),t('Restore emergency appearance','恢复应急基础外观设置'),
    ]);
+   phase='capture emergency menu';
    await page.screenshot({path:path.join(evidence,engine+'-data-rescue-'+locale+'.png')});
-   await rescue.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();await rescue.waitFor({state:'detached'});
+   phase='cancel emergency menu';
+   const cancel=rescue.locator('footer button').getByText(t('Cancel','取消'),{exact:true});
+   await cancel.click();await rescue.waitFor({state:'detached'});
+   phase='backup export and import';
    await settings.getByTestId('data-export-menu').click();
    await page.screenshot({path:path.join(evidence,engine+'-data-export-menu-'+locale+'.png')});
    await page.keyboard.press('Escape');await page.getByRole('dialog',{name:t('Choose export format','选择导出格式')}).waitFor({state:'detached'});
@@ -1286,9 +1307,10 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.equal(fs.readFileSync(await safety.path()).subarray(0,8).toString(),'FTBACKUP');
     await page.locator('.legacy-task-delete button.primary').click();await dialog.waitFor({state:'detached'});
     assert.deepEqual((await store(page,'Task')).map(row=>row.id).sort(),taskIds);
+    await page.reload();await ready(page);await waitForestReady(page,'FocusTodoStandalone.data.');
+    assert.deepEqual((await store(page,'Task')).map(row=>row.id).sort(),taskIds);
    }
-   await page.reload();await ready(page);assert.deepEqual((await store(page,'Task')).map(row=>row.id).sort(),taskIds);
-  },{locale,colorScheme,viewport:{width,height:850}});
+  },{locale,colorScheme,viewport:{width,height:850},fixedTime:'2026-12-22T10:00:00+08:00'});
   for(const mode of ['light','dark'])await run(browser,engine,'readonly data check '+mode,async({page})=>{
    if(mode==='dark')await add(page,'Synthetic inspection task');
    await page.locator('[data-view=settings]').click();

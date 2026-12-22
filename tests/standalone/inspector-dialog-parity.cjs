@@ -55,8 +55,16 @@ async function check(locale,dark){
   await checkDetails(o,n,locale,dark);
   await o.locator('[class*=TaskItem-name-]').filter({hasText:'Inspector sample'}).click();await n.getByRole('button',{name:'Inspector sample',exact:true}).click();
   await o.locator('[class*=SubtaskItem-delete]').click();await n.getByLabel((zh?'删除子任务':'Delete subtask')+': Inspector child',{exact:true}).click();
-  const a=(await metrics(o,{root:'[class*=ConfirmDialog-root]'})).root,b=(await metrics(n,{root:'.legacy-task-delete'})).root;
-  for(const field of ['x','y','width','height'])assert(Math.abs(a[field]-b[field])<=1,field+': '+a[field]+'/'+b[field]);for(const field of ['font','background','borderRadius'])assert.equal(a[field],b[field]);
+  const oldDialog=await metrics(o,{root:'[class*=ConfirmDialog-root]',copy:'[class*=ConfirmDialog-detail] p'});
+  const newDialog=await metrics(n,{root:'.legacy-task-delete',copy:'.legacy-task-delete .legacy-delete-content p'});
+  const a=oldDialog.root,b=newDialog.root;
+  // The recovery copy can wrap differently across platform fonts. Its
+  // measured height is the only permitted difference in the centered shell.
+  const copyDelta=newDialog.copy.height-oldDialog.copy.height;
+  for(const field of ['x','width'])assert(Math.abs(a[field]-b[field])<=1,field+': '+a[field]+'/'+b[field]);
+  assert(Math.abs(a.height+copyDelta-b.height)<=1,`height excluding copy: ${a.height}/${b.height} (${copyDelta})`);
+  assert(Math.abs(a.y-copyDelta/2-b.y)<=1,`centered top accounting for copy: ${a.y}/${b.y} (${copyDelta})`);
+  for(const field of ['font','background','borderRadius'])assert.equal(a[field],b[field]);
   const content=n.locator('dialog.legacy-task-delete[open] .legacy-delete-content');
   assert.equal(await content.locator('.task-delete-legacy-warning').count(),0,'subtask confirmation uses the restorable path');
   assert.equal(await content.locator('strong').innerText(),await o.locator('[class*=ConfirmDialog-title]').innerText());

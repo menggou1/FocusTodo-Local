@@ -20,6 +20,10 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 新增受保护的回收站清空预览与确认。核对全部删除对象，旧条目、未支持关联、待领奖励、未知账本或超限会阻挡整批。合格的任务、子任务、日程和应急专注历史共用一次事务保留 ID 防护。Windows Chromium、Firefox、WebKit 实际验证旧条目阻挡、取消、明确确认、刷新及 V3 防护行校验。服务测试另覆盖新增旧条目后的确认失效、晚到的账本变化、整批回滚及 V3 恢复。 Empty Trash checks the entire bin, requires explicit confirmation, and commits eligible ID fences atomically.
+
+- 2026-12-22 · 保留并定位 CI 浏览器回归。schema 4 测试用例显式升级至 5 并保留旧标签拒绝写入断言。应急测试等待首轮签到与成就同步完成后再比对精确账本。Windows Firefox 差分探针复现 Playwright 对嵌套应急弹窗按角色和名称求值时内容进程崩溃。统一入口验证改用原生 `dialog[open]`、显式核对标题关联、实际点击取消，完整保留中英文菜单项与导入导出断言。子任务确认框按实际文案行高差校验两代窗口同宽、居中和外壳高度，避免平台字体换行被误判为布局偏移。 The browser tests now check the native labelled dialog and account for the deliberate copy change in parity geometry.
+
 - 2026-12-22 · 仅关联有效日程的普通未完成任务进入 v3 删除组，恢复任务和组内子任务，关联日程不动。Windows Chromium、Firefox、WebKit 通过任务详情移入、V3 导出、右键恢复，核对任务、子任务、日程及阳光账本。单测验证事务失败、错误关联拒绝、V3 恢复及永久删除门禁。 Tasks linked only to consistent schedules can be restored without changing the schedules.
 
 - 2026-12-22 · 独立子任务删除新增可恢复标记，已有专注记录和日程保留原关系。恢复校验父任务及链接并修正 `hasSubtask`，支持选中批量；没有关联、未完成且账本无待领的子任务可明确确认后永久删除，以最小终态防止旧编辑重新引用。Windows Chromium、Firefox、WebKit 跑通原界面删除、批量恢复、父项标记、永久删除取消与确认、V3 独立恢复后刷新；服务测试覆盖原父任务缺失、关联阻挡、账本变化、提交失败和旧写入保护。 Independently deleted subtasks can return to their original parents with linked history intact. Strictly eligible subtasks can be permanently removed with an ID fence.

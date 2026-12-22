@@ -104,6 +104,8 @@ Independently deleted subtasks appear under Deleted subtasks in Trash. Restore t
 
 An unfinished ordinary task linked only to schedules can move to Trash. Its schedules retain their original times and links while the task and its grouped subtasks are in Trash and after restoration. Permanent deletion remains unavailable while linked schedules exist.
 
+Choose Empty Trash to review all items before confirming permanent removal. Older deletions, unsupported links or lists, and pending or unverifiable rewards block the operation. Every item must pass the checks. A failed write rolls back the whole operation.
+
 ### Check local images
 
 Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.

@@ -235,6 +235,11 @@ export interface CoreServices {
                 reason:'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null}>[];
             children:number;overLimit:boolean;confirm?:()=>Promise<unknown>;
         }>>;
+        prepareEmptyTrash():Promise<Readonly<{
+            counts:Readonly<{tasks:number;subtasks:number;schedules:number;focus:number;lists:number}>;
+            total:number;reason:'empty'|'limit'|'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null;
+            confirm?:()=>Promise<number>;
+        }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
             entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
             destinations: readonly Entity[];

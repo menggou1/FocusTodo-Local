@@ -69,6 +69,63 @@ async function scheduledTask(browser,origin){
     assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
 }
 
+async function emptyTrash(browser,origin){
+    const page=await open(browser,origin);
+    const task={id:'empty-original-task',name:'Empty group',state:-1,objType:'TASK',projectId:'id-task-tasks',isFinished:false,
+        actualPomoNum:0,finishedDate:0,trash:{version:1,id:'empty-delete-group',deletedAt:clock,children:['empty-group-child']}};
+    const groupChild={id:'empty-group-child',name:'Group child',taskId:task.id,objType:'SUBTASK',state:-1,
+        isFinished:false,finishedDate:0,trashGroup:task.trash.id};
+    const parent={id:'kept-parent',name:'Keep parent',state:0,projectId:'id-task-tasks',isFinished:false};
+    const independent={id:'independent-child',name:'Independent child',taskId:parent.id,objType:'SUBTASK',state:-1,isFinished:false,finishedDate:0,
+        subtaskTrash:{version:1,deletedAt:clock,previousState:0}};
+    const schedule={id:'empty-schedule',objType:'SCHEDULE',state:-1,endDate:clock+3600000,interval:900,
+        scheduleTrash:{version:1,deletedAt:clock,previousState:0}};
+    const record={id:'empty-focus',objType:'POMODORO',state:-1,endDate:clock-3600000,interval:900,pomodoroInterval:1500,
+        emergencyHistory:true,focusTrash:{version:1,deletedAt:clock,previousState:0}};
+    const legacy={id:'unverified-empty-record',name:'Older record',state:-1,projectId:'id-task-tasks'};
+    await data(page,{Task:[task,parent,legacy],Subtask:[groupChild,independent],Schedule:[schedule],Pomodoro:[record]});
+    await page.reload();await page.getByTestId('app-shell').waitFor();
+    const ledger=await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState'));
+    await page.getByRole('button',{name:'Trash',exact:true}).click();
+    const button=page.getByRole('button',{name:'Empty Trash',exact:true}),dialog=page.getByRole('dialog',{name:'Empty Trash'});
+    const confirm=dialog.getByRole('button',{name:'Permanently empty Trash',exact:true});
+    const blocked=await data(page);
+    await button.click();await dialog.getByText(/Older records lack verified trash markers/).waitFor();
+    assert(await confirm.isDisabled());await page.screenshot({path:path.join(evidence,'empty-trash-blocked.png')});
+    await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await data(page),blocked);
+    await page.evaluate(id=>new Promise((resolve,reject)=>{
+        const q=indexedDB.open('PomodoroDB6',4);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
+            const db=q.result,tx=db.transaction('Task','readwrite');tx.objectStore('Task').delete(id);
+            tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
+        };
+    }),legacy.id);
+    await page.reload();await page.getByTestId('app-shell').waitFor();await page.getByRole('button',{name:'Trash',exact:true}).click();
+    const before=await data(page);
+    await button.click();await dialog.getByText(/All items in Trash will be permanently deleted/).waitFor();
+    await page.screenshot({path:path.join(evidence,'empty-trash-confirm.png')});
+    await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
+    assert.deepEqual(await data(page),before);
+    await button.click();await confirm.click();await dialog.waitFor({state:'detached'});
+    await page.getByText('5 items permanently deleted.',{exact:true}).waitFor();
+    const expected={Task:[{id:task.id,state:-1,trash:{version:2,permanent:true}},parent],
+        Subtask:[{id:groupChild.id,state:-1,taskId:task.id,trashGroup:{version:2,permanent:true}},
+            {id:independent.id,state:-1,taskId:parent.id,subtaskTrash:{version:2,permanent:true}}],
+        Schedule:[{id:schedule.id,state:-1,scheduleTrash:{version:2,permanent:true}}],
+        Pomodoro:[{id:record.id,state:-1,focusTrash:{version:2,permanent:true}}]};
+    assert.deepEqual(await data(page),expected);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
+    await page.reload();await page.getByTestId('app-shell').waitFor();await page.getByRole('button',{name:'Trash',exact:true}).click();
+    assert.equal(await page.getByTestId('trash-total').textContent(),'0');
+    await button.click();await dialog.getByText('Trash is empty.',{exact:false}).waitFor();assert(await confirm.isDisabled());
+    await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+    await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
+    const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
+    const archive=await readV3Download(file);
+    for(const [table,rows] of Object.entries(expected))assert.deepEqual(archive.indexedDB[table],rows);
+}
+
 async function main(){
     fs.mkdirSync(evidence,{recursive:true});const server=createAppServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port,browser=await launch(process.env.FOCUS_SUBTASK_TRASH_ENGINE||'chromium');
@@ -137,7 +194,8 @@ async function main(){
         await readV3Download(safety);await target.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
         await target.reload();await target.getByTestId('app-shell').waitFor();assert.deepEqual(await data(target),current);
         await scheduledTask(browser,origin);
-        console.log('PASS actual subtask delete and scheduled task recycling, original links, batch restore, parent flags, purge cancel/confirm, ID fence, untouched rewards, V3 and reload.');
+        await emptyTrash(browser,origin);
+        console.log('PASS actual subtask delete, scheduled task recycling, mixed Trash emptying, original links, blocked legacy records, cancel/confirm, ID fences, untouched rewards, V3 and reload.');
     }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
