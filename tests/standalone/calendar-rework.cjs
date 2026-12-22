@@ -230,7 +230,10 @@ for (const [locale, dark, compact] of [
             await confirm.getByRole('button',{name:t('删除','Delete'),exact:true}).click();
             await details.waitFor({state:'hidden'});
             await card(id).waitFor({state:'hidden'});
-            assert.deepEqual(await rows(page,store), original.map(row => row.id === id ? {...row,state:-1} : row));
+            const deleted = row => store === 'Schedule'
+                ? {...row,state:-1,scheduleTrash:{version:1,deletedAt:today,previousState:row.state}}
+                : {...row,state:-1};
+            assert.deepEqual(await rows(page,store), original.map(row => row.id === id ? deleted(row) : row));
             assert.deepEqual(await rows(page,other), related);
             assert.deepEqual(await rows(page,'Task'), originalTasks);
         }

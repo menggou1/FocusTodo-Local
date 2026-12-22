@@ -169,13 +169,14 @@ const cases=[
         await remove.click();
         await dialog.getByRole('button',{name:'Delete',exact:true}).click();
         await details.waitFor({state:'hidden'});
-        assert.deepEqual(await rows(page,'Schedule'),original.map(row=>row.id==='delete-detail'?{...row,state:-1}:row));
+        const deleted=row=>({...row,state:-1,scheduleTrash:{version:1,deletedAt:today,previousState:row.state}});
+        assert.deepEqual(await rows(page,'Schedule'),original.map(row=>row.id==='delete-detail'?deleted(row):row));
         await card('delete-context').click({button:'right'});
         await page.getByRole('menuitem',{name:'Delete',exact:true}).click();
         assert.equal(await dialog.locator('p').innerText(),message);
         await dialog.getByRole('button',{name:'Delete',exact:true}).click();
         await card('delete-context').waitFor({state:'hidden'});
-        assert.deepEqual(await rows(page,'Schedule'),original.map(row=>({...row,state:-1})));
+        assert.deepEqual(await rows(page,'Schedule'),original.map(deleted));
         assert.deepEqual(await rows(page,'Task'),tasks);
     }],
     ...['en','zh-CN'].flatMap(locale=>[false,true].map(dark=>[
