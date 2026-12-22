@@ -20,6 +20,10 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · V3 压缩及非压缩编码直接按字节复制 `atob` 解码结果，避免为每个字节建立迭代中间值。Windows Chromium 159.0.4402.72 在同一真实浏览器 Worker 上使用 16,683,180 字节图片资源，压缩和非压缩各交替跑前后各三次。非压缩编码中位数 1653 → 658 ms，最大渲染进程峰值工作集中位数 455.3 → 350.9 MiB；gzip 为 1899 → 536 ms、436.8 → 354.1 MiB。两模式各自前后文件 SHA-256 一致，解码原图一致。峰值取自 Windows 进程，测量范围是固定图片样本和编解码 Worker。正式 Chromium 近 32 MiB 条目与图片混合档的下载、取消、失败重试和恢复刷新也通过。 The image-heavy V3 codec benchmark measured a lower native renderer peak for both modes while reproducing identical backups.
+
+- 2026-12-22 · 同源隔离复验使用校验和核对的已发布 2.2.0 和 2.2.1。Windows Chromium、Firefox、WebKit 对每个旧版跑完 schema 3 保存 → 保持旧标签打开并由候选升级至 4 → 在旧设置控件尝试保存 → 旧版重新打开 → 候选保存。旧标签仍显示控件，但拒绝普通设置写入，重开被版本错误挡住。候选保留任务 ID、原字段和头像原字节，能继续保存计时设置。未校验更早客户端及不经应用保护的直接存储写入。 Published 2.2.0 and 2.2.1 each rejected stale preference writes and fresh startup on schema 4 in all three Windows test engines.
+
 - 2026-12-22 · 应急清单可一并恢复最多 200 条有效关联专注记录，沿用同一 1 MiB 上限。不改变 `root-list`、`folder-list`、`scheduled-list` 或独立专注历史文件。核对任务、子任务、日程及专注记录的原 ID、时间和关联，同一事务新增，故障整批回滚。单测恢复 200 条、报表 180,000 秒，复验重复和 201 条拒绝、损坏关联及中途写入失败，阳光账本保持一致。Windows Chromium 正式和隔离构建通过启动失败导出、预览、恢复刷新及 V3 往返。 Linked focus history travels with its list in a separate batch kind and retains the existing durable reward exclusion.
 
 - 2026-12-22 · 应急清单可携带任务及子任务关联的日程，最多 100 条并沿用 1 MiB 整批限制。同一条日程经两个索引命中时只导出一次，恢复保留原始 ID、关联和时间。Windows Chromium 正式及隔离构建实测启动失败 → 独立应急导出 → 正常资料库恢复 → 刷新 → V3 导出，全程核对精确记录，独立入口无全表读取或业务写入。单测覆盖缺失关联、重复、冲突及日程写入故障导致清单整批回滚。 Emergency list batches can preserve linked schedules through independent recovery and a full V3 export.

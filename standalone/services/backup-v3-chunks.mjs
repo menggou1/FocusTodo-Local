@@ -35,7 +35,12 @@ function base64(bytes) {
 function image(value) {
     const match=/^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(value);
     if(!match)fail('v3-content');
-    return {mime:match[1].toLowerCase(),bytes:Uint8Array.from(atob(match[2].replace(/\s/g,'')),char=>char.charCodeAt(0))};
+    // atob returns one byte per code unit. Copy directly instead of walking
+    // a string iterator and materializing its entries before writing bytes.
+    const binary=atob(match[2].replace(/\s/g,''));
+    const bytes=new Uint8Array(binary.length);
+    for(let offset=0;offset<binary.length;offset++)bytes[offset]=binary.charCodeAt(offset);
+    return {mime:match[1].toLowerCase(),bytes};
 }
 
 // Canonical values are stored in their binary type. Keep noncanonical legacy
