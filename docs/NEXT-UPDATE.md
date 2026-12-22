@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · 独立应急清单支持最多 50 个由本批任务引用的活动标签。新批次携带原标签 ID 和完整定义，保留文件夹、子任务、日程与专注关联。旧应急批次继续按原契约读取。目标只复用完全匹配的标签，检测悬空引用及中途写入错误时整批拒绝或回滚。实际启动失败入口验证只读下载、恢复、刷新和完整 V3 再恢复，阳光账本保持一致。 Tagged emergency lists preserve referenced tag IDs and definitions through startup rescue and a full V3 round trip.
+
 - 2026-12-23 · 在 Chromium 的 1.9.4 同源升级验收基础上，以相同不可变归档和合成样本补充 Windows Firefox、WebKit 实际启动、V3 下载和确认恢复。核对历史任务 ID、设置、阳光账本及刷新后状态。 Firefox and WebKit also passed the actual 1.9.4 to schema 4 path and V3 restore on Windows.
 
 - 2026-12-23 · 正式 Chromium 从四个实际下载的应急文件原子恢复 800 条专注记录、共 2,880,000 秒。核对原记录关联、奖励排除标记、阳光账本及 V3 恢复。缺引用、坏文件、重复、取消、跨标签身份变化及第二批写入失败均未留下部分记录，故障解除后重试成功。 Production Chromium restored 800 synthetic focus records from four actual rescue downloads and verified atomic retry, an unchanged ledger, and V3 round-trip.

@@ -1,16 +1,20 @@
 import { readLegacyJson } from './legacy-json-keys.mjs';
 import { sameValue, ServiceError } from './errors.mjs';
 import { normalizeEmergencyFocusRow } from './emergency-focus.mjs';
+import { taskTagIds } from '../domain/task-trash.mjs';
 
 const header = new Uint8Array([70,84,82,69,83,67,85,69,1]); // FTRESCUE, version 1
 const maxBytes = 1024 * 1024, maxTasks = 50, maxSubtasks = 100, maxSchedules = 100, maxHistory = 200;
+const maxTags = 50, maxDestinationTasks = 10000;
 const stores = ['Project','Task','Subtask','Pomodoro','Schedule','TimerSession'];
 const excluded = Object.freeze(['other-lists','folders-tags','finished-trash','focus-schedules-timers',
     'settings-images','forest-ledger','group-messages','device-sync']);
 const folderExcluded = Object.freeze(excluded.map(value=>value==='folders-tags'?'other-folders-tags':value));
-const exclusions = (folder,scheduled,history) => {
+const exclusions = (folder,scheduled,history,tagged=false) => {
     const links=history?'other-focus-other-schedules-timers':scheduled?'focus-other-schedules-timers':'focus-schedules-timers';
-    return (folder?folderExcluded:excluded).map(value=>value==='focus-schedules-timers'?links:value);
+    const list=(folder?folderExcluded:excluded).map(value=>value==='focus-schedules-timers'?links:value);
+    if(tagged)list[1]=folder?'other-folders-other-tags':'folders-other-tags';
+    return list;
 };
 const encoder = new TextEncoder();
 const fail = code => { throw new ServiceError(code, code); };
@@ -39,10 +43,12 @@ function projectRow(value,source,type=1000) {
         typeof p.color!=='string' || !/^[a-f0-9]{6}$/i.test(p.color) || !int(p.orderingRule,0,3) || !boolean(p.expanded)) fail('rescue-scope');
     return p;
 }
-function taskRow(value,projectId,source,withHistory=false) {
+function taskRow(value,projectId,source,withHistory=false,allowTags=false) {
     const t=row(value,taskFields,'TASK',source);
+    const tags=typeof t.tags==='string'&&t.tags.length<=maxTags*129?taskTagIds(t):null;
     if(t.projectId!==projectId || t.isFinished!==false || t.finishedDate!==0 || !int(t.actualPomoNum,0,withHistory?Number.MAX_SAFE_INTEGER:0) ||
-        t.tags!=='' || t.rCycle!==0 || t.rFirstDeadline!==0 || t.rUnit!=='' || t.rValue!=='' || t.rId!=='' ||
+        (!allowTags?t.tags!=='':!tags||tags.join(',')!==t.tags||tags.length>maxTags||!tags.every(id)||new Set(tags).size!==tags.length) ||
+        t.rCycle!==0 || t.rFirstDeadline!==0 || t.rUnit!=='' || t.rValue!=='' || t.rId!=='' ||
         t.rStartDate!==0 || t.rEndDate!==0 || t.reminderDate!==0 || t.reminders!=='' ||
         !date(t.deadline) || !int(t.priority,0,3) || !int(t.estimatePomoNum,0,1000) ||
         !int(t.pomodoroInterval,1,28800) || typeof t.remark!=='string' || t.remark.length>16000 ||
@@ -79,7 +85,8 @@ function historyRow(value,projectId,taskIds,childParents,source,created){
 }
 function validate(payload) {
     if(obj(payload)&&payload.kind==='focus-range')fail('rescue-format');
-    const history=payload?.kind==='history-list';
+    const tagged=payload?.kind==='tagged-list';
+    const history=payload?.kind==='history-list'||tagged;
     const scheduled=payload?.kind==='scheduled-list'||history;
     const withFolder=payload?.kind==='folder-list'||scheduled&&payload.folder!==null;
     const fields=['kind','part','parts','created','excluded','counts','project','tasks','subtasks'];
@@ -87,33 +94,43 @@ function validate(payload) {
     if(withFolder||scheduled)fields.push('folder');
     if(scheduled){fields.push('schedules');counts.push('schedules');}
     if(history){fields.push('history');counts.push('history');}
+    if(tagged){fields.push('tags');counts.push('tags');}
     if(!exact(payload,fields) ||
-        !['root-list','folder-list','scheduled-list','history-list'].includes(payload.kind) || payload.part!==1 || payload.parts!==1 ||
-        !sameValue(payload.excluded,exclusions(withFolder,scheduled,history)) ||
+        !['root-list','folder-list','scheduled-list','history-list','tagged-list'].includes(payload.kind) || payload.part!==1 || payload.parts!==1 ||
+        !sameValue(payload.excluded,exclusions(withFolder,scheduled&&(!tagged||payload.schedules?.length>0),
+            history&&(!tagged||payload.history?.length>0),tagged)) ||
         !exact(payload.counts,counts) || payload.counts.lists!==1 ||
         !Array.isArray(payload.tasks) || !Array.isArray(payload.subtasks) ||
         payload.counts.tasks!==payload.tasks.length || payload.counts.subtasks!==payload.subtasks.length ||
         scheduled&&(!Array.isArray(payload.schedules)||!history&&!payload.schedules.length||payload.counts.schedules!==payload.schedules.length)||
-        history&&(!Array.isArray(payload.history)||!payload.history.length||payload.counts.history!==payload.history.length))
+        history&&(!Array.isArray(payload.history)||!tagged&&!payload.history.length||payload.counts.history!==payload.history.length)||
+        tagged&&(!Array.isArray(payload.tags)||!payload.tags.length||payload.counts.tags!==payload.tags.length))
         fail('rescue-incomplete');
     if(!payload.tasks.length)fail('rescue-empty');
     if(payload.tasks.length>maxTasks || payload.subtasks.length>maxSubtasks || scheduled&&payload.schedules.length>maxSchedules||
-        history&&payload.history.length>maxHistory)fail('rescue-size');
+        history&&payload.history.length>maxHistory||tagged&&payload.tags.length>maxTags)fail('rescue-size');
     if(typeof payload.created!=='string' || !Number.isFinite(Date.parse(payload.created)) || new Date(payload.created).toISOString()!==payload.created)
         fail('rescue-format');
     const project=projectRow(payload.project,false);
     const folder=withFolder?projectRow(payload.folder,false,2000):null;
     if(project.parentId!==(folder?.id??''))fail('rescue-scope');
-    const tasks=payload.tasks.map(t=>taskRow(t,project.id,false,history)), taskIds=new Set(tasks.map(t=>t.id));
+    const tasks=payload.tasks.map(t=>taskRow(t,project.id,false,history&&payload.history.length>0,tagged)), taskIds=new Set(tasks.map(t=>t.id));
     const subtasks=payload.subtasks.map(s=>subtaskRow(s,taskIds,false));
     const childParents=new Map(subtasks.map(child=>[child.id,child.taskId]));
     const schedules=scheduled?payload.schedules.map(row=>scheduleRow(row,project.id,taskIds,childParents,false)):[];
     const historyRows=history?payload.history.map(row=>historyRow(row,project.id,taskIds,childParents,false,Date.parse(payload.created))):[];
     const ids=[project.id,...tasks.map(t=>t.id),...subtasks.map(s=>s.id),...schedules.map(s=>s.id),...historyRows.map(row=>row.id)];
     if(folder)ids.push(folder.id);
+    const tags=tagged?payload.tags.map(row=>projectRow(row,false,3000)):[];
+    if(tagged){
+        const references=new Set(tasks.flatMap(taskTagIds));
+        if(references.size!==tags.length||tags.some(tag=>!references.has(tag.id)))fail('rescue-links');
+        ids.push(...tags.map(tag=>tag.id));
+    }
     if(new Set(ids).size!==ids.length)
         fail('rescue-conflict');
-    return {...payload,project,tasks,subtasks,...(folder?{folder}:{}),...(scheduled?{schedules}:{}),...(history?{history:historyRows}:{})};
+    return {...payload,project,tasks,subtasks,...(folder?{folder}:{}),...(scheduled?{schedules}:{}),
+        ...(history?{history:historyRows}:{}),...(tagged?{tags}:{})};
 }
 
 // Advance only from IndexedDB request callbacks, so the transaction stays live
@@ -165,7 +182,8 @@ function* linkedRows(store,taskIds,childParents,limit,accept){
 function summary(payload) {
     return Object.freeze({name:payload.project.name,created:payload.created,lists:1,tasks:payload.tasks.length,
         subtasks:payload.subtasks.length,...(payload.folder?{folder:payload.folder.name}:{}),
-        ...(payload.schedules?{schedules:payload.schedules.length}:{}),...(payload.history?{focusRecords:payload.history.length}:{})});
+        ...(payload.schedules?{schedules:payload.schedules.length}:{}),...(payload.history?{focusRecords:payload.history.length}:{}),
+        ...(payload.tags?{tags:payload.tags.length}:{})});
 }
 export function createEmergencyListService({data,crypto,now}) {
     const supported=typeof crypto?.subtle?.digest==='function';
@@ -208,8 +226,17 @@ export function createEmergencyListService({data,crypto,now}) {
                     if(measured>maxBytes)fail('rescue-size');
                     rows.push(value);
                 }
-                yield* scan(tx.objectStore('Task').index('projectId'),projectId,maxTasks,value=>add(tasks,taskRow(value,projectId,true,true)));
+                yield* scan(tx.objectStore('Task').index('projectId'),projectId,maxTasks,value=>add(tasks,taskRow(value,projectId,true,true,true)));
                 if(!tasks.length)fail('rescue-empty');
+                const tagIds=new Set(tasks.flatMap(taskTagIds)),tags=[];
+                if(tagIds.size>maxTags)fail('rescue-size');
+                for(const tagId of tagIds){
+                    const tag=yield projects.get(tagId);
+                    if(!tag||tag.state!==0||tag.type!==3000)fail('rescue-links');
+                    if((yield projects.index('parentId').count(tagId))||
+                        (yield tx.objectStore('Task').index('projectId').count(tagId)))fail('rescue-links');
+                    add(tags,projectRow(tag,true,3000));
+                }
                 const taskIds=new Set(tasks.map(t=>t.id));
                 for(const task of tasks)yield* scan(tx.objectStore('Subtask').index('taskId'),task.id,maxSubtasks-subtasks.length,
                     value=>add(subtasks,subtaskRow(value,taskIds,true)));
@@ -220,12 +247,13 @@ export function createEmergencyListService({data,crypto,now}) {
                 yield* linkedRows(tx.objectStore('Pomodoro'),taskIds,childParents,maxHistory,row=>
                     add(history,historyRow(row,project.id,taskIds,childParents,true,created)));
                 yield* noTimer(tx,taskIds,childParents,history);
-                const withHistory=history.length>0,scheduled=withHistory||schedules.length>0;
-                return validate({kind:withHistory?'history-list':scheduled?'scheduled-list':folder?'folder-list':'root-list',
-                    part:1,parts:1,created:new Date(created).toISOString(),excluded:exclusions(!!folder,scheduled,withHistory),
-                    counts:{lists:1,tasks:tasks.length,subtasks:subtasks.length,...(scheduled?{schedules:schedules.length}:{}),
-                        ...(withHistory?{history:history.length}:{})},project,tasks,subtasks,
-                    ...(folder||scheduled?{folder}:{}),...(scheduled?{schedules}:{}),...(withHistory?{history}:{})});
+                const withHistory=history.length>0,scheduled=withHistory||schedules.length>0,tagged=tags.length>0;
+                return validate({kind:tagged?'tagged-list':withHistory?'history-list':scheduled?'scheduled-list':folder?'folder-list':'root-list',
+                    part:1,parts:1,created:new Date(created).toISOString(),excluded:exclusions(!!folder,scheduled,withHistory,tagged),
+                    counts:{lists:1,tasks:tasks.length,subtasks:subtasks.length,...(scheduled||tagged?{schedules:schedules.length}:{}),
+                        ...(withHistory||tagged?{history:history.length}:{}),...(tagged?{tags:tags.length}:{})},project,tasks,subtasks,
+                    ...(folder||scheduled||tagged?{folder}:{}),...(scheduled||tagged?{schedules}:{}),
+                    ...(withHistory||tagged?{history}:{}),...(tagged?{tags}:{})});
             },signal));
             signal?.throwIfAborted();
             const file=await encode(payload);signal?.throwIfAborted();
@@ -239,6 +267,17 @@ export function createEmergencyListService({data,crypto,now}) {
                 const records=[['Project',payload.project],...payload.tasks.map(row=>['Task',row]),...payload.subtasks.map(row=>['Subtask',row]),
                     ...(payload.schedules??[]).map(row=>['Schedule',row]),...(payload.history??[]).map(row=>['Pomodoro',row])];
                 const projects=tx.objectStore('Project');
+                const newTags=[];
+                for(const tag of payload.tags??[]){
+                    const existing=yield projects.get(tag.id);
+                    if(existing){
+                        if(!sameValue({...existing,sync:0},tag))fail('rescue-conflict');
+                    }else{
+                        if((yield projects.index('parentId').count(tag.id))||
+                            (yield tx.objectStore('Task').index('projectId').count(tag.id)))fail('rescue-conflict');
+                        newTags.push(tag);
+                    }
+                }
                 let addFolder=false;
                 if(payload.folder){
                     const current=yield projects.get(payload.folder.id);
@@ -255,15 +294,24 @@ export function createEmergencyListService({data,crypto,now}) {
                     const current=yield tx.objectStore(table).get(row.id);
                     if(current){exists++;if(sameValue(current,row))identical++;}
                 }
-                if(exists)fail(!addFolder&&identical===records.length?'rescue-duplicate':'rescue-conflict');
+                if(exists)fail(!addFolder&&!newTags.length&&identical===records.length?'rescue-duplicate':'rescue-conflict');
                 if((yield tx.objectStore('Project').index('parentId').count(payload.project.id)) ||
                     (yield tx.objectStore('Task').index('projectId').count(payload.project.id)))fail('rescue-conflict');
                 for(const t of payload.tasks)if(yield tx.objectStore('Subtask').index('taskId').count(t.id))fail('rescue-conflict');
                 const taskIds=payload.tasks.map(t=>t.id),childParents=new Map(payload.subtasks.map(s=>[s.id,s.taskId]));
                 yield* noLinks(tx,taskIds,[...childParents.keys()]);
                 yield* noTimer(tx,new Set(taskIds),childParents,payload.history??[]);
+                if(newTags.length){
+                    // Task tags have no IndexedDB index. Avoid silently attaching
+                    // existing dangling references to the newly imported tag IDs.
+                    const missing=new Set(newTags.map(tag=>tag.id));
+                    yield* scan(tx.objectStore('Task'),null,maxDestinationTasks,row=>{
+                        if(taskTagIds(row).some(id=>missing.has(id)))fail('rescue-conflict');
+                    });
+                }
                 // Only add, never put or clear. All rows commit together or abort.
                 if(addFolder)yield projects.add(payload.folder);
+                for(const tag of newTags)yield projects.add(tag);
                 for(const [table,row] of records)yield tx.objectStore(table).add(row);
                 return summary(payload);
             }))});

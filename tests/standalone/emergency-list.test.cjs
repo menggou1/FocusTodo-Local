@@ -99,6 +99,60 @@ test('source bounds, unrelated oversized data and aborted reads leave original d
     await assert.rejects(h.app.emergencyList.exportList(project.id),{code:'rescue-size'});
 });
 
+test('tagged list preserves only referenced tags and restores them atomically',async t=>{
+    const source=await createApplication(),destination=await createApplication();
+    t.after(source.dispose);t.after(destination.dispose);
+    const {project,task,child}=await fixture(source);
+    const tag=await source.app.business.command({type:'addProject',values:{name:'Rescue tag',type:3000}});
+    const other=await source.app.business.command({type:'addProject',values:{name:'Unrelated tag',type:3000}});
+    const tagged=await source.app.business.command({type:'updateTask',id:task.id,changes:{tags:tag.id}});
+    const before=await source.data.snapshotForInspection();
+    const {file,summary}=await source.app.emergencyList.exportList(project.id);
+    const payload=JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(9,-32));
+    assert.equal(payload.kind,'tagged-list');
+    assert.equal(summary.tags,1);
+    assert.deepEqual(payload.tags,[tag]);
+    assert.deepEqual(payload.tasks,[tagged]);
+    assert(!JSON.stringify(payload).includes(other.id));
+    assert.deepEqual(await source.data.snapshotForInspection(),before);
+    for(const tamper of [p=>p.tasks[0].tags='absent',p=>p.tags[0].type=1000,p=>{p.tags.push(other);p.counts.tags++}]){
+        await assert.rejects(destination.app.emergencyList.prepare(await mutate(file,tamper)), error=>
+            ['rescue-scope','rescue-links'].includes(error.code));
+    }
+
+    const dangling={...task,id:'existing-destination',projectId:'id-task-tasks',tags:tag.id};
+    await seed(destination.data,'Task',[dangling]);
+    const pending=await destination.app.emergencyList.prepare(file);
+    const original=await destination.data.snapshotForInspection();
+    await assert.rejects(pending.restore(),{code:'rescue-conflict'});
+    assert.deepEqual(await destination.data.snapshotForInspection(),original);
+    await seed(destination.data,'Task',[{...dangling,tags:''}]);
+    const clean=await destination.data.snapshotForInspection();
+    const nativeAdd=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(row,...rest){
+        if(this.name==='Subtask'&&row.id===child.id)throw Error('Synthetic tagged batch write failure');
+        return nativeAdd.call(this,row,...rest);
+    };
+    try{await assert.rejects(pending.restore(),/tagged batch write failure/)}
+    finally{IDBObjectStore.prototype.add=nativeAdd;}
+    assert.deepEqual(await destination.data.snapshotForInspection(),clean);
+
+    await seed(destination.data,'Project',[{...tag,name:'Different identity'}]);
+    const conflicting=await destination.data.snapshotForInspection();
+    await assert.rejects(pending.restore(),{code:'rescue-conflict'});
+    assert.deepEqual(await destination.data.snapshotForInspection(),conflicting);
+    await seed(destination.data,'Project',[tag]);
+    await pending.restore();
+    const after=await destination.data.snapshotForInspection();
+    assert.deepEqual(after.localStorage,clean.localStorage);
+    assert.deepEqual(after.indexedDB.Project.filter(row=>row.id===tag.id),[tag]);
+    assert.deepEqual(after.indexedDB.Task.find(row=>row.id===task.id),tagged);
+    await assert.rejects(pending.restore(),{code:'rescue-duplicate'});
+
+    await source.app.business.command({type:'updateTask',id:task.id,changes:{tags:'missing'}});
+    await assert.rejects(source.app.emergencyList.exportList(project.id),{code:'rescue-links'});
+});
+
 test('folder batches preserve the parent and exclude sibling lists, with exact-match reuse and atomic rollback',async t=>{
     const source=await createApplication(),target=await createApplication(),conflict=await createApplication();
     t.after(source.dispose);t.after(target.dispose);t.after(conflict.dispose);
