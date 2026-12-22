@@ -164,7 +164,7 @@ async function main() {
                                 assert(!requests.some(request => !new URL(request).pathname.startsWith(basePath)), 'Relative resources remain within the mounted project path');
                                 const databases = await page.evaluate(() => indexedDB.databases());
                                 assert.deepEqual(databases.map(database => [database.name, database.version]).sort(), [
-                                    ['FocusTodoStandalone.PomodoroDB6', 3], ['FocusTodoStandalone.PomodoroDB6-maintenance-lock', 1]
+                                    ['FocusTodoStandalone.PomodoroDB6', 4], ['FocusTodoStandalone.PomodoroDB6-maintenance-lock', 1]
                                 ], 'Core services open only their isolated schema and ownership databases');
                                 assert.equal(await page.evaluate(() => Object.keys(localStorage).some(key => !key.startsWith('FocusTodoStandalone.'))), false);
                                 await page.screenshot({ path: path.join(evidence, `standalone-${engine}-${locale}-${basePath === '/' ? 'root' : 'subpath'}.png`) });
