@@ -5,6 +5,7 @@ import { createSnapshotReporter, reportBuckets, reminderState, visibleRecord, ca
 import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
 import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
+import {isRecycledSchedule,isScheduleFence,scheduleRestoreAvailable,schedulePurgeAvailable} from '../domain/schedule-trash.mjs';
 
 const tables = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro', 'TimerSession'];
 const names = ['projects', 'tasks', 'subtasks', 'schedules', 'records', 'sessions'];
@@ -211,7 +212,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
-        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch'].includes(request.type)?data.writePermanentTrash:data.write;
+        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules'].includes(request.type)?data.writePermanentTrash:data.write;
         const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
@@ -449,6 +450,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 return update('Subtask', row, changes);
             }
             case 'addSchedule': {
+                invariant(!Object.hasOwn(input.values||{},'scheduleTrash'),'Reserved schedule trash marker');
                 const row = { id: randomUUID(), objType: 'SCHEDULE', creationDate: now(), state: 0, isAllDay: false, subtaskId: '', taskId: '', sync: 0, ...input.values };
                 invariant(Number.isFinite(row.endDate) && row.interval >= 60 && row.interval <= 28800, 'Invalid schedule');
                 assertOutsideTrash(row);
@@ -456,10 +458,35 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             }
             case 'updateSchedule': case 'removeSchedule': {
                 const row = find('schedules', input.id); check(row);
-                const next = { ...row, ...(input.type === 'removeSchedule' ? { state: -1 } : input.changes) };
+                invariant(!Object.hasOwn(row,'scheduleTrash')&&!Object.hasOwn(input.changes||{},'scheduleTrash'),'Reserved schedule trash marker');
+                const deleting=input.type==='removeSchedule';
+                const next = { ...row, ...(deleting ? { state: -1 } : input.changes) };
                 invariant(Number.isFinite(next.endDate) && next.interval >= 60 && next.interval <= 28800, 'Invalid schedule');
+                if(deleting&&[0,1].includes(row.state)){
+                    next.scheduleTrash={version:1,deletedAt:now(),previousState:row.state};
+                    invariant(isRecycledSchedule(next),'Invalid schedule trash marker');
+                }
                 if(input.type==='updateSchedule')assertOutsideTrash(next);
                 return update('Schedule', row, next);
+            }
+            case 'restoreSchedules': case 'purgeSchedules': {
+                const purge=input.type==='purgeSchedules',selection=input.rows;
+                invariant(Array.isArray(selection)&&selection.length>0&&new Set(selection.map(row=>row.id)).size===selection.length,'Invalid schedule selection','conflict');
+                const rows=selection.map(expected=>{
+                    const row=values.schedules.find(item=>item.id===expected.id);
+                    invariant(isRecycledSchedule(row)&&sameValue(row,expected),'Schedule trash changed','conflict');
+                    invariant(purge?schedulePurgeAvailable(row):scheduleRestoreAvailable(row,values),'Schedule trash operation unavailable','trash-unavailable');
+                    return row;
+                });
+                return rows.map(row=>{
+                    if(purge){
+                        const fence={id:row.id,state:-1,scheduleTrash:{version:2,permanent:true}};
+                        invariant(isScheduleFence(fence),'Invalid schedule fence');
+                        return put('Schedule',fence);
+                    }
+                    const {scheduleTrash,...restored}=row;
+                    return update('Schedule',restored,{state:scheduleTrash.previousState});
+                });
             }
             case 'addRecord': case 'updateRecord': case 'removeRecord': {
                 invariant(!Object.hasOwn(input.values||{},'emergencyHistory')&&!Object.hasOwn(input.changes||{},'emergencyHistory'),

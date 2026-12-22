@@ -1,4 +1,5 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
+import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { sameLegacyValue } from './legacy-json-keys.mjs';
@@ -280,6 +281,8 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         return true;
     });
     clean('Schedule', row => {
+        if(isScheduleFence(row))return true;
+        if(Object.hasOwn(row,'scheduleTrash')&&!isRecycledSchedule(row))return false;
         if (!timestamp(row.endDate) || row.endDate <= 0 || !scheduledDuration(row.interval) || !timestamp(Math.trunc(row.endDate - row.interval * 1000))) return false;
         linkHistory(row);
         return true;

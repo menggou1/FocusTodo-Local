@@ -98,6 +98,8 @@ The startup rescue screen also offers “Emergency avatar export”. The batch p
 
 An emergency list batch can include one eligible custom list and its parent folder. Restore creates a missing parent folder or reuses an existing folder that matches the backup. The preview shows the scope of the batch, including the selected list and supported tasks and subtasks.
 
+Newly deleted ordinary schedules appear under Deleted schedules in Trash. Select one or several to restore their original times and links. Restore unavailable linked objects first. Permanent deletion requires confirmation and retains an ID fence. Schedules do not expire automatically.
+
 ### Check local images
 
 Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.

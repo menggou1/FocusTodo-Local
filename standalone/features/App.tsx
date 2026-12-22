@@ -1,5 +1,7 @@
 import { TrashDeletionInspection } from './workspace/TrashDeletionInspection';
 import { TrashBatchDeletionDialog } from './workspace/TrashBatchDeletionDialog';
+import { ScheduleTrash } from './workspace/ScheduleTrash';
+import {isRecycledSchedule} from '../domain/schedule-trash.mjs';
 import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
 import { TrashBatchRestoreDialog } from './workspace/TrashBatchRestoreDialog';
@@ -199,6 +201,8 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const active = searchResults ?? (project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id))) : project && isTasks
     ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
   const trashRows = trashView ? [...active] : [];
+  const allDeletedSchedules=snapshot.schedules.filter(isRecycledSchedule).length;
+  const deletedScheduleCount=trashView?allDeletedSchedules:0;
   const selectedTrashRows=trashSelection?trashRows.filter(task=>trashSelection.has(task.id)):[];
   const toggleTrashSelection=(id:string)=>setTrashSelection(previous=>{
     const selection=new Set(previous);
@@ -226,7 +230,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const actualPomodoros = (task: Entity) => actualPomodorosByTask.get(task.id) ?? 0;
   const remaining=(task:Entity)=>Math.max(0,number(task.estimatePomoNum)-actualPomodoros(task))*(number(task.pomodoroInterval)||preferences.workInterval);
   const navTasks=(row:Entity):readonly Entity[]=>row.type===3000?services.business.getSnapshot().tasks.filter(task=>task.state===0&&!task.isFinished&&String(task.tags||'').split(',').includes(row.id)):services.business.tasksInView({id:row.id,type:number(row.type)});
-  const sidebarSummary=(row:Entity)=>{const tasks=navTasks(row);return {count:tasks.length,minutes:Math.round(tasks.reduce((total,task)=>total+remaining(task),0)/60)}};
+  const sidebarSummary=(row:Entity)=>{const tasks=navTasks(row);return {count:tasks.length+(row.type===trashProjectType?allDeletedSchedules:0),minutes:Math.round(tasks.reduce((total,task)=>total+remaining(task),0)/60)}};
   const estimatedSeconds = searching ? 0 : active.filter(row => !row.isFinished).reduce((total, row) => total + remaining(row), 0);
   let spentSeconds = 0;
   if ([4000, 4007].includes(number(project?.type))) {
@@ -574,7 +578,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
             </>}
           </div>}</div>
           {!searching && !completedView && <div className="workspace-summary" data-trash-summary={trashView||undefined}>
-            {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length}</span>} label={text.trashTotal}/> : <>
+            {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length+deletedScheduleCount}</span>} label={deletedScheduleCount?(services.language.locale.startsWith('zh')?'回收站项目':'Items in Trash'):text.trashTotal}/> : <>
               <TaskSummaryItem value={duration(estimatedSeconds)} label={text.estimatedTime}/>
               <TaskSummaryItem value={<span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span>} label={services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}/>
               {!summaryPresetOnly&&<>
@@ -642,7 +646,8 @@ function Workspace({storageReady}:{storageReady:boolean}) {
               {blockedGroup && blockedGroup === sortGroup && <div className="workspace-sort-hint" role="status">{text.sidebarTaskMove}</div>}
             </section>;
           })}
-          {!completedView&&!visibleActive.length&&!finished.length&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
+          {trashView&&<ScheduleTrash snapshot={snapshot}/>}
+          {!completedView&&!visibleActive.length&&!finished.length&&!deletedScheduleCount&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
           {completedSection && <div className="workspace-completed-section"><button className="workspace-completed-toggle" data-task-motion-id="completed-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted(value => !value)}>{showCompleted ? text.hideCompleted : text.showCompleted}</button>
             {completedTaskGroups(finished,services.language.locale).map(group=><section className="workspace-task-group" key={group.id}><h2 data-task-motion-id={'completed-heading:'+group.id}>{group.title}</h2><ul className="workspace-tasks" aria-label={text.completed+': '+group.title}>{group.rows.map(task=>taskRow(task,group.rows,'completed'))}</ul></section>)}</div>}
           {(completedView||project?.id==='id-deadline-today')&&<History active={completedView} openTask={openHistoryTask}/>}

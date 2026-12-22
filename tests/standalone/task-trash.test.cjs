@@ -481,6 +481,48 @@ test('late reward changes from outside the maintenance lock abort all permanent 
     assert.equal((await h.app.business.preparePermanentDeletion(task.id)).reason,'pending-rewards');
 });
 
+test('schedule recycle groups retain time, block missing parents, and preserve permanent fences in V3',async t=>{
+    let rejectCommit=false;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){
+        if(rejectCommit&&phase==='business-commit')transaction.abort();
+    }}}),target=await openProtected();
+    t.after(h.dispose);t.after(target.dispose);
+    const {app,data}=h,task=await add(app);
+    const schedule=await app.business.command({type:'addSchedule',values:{taskId:task.id,endDate:h.clock.value+3600000,interval:1500}});
+    const second=await app.business.command({type:'addSchedule',values:{name:'Independent calendar item',endDate:h.clock.value+7200000,interval:900}});
+    await app.business.command({type:'removeSchedule',id:schedule.id});
+    await app.business.command({type:'removeSchedule',id:second.id});
+    const trashed=await rows(data,'Schedule');
+    assert(trashed.every(row=>row.scheduleTrash.version===1&&row.state===-1));
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Schedule'),trashed);
+    const ledger=h.storage.getItem('FocusTodo.forestState');
+    await seed(data,'Task',[{...task,state:-1}]);
+    await assert.rejects(app.business.command({type:'restoreSchedules',rows:trashed}),{code:'trash-unavailable'});
+    assert.deepEqual(await rows(data,'Schedule'),trashed);
+    await seed(data,'Task',[task]);
+    rejectCommit=true;
+    await assert.rejects(app.business.command({type:'restoreSchedules',rows:trashed}));
+    rejectCommit=false;
+    assert.deepEqual(await rows(data,'Schedule'),trashed);
+    await app.business.command({type:'restoreSchedules',rows:trashed});
+    assert.deepEqual(await rows(data,'Schedule'),[schedule,second].sort((a,b)=>a.id.localeCompare(b.id)));
+    for(const row of trashed)await app.business.command({type:'removeSchedule',id:row.id});
+    const again=await rows(data,'Schedule');
+    rejectCommit=true;
+    await assert.rejects(app.business.command({type:'purgeSchedules',rows:again}));
+    rejectCommit=false;
+    assert.deepEqual(await rows(data,'Schedule'),again);
+    await app.business.command({type:'purgeSchedules',rows:again});
+    const fences=again.map(row=>({id:row.id,state:-1,scheduleTrash:{version:2,permanent:true}}));
+    assert.deepEqual(await rows(data,'Schedule'),fences);
+    await assert.rejects(data.putSchedule(schedule),{code:'conflict'});
+    await assert.rejects(app.business.command({type:'restoreSchedules',rows:again}),{code:'conflict'});
+    assert.equal(h.storage.getItem('FocusTodo.forestState'),ledger);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Schedule'),fences);
+});
+
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
     const h=await openProtected();t.after(h.dispose);const {app,data}=h;
     const ids=[];

@@ -78,7 +78,7 @@ function portableRows(source, table, summary) {
         // records, counted in the existing lossy summary, instead of stripping it.
         if(table==='Pomodoro'&&row?.emergencyHistory===true){summary.omitted[table]++;continue}
         // The lossy 2.2.1 target cannot express a permanent ID fence.
-        if(table==='Task'&&row?.trash?.version===2||table==='Subtask'&&row?.trashGroup?.version===2){summary.omitted[table]++;continue}
+        if(table==='Task'&&row?.trash?.version===2||table==='Subtask'&&row?.trashGroup?.version===2||table==='Schedule'&&row?.scheduleTrash?.version===2){summary.omitted[table]++;continue}
         const valid = record(row) && text(row.id) && row.id.trim() && counts.get(row.id) === 1 && state(row.state) &&
             (table !== 'Project' || projectTypes.has(row.type)) &&
             (!['Task', 'Subtask'].includes(table) || row.isFinished === undefined || flag(row.isFinished)) &&

@@ -2,6 +2,7 @@ import { chunkEncoding, encodeChunked, decodeChunked } from './backup-v3-chunks.
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { avatarSourceType } from './avatar-source.mjs';
 import { readLegacyJson } from './legacy-json-keys.mjs';
+import {isScheduleFence} from '../domain/schedule-trash.mjs';
 
 // Envelope: F T B A C K U P, version 3, encoding 2, UTF-8 JSON, SHA-256
 // of the preceding bytes. Encoding 1 was an unreleased prototype.
@@ -144,9 +145,9 @@ function inspectContent(payload, validate) {
         (row.taskId && row.subtaskId && subtasks.has(row.subtaskId) && subtasks.get(row.subtaskId).taskId !== row.taskId);
     // Historical focus rows may still refer to a deleted task. Conflicting
     // extant parent links and invalid schedule bounds are not recoverable V3.
-    if (indexedDB.Pomodoro.some(invalidLink) || indexedDB.Schedule.some(row => invalidLink(row) ||
+    if (indexedDB.Pomodoro.some(invalidLink) || indexedDB.Schedule.some(row => !isScheduleFence(row)&&(invalidLink(row) ||
         !date(row.endDate) || !Number.isFinite(row.interval) || row.interval <= 0 ||
-        Math.abs(row.endDate - row.interval * 1000) > 8.64e15) ||
+        Math.abs(row.endDate - row.interval * 1000) > 8.64e15)) ||
         indexedDB.TimerSession.some(row => invalidLink(row) || (row.taskId && !tasks.has(row.taskId)) ||
             (row.subtaskId && (!row.taskId || !subtasks.has(row.subtaskId))))) fail('v3-content');
 

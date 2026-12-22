@@ -922,7 +922,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 // Compare inside the same write transaction as the update. A
                 // stale drag/delete must not undo another tab's committed edit.
                 const changed = expected && (!current || ['endDate', 'interval', 'state', 'taskId', 'subtaskId', 'projectId', 'isAllDay'].some(key => current[key] !== expected[key]));
-                if (changed || current && current.state === -1 && record.state !== -1) {
+                if (changed || Object.hasOwn(record,'scheduleTrash') || current && (Object.hasOwn(current,'scheduleTrash') || current.state === -1 && record.state !== -1)) {
                     fail(new ServiceError('conflict', translate('数据已在另一个标签页更新，请刷新本页。'))); return;
                 }
                 writeOutsideTrash(tx,record,()=>{store.put(record);done(record)},fail);

@@ -101,6 +101,7 @@ export interface BusinessSnapshot {
     schedules: readonly Readonly<Entity>[]; records: readonly Readonly<Entity>[]; sessions: readonly Readonly<TimerSession>[];
 }
 export type BusinessCommand =
+    | { type: 'restoreSchedules' | 'purgeSchedules'; rows: readonly Entity[] }
     | { type: 'addProject' | 'addSubtask' | 'addSchedule' | 'addRecord'; values: CompatibleRecord }
     | { type: 'addTask'; values: CompatibleRecord; folderId?: string }
     | { type: 'updateTask' | 'updateSubtask' | 'updateSchedule' | 'updateRecord'; id: string; changes: CompatibleRecord; expected?: CompatibleRecord }
