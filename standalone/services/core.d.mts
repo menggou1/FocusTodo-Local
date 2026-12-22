@@ -59,7 +59,7 @@ export type EmergencySettingsSummary={created:string;values:Partial<Record<Emerg
 export type EmergencySettingsExport={supported:boolean;exportSettings(signal?:AbortSignal):Promise<{file:Blob;summary:EmergencySettingsSummary}>};
 export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
 export type EmergencyFocusSelectionSummary = {batches:readonly EmergencyFocusSummary[];records:number;deleted:number};
-export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number; folder?:string; schedules?:number};
+export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number; folder?:string; schedules?:number; focusRecords?:number};
 export type V3ExportPhase = 'snapshot'|'encoding'|'validating'|'checksumming';
 export type V3InspectionPhase = 'reading'|'checksumming'|'validating';
 export interface V3Inspection { readonly summary: V3BackupSummary; take(): Promise<BackupSnapshot>; discard(): void }

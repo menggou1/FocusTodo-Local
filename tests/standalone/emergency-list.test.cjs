@@ -181,3 +181,46 @@ test('scheduled-list batches preserve task and subtask links and roll back the f
     await seed(source.data,'Schedule',[{...schedule,state:-1}]);
     await assert.rejects(source.app.emergencyList.exportList(project.id),{code:'rescue-links'});
 });
+
+test('history-list batches carry 200 linked focus records, remain reward-excluded, and reject a corrupt or failed batch atomically',async t=>{
+    const source=await createApplication(),target=await createApplication();
+    t.after(source.dispose);t.after(target.dispose);
+    const {project,task,child}=await fixture(source);
+    const schedule=await source.app.business.command({type:'addSchedule',values:{taskId:task.id,subtaskId:child.id,
+        projectId:project.id,endDate:source.clock.value+1800000,interval:900}});
+    const history=Array.from({length:200},(_,i)=>{
+        const endDate=source.clock.value-(i+1)*3600000;
+        return {id:'linked-focus-'+String(i).padStart(3,'0'),objType:'POMODORO',state:0,taskId:task.id,subtaskId:child.id,
+            projectId:project.id,endDate,creationDate:endDate-900000,interval:900,pomodoroInterval:1500,isManual:true,sync:0};
+    });
+    await seed(source.data,'Pomodoro',history);
+    const before=await source.data.snapshotForInspection();
+    const {file,summary}=await source.app.emergencyList.exportList(project.id);
+    assert.equal(summary.focusRecords,200);assert.equal(summary.schedules,1);
+    assert.deepEqual(await source.data.snapshotForInspection(),before);
+    const expected=history.map(row=>({...row,emergencyHistory:true}));
+    const payload=JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(9,-32));
+    assert.equal(payload.kind,'history-list');assert.deepEqual(payload.history,expected);
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>p.history[0].subtaskId='missing')),{code:'rescue-links'});
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>delete p.history[0].emergencyHistory)),{code:'rescue-links'});
+    await target.app.forest.dailyLaunch();
+    const initial=await target.data.snapshotForInspection(),preview=await target.app.emergencyList.prepare(file);
+    const add=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(row,...args){
+        if(this.name==='Pomodoro'&&row.id===history[100].id)throw new Error('Synthetic linked focus write failure');
+        return add.call(this,row,...args);
+    };
+    try{await assert.rejects(preview.restore(),/linked focus write failure/)}
+    finally{IDBObjectStore.prototype.add=add;}
+    assert.deepEqual(await target.data.snapshotForInspection(),initial);
+    await preview.restore();await target.app.business.refresh();
+    await target.app.forest.rewards();
+    const restored=await target.data.snapshotForInspection();
+    assert.deepEqual(restored.indexedDB.Pomodoro,expected);
+    assert.deepEqual(restored.indexedDB.Schedule,[schedule]);
+    assert.deepEqual(restored.localStorage,initial.localStorage);
+    assert.equal(target.app.business.report(history.at(-1).creationDate-1,source.clock.value).time,180000);
+    await assert.rejects(preview.restore(),{code:'rescue-duplicate'});
+    await seed(source.data,'Pomodoro',[{...history[0],id:'over-the-history-limit'}]);
+    await assert.rejects(source.app.emergencyList.exportList(project.id),{code:'rescue-size'});
+});

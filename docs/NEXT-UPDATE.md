@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 应急清单可一并恢复最多 200 条有效关联专注记录，沿用同一 1 MiB 上限。不改变 `root-list`、`folder-list`、`scheduled-list` 或独立专注历史文件。核对任务、子任务、日程及专注记录的原 ID、时间和关联，同一事务新增，故障整批回滚。单测恢复 200 条、报表 180,000 秒，复验重复和 201 条拒绝、损坏关联及中途写入失败，阳光账本保持一致。Windows Chromium 正式和隔离构建通过启动失败导出、预览、恢复刷新及 V3 往返。 Linked focus history travels with its list in a separate batch kind and retains the existing durable reward exclusion.
+
 - 2026-12-22 · 应急清单可携带任务及子任务关联的日程，最多 100 条并沿用 1 MiB 整批限制。同一条日程经两个索引命中时只导出一次，恢复保留原始 ID、关联和时间。Windows Chromium 正式及隔离构建实测启动失败 → 独立应急导出 → 正常资料库恢复 → 刷新 → V3 导出，全程核对精确记录，独立入口无全表读取或业务写入。单测覆盖缺失关联、重复、冲突及日程写入故障导致清单整批回滚。 Emergency list batches can preserve linked schedules through independent recovery and a full V3 export.
 
 - 2026-12-22 · 独立删除的专注记录保留正文和回收标记。已标记不重复结算阳光及专注成就的历史记录支持选中恢复和永久删除，保留原时间与关联、防止旧编辑写回终态；其它记录继续保留，待权威账本及奖励语义迁移。Windows 正式 Chromium、Firefox、WebKit 实际日程入口删除、选中恢复、正常记录阻挡、永久删除取消及确认、V3 下载和独立恢复后刷新通过；单测覆盖原关联缺失、整批回滚、重复恢复、旧编辑和账本一致性。正式构建及 standalone 200 项单测通过。 Focus trash preserves original records and supports verified, previously reward-excluded history; ordinary reward-bearing records remain gated. Full Trash coverage remains tracked in BACKLOG.

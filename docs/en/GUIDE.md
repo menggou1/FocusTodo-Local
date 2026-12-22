@@ -96,7 +96,7 @@ If the workspace fails to start, use “Read-only emergency export” on the sta
 
 The startup rescue screen also offers “Emergency avatar export”. The batch preserves a verifiable avatar and any embedded original, including when unrelated wallpaper data is damaged. Choose “Restore emergency avatar” in a separate working library to preview and confirm restoration.
 
-An emergency list batch can include one eligible custom list, its parent folder, tasks and subtasks, and up to 100 valid schedules linked to those tasks or subtasks. The preview shows the schedule count. Restore creates a missing parent folder or reuses an exact match. It verifies original IDs and parent links, then adds the entire batch atomically. A conflict or write failure prevents any part of the batch from being added.
+An emergency list batch can include one eligible custom list, its parent folder, tasks and subtasks, up to 100 linked schedules and up to 200 linked focus records within 1 MiB. Restore creates a missing parent folder or reuses an exact match. It verifies original IDs and parent links, then adds the entire batch atomically. A conflict or write failure prevents any part of the batch from being added. Restored focus records retain their times and durations and count in reports, with the same sunlight and focus achievement exclusion as other rescued history.
 
 Newly deleted ordinary schedules appear under Deleted schedules in Trash. Select one or several to restore their original times and links. Restore unavailable linked objects first. Permanent deletion requires confirmation and retains an ID fence. Schedules do not expire automatically.
 

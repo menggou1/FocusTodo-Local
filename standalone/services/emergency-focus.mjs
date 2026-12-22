@@ -16,7 +16,7 @@ const duration=value=>Number.isFinite(value)&&value>0&&value<=28800;
 const validText=value=>typeof value==='string'&&value.length<=1000;
 const baseFields=['id','objType','state','creationDate','endDate','interval','pomodoroInterval','taskId','subtaskId','isManual','sync'];
 const optionalFields=['sessionId','blockId','emergencyHistory'];
-function normalizedRow(value,source,range,created){
+export function normalizeEmergencyFocusRow(value,source,range,created){
     if(!obj(value)||!baseFields.every(key=>Object.hasOwn(value,key))||Object.keys(value).some(key=>![...baseFields,...optionalFields].includes(key))||
         !safeId(value.id)||value.objType!=='POMODORO'||value.state!==0||!timestamp(value.creationDate)||value.creationDate>created||
         !timestamp(value.endDate)||value.endDate<range.start||value.endDate>=range.end||value.endDate>created||
@@ -92,7 +92,7 @@ function validate(payload){
     if(payload.records.length+payload.counts.deleted>maxRows)fail('rescue-size');
     if(typeof payload.created!=='string'||!timestamp(Date.parse(payload.created))||new Date(payload.created).toISOString()!==payload.created)fail('rescue-format');
     const range=validateRange(payload.range);
-    const records=payload.records.map(row=>normalizedRow(row,false,range,Date.parse(payload.created)));
+    const records=payload.records.map(row=>normalizeEmergencyFocusRow(row,false,range,Date.parse(payload.created)));
     if(new Set(records.map(row=>row.id)).size!==records.length)fail('rescue-conflict');
     if(!exact(payload.references,['tasks','subtasks']))fail('rescue-reference');
     for(const [name,fields,link] of [['tasks',['id','creationDate','name','projectId'],'projectId'],['subtasks',['id','creationDate','name','taskId'],'taskId']]){
@@ -115,7 +115,7 @@ function* checkDestination(tx,p){
     let exists=0,identical=0;
     for(const row of p.records){
         const current=yield tx.objectStore('Pomodoro').get(row.id);
-        if(current){exists++;try{if(sameValue(normalizedRow(current,true,p.range,Date.parse(p.created)),row))identical++}catch{/* Existing invalid or edited row is a conflict. */}}
+        if(current){exists++;try{if(sameValue(normalizeEmergencyFocusRow(current,true,p.range,Date.parse(p.created)),row))identical++}catch{/* Existing invalid or edited row is a conflict. */}}
     }
     if(exists)fail(identical===p.records.length?'rescue-duplicate':'rescue-conflict');
     const refs=yield* references(tx,p.records);
@@ -154,7 +154,7 @@ export function createEmergencyFocusService({data,crypto,now,keyRange=globalThis
                     if(++count>maxRows)fail('rescue-size');
                     if(cursor.value.state===-1)deleted++;
                     else{
-                        const row=normalizedRow(cursor.value,true,range,created);
+                        const row=normalizeEmergencyFocusRow(cursor.value,true,range,created);
                         measured+=encoder.encode(JSON.stringify(row)).length+1;if(measured>maxBytes)fail('rescue-size');
                         records.push(row);
                     }
