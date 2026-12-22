@@ -141,16 +141,21 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
     return Object.freeze({
         settings:settingsFor('timer-defaults'),appearance:settingsFor('appearance-display'),behavior:settingsFor('timer-behavior'),
         discover:signal=>read(signal,(tx,done,failTx)=>{
-            const req=tx.objectStore('Project').index('parentId').openCursor('');
-            const projects=[];let scanned=0;
+            const req=tx.objectStore('Project').index('parentId').openCursor();
+            const projects=[],folders=new Map();let scanned=0;
             req.onsuccess=()=>{
                 try{
                     const cursor=req.result;
                     if(!cursor){done({projects,limited:false});return}
                     if(++scanned>500||projects.length>=100){done({projects,limited:true});return}
                     const r=cursor.value;
-                    if(r.type===1000&&r.state===0&&r.isDefault===false&&typeof r.id==='string'&&r.id.length<=128&&typeof r.name==='string'&&r.name.length<=1000)
-                        projects.push({id:r.id,name:r.name,type:r.type,state:r.state,parentId:r.parentId,isDefault:r.isDefault});
+                    if(r.state===0&&r.isDefault===false&&typeof r.id==='string'&&r.id.length<=128&&typeof r.name==='string'&&r.name.length<=1000){
+                        if(r.type===2000&&r.parentId==='')folders.set(r.id,r.name);
+                        if(r.type===1000&&(r.parentId===''||folders.has(r.parentId)))projects.push({
+                            id:r.id,name:r.name,type:r.type,state:r.state,parentId:r.parentId,isDefault:r.isDefault,
+                            emergencyFolder:folders.get(r.parentId),
+                        });
+                    }
                     cursor.continue();
                 }catch(e){failTx(e)}
             };

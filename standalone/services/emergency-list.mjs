@@ -6,6 +6,7 @@ const maxBytes = 1024 * 1024, maxTasks = 50, maxSubtasks = 100;
 const stores = ['Project','Task','Subtask','Pomodoro','Schedule','TimerSession'];
 const excluded = Object.freeze(['other-lists','folders-tags','finished-trash','focus-schedules-timers',
     'settings-images','forest-ledger','group-messages','device-sync']);
+const folderExcluded = Object.freeze(excluded.map(value=>value==='folders-tags'?'other-folders-tags':value));
 const encoder = new TextEncoder();
 const fail = code => { throw new ServiceError(code, code); };
 const obj = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -25,9 +26,9 @@ function row(value, fields, type, source) {
         (!source&&value.sync!==0)) fail('rescue-scope');
     return {...value,sync:0};
 }
-function projectRow(value,source) {
+function projectRow(value,source,type=1000) {
     const p=row(value,projectFields,'PROJECT',source);
-    if (p.type!==1000 || p.parentId!=='' || p.isDefault!==false || p.imageName!=='' ||
+    if (p.type!==type || (p.parentId!=='' && (type!==1000 || !id(p.parentId))) || p.isDefault!==false || p.imageName!=='' ||
         typeof p.color!=='string' || !/^[a-f0-9]{6}$/i.test(p.color) || !int(p.orderingRule,0,3) || !boolean(p.expanded)) fail('rescue-scope');
     return p;
 }
@@ -48,8 +49,12 @@ function subtaskRow(value,taskIds,source) {
 }
 function validate(payload) {
     if(obj(payload)&&payload.kind==='focus-range')fail('rescue-format');
-    if(!exact(payload,['kind','part','parts','created','excluded','counts','project','tasks','subtasks']) ||
-        payload.kind!=='root-list' || payload.part!==1 || payload.parts!==1 || !sameValue(payload.excluded,excluded) ||
+    const withFolder=payload?.kind==='folder-list';
+    const fields=['kind','part','parts','created','excluded','counts','project','tasks','subtasks'];
+    if(withFolder)fields.push('folder');
+    if(!exact(payload,fields) ||
+        (!withFolder&&payload.kind!=='root-list') || payload.part!==1 || payload.parts!==1 ||
+        !sameValue(payload.excluded,withFolder?folderExcluded:excluded) ||
         !exact(payload.counts,['lists','tasks','subtasks']) || payload.counts.lists!==1 ||
         !Array.isArray(payload.tasks) || !Array.isArray(payload.subtasks) ||
         payload.counts.tasks!==payload.tasks.length || payload.counts.subtasks!==payload.subtasks.length)
@@ -59,11 +64,15 @@ function validate(payload) {
     if(typeof payload.created!=='string' || !Number.isFinite(Date.parse(payload.created)) || new Date(payload.created).toISOString()!==payload.created)
         fail('rescue-format');
     const project=projectRow(payload.project,false);
+    const folder=withFolder?projectRow(payload.folder,false,2000):null;
+    if(project.parentId!==(folder?.id??''))fail('rescue-scope');
     const tasks=payload.tasks.map(t=>taskRow(t,project.id,false)), taskIds=new Set(tasks.map(t=>t.id));
     const subtasks=payload.subtasks.map(s=>subtaskRow(s,taskIds,false));
-    if(new Set([project.id,...tasks.map(t=>t.id),...subtasks.map(s=>s.id)]).size!==1+tasks.length+subtasks.length)
+    const ids=[project.id,...tasks.map(t=>t.id),...subtasks.map(s=>s.id)];
+    if(folder)ids.push(folder.id);
+    if(new Set(ids).size!==ids.length)
         fail('rescue-conflict');
-    return {...payload,project,tasks,subtasks};
+    return {...payload,project,tasks,subtasks,...(folder?{folder}:{})};
 }
 
 // Advance only from IndexedDB request callbacks, so the transaction stays live
@@ -99,7 +108,8 @@ function* scan(index,key,limit,accept) {
     }
 }
 function summary(payload) {
-    return Object.freeze({name:payload.project.name,created:payload.created,lists:1,tasks:payload.tasks.length,subtasks:payload.subtasks.length});
+    return Object.freeze({name:payload.project.name,created:payload.created,lists:1,tasks:payload.tasks.length,
+        subtasks:payload.subtasks.length,...(payload.folder?{folder:payload.folder.name}:{})});
 }
 export function createEmergencyListService({data,crypto,now}) {
     const supported=typeof crypto?.subtle?.digest==='function';
@@ -131,10 +141,12 @@ export function createEmergencyListService({data,crypto,now}) {
         async exportList(projectId,signal) {
             signal?.throwIfAborted();requireSupport();if(!id(projectId))fail('rescue-scope');
             const payload=await data.read(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
-                const project=projectRow(yield tx.objectStore('Project').get(projectId),true);
-                if(yield tx.objectStore('Project').index('parentId').count(projectId))fail('rescue-scope');
+                const projects=tx.objectStore('Project');
+                const project=projectRow(yield projects.get(projectId),true);
+                if(yield projects.index('parentId').count(projectId))fail('rescue-scope');
+                const folder=project.parentId?projectRow(yield projects.get(project.parentId),true,2000):null;
                 const tasks=[],subtasks=[];
-                let measured=encoder.encode(JSON.stringify(project)).length;
+                let measured=encoder.encode(JSON.stringify(project)).length+(folder?encoder.encode(JSON.stringify(folder)).length:0);
                 function add(rows,value){
                     measured+=encoder.encode(JSON.stringify(value)).length+1;
                     if(measured>maxBytes)fail('rescue-size');
@@ -146,8 +158,9 @@ export function createEmergencyListService({data,crypto,now}) {
                 for(const task of tasks)yield* scan(tx.objectStore('Subtask').index('taskId'),task.id,maxSubtasks-subtasks.length,
                     value=>add(subtasks,subtaskRow(value,taskIds,true)));
                 yield* noLinks(tx,[...taskIds],subtasks.map(s=>s.id));
-                return validate({kind:'root-list',part:1,parts:1,created:new Date(now()).toISOString(),
-                    excluded,counts:{lists:1,tasks:tasks.length,subtasks:subtasks.length},project,tasks,subtasks});
+                return validate({kind:folder?'folder-list':'root-list',part:1,parts:1,created:new Date(now()).toISOString(),
+                    excluded:folder?folderExcluded:excluded,counts:{lists:1,tasks:tasks.length,subtasks:subtasks.length},
+                    project,tasks,subtasks,...(folder?{folder}:{})});
             },signal));
             signal?.throwIfAborted();
             const file=await encode(payload);signal?.throwIfAborted();
@@ -159,17 +172,30 @@ export function createEmergencyListService({data,crypto,now}) {
             // caller-supplied mutable object or a subsequent file selection.
             return Object.freeze({summary:summary(payload),restore:()=>data.write(stores,(tx,done,failTx)=>requests(tx,done,failTx,function*(){
                 const records=[['Project',payload.project],...payload.tasks.map(row=>['Task',row]),...payload.subtasks.map(row=>['Subtask',row])];
+                const projects=tx.objectStore('Project');
+                let addFolder=false;
+                if(payload.folder){
+                    const current=yield projects.get(payload.folder.id);
+                    if(current){
+                        if(!sameValue({...current,sync:0},payload.folder))fail('rescue-conflict');
+                    }else{
+                        if((yield projects.index('parentId').count(payload.folder.id))||
+                            (yield tx.objectStore('Task').index('projectId').count(payload.folder.id)))fail('rescue-conflict');
+                        addFolder=true;
+                    }
+                }
                 let exists=0,identical=0;
                 for(const [table,row] of records){
                     const current=yield tx.objectStore(table).get(row.id);
                     if(current){exists++;if(sameValue(current,row))identical++;}
                 }
-                if(exists)fail(identical===records.length?'rescue-duplicate':'rescue-conflict');
+                if(exists)fail(!addFolder&&identical===records.length?'rescue-duplicate':'rescue-conflict');
                 if((yield tx.objectStore('Project').index('parentId').count(payload.project.id)) ||
                     (yield tx.objectStore('Task').index('projectId').count(payload.project.id)))fail('rescue-conflict');
                 for(const t of payload.tasks)if(yield tx.objectStore('Subtask').index('taskId').count(t.id))fail('rescue-conflict');
                 yield* noLinks(tx,payload.tasks.map(t=>t.id),payload.subtasks.map(s=>s.id));
                 // Only add, never put or clear. All rows commit together or abort.
+                if(addFolder)yield projects.add(payload.folder);
                 for(const [table,row] of records)yield tx.objectStore(table).add(row);
                 return summary(payload);
             }))});

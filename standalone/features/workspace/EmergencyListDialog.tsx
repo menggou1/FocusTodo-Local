@@ -27,7 +27,9 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
   const [list,setList]=useState(''),[working,setWorking]=useState(false),[error,setError]=useState('');
   const [result,setResult]=useState<EmergencyListSummary|EmergencyFocusSummary>(),[preview,setPreview]=useState<Awaited<ReturnType<CoreServices['emergencyList']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepare']>>|Awaited<ReturnType<CoreServices['emergencyFocus']['prepareMany']>>>();
   const [restored,setRestored]=useState(false);
-  const lists=projects.filter(row=>row.type===1000&&row.state===0&&row.parentId===''&&row.isDefault===false);
+  const folders=new Map(projects.filter(row=>row.type===2000&&row.state===0&&row.parentId==='').map(row=>[row.id,String(row.name)]));
+  const lists=projects.filter(row=>row.type===1000&&row.state===0&&row.isDefault===false&&
+    (row.parentId===''||folders.has(String(row.parentId))||typeof row.emergencyFolder==='string'));
   const validRange=!!first&&!!last&&first<=last;
   const exporting=mode==='export', input=useRef<HTMLInputElement>(null),body=useRef<HTMLDivElement>(null);
   useEffect(()=>{live.current=true;return()=>{live.current=false;revision.current++;job.current?.abort()}},[]);
@@ -102,7 +104,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
     <form onSubmit={event=>{event.preventDefault();void (exporting?save():restore())}}>
       <div className="v3-backup-scroll"><div className="v3-backup-body" ref={body} data-local-scroll tabIndex={0}>
         <p>{focus?t('普通完整备份失败时，可独立救出按结束日期选取的专注历史。应急档不是完整 V3，不能作为覆盖或清空凭据。未加密，请妥善保管。','If the full backup fails, rescue focus history by its end date. This unencrypted emergency file is not a full V3 backup and cannot authorize replacement or deletion.'):
-          t('普通完整备份失败时，可单独救出一个符合条件的根级自定义清单。应急文件不是完整 V3，不能用于覆盖或清空原库。未加密，请妥善保管。','If the full backup fails, rescue one eligible root custom list. An emergency file is not a complete V3 backup and cannot authorize replacement or deletion. It is unencrypted; keep it safe.')}</p>
+          t('普通完整备份失败时，可救出一个符合条件的自定义清单及其直属文件夹。应急文件未加密，不能用于覆盖或清空原库。','If the full backup fails, rescue one eligible custom list and its parent folder. Emergency files are unencrypted and cannot authorize replacement or deletion.')}</p>
         {exporting&&focus&&<div className="emergency-focus-range">
           <label>{t('开始日期','Start date')}<input type="date" aria-label={t('开始日期','Start date')} value={first} disabled={working} onChange={e=>{setFirst(e.target.value);setResult(undefined);setError('')}}/></label>
           <label>{t('结束日期（含当天）','End date (inclusive)')}<input type="date" aria-label={t('结束日期（含当天）','End date (inclusive)')} value={last} disabled={working} onChange={e=>{setLast(e.target.value);setResult(undefined);setError('')}}/></label>
@@ -112,8 +114,11 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
           <p>{t('恢复只新增原始标识；任务与子任务引用必须在目标库存在且身份一致。恢复的历史计入统计，但永久不再产生阳光或专注成就奖励；完整 V3 保留此标记，有损 V2 不包含这些记录。','Restore adds original IDs only. Referenced tasks and subtasks must already exist and match in the destination. Restored history counts in reports but never earns sunlight or focus achievement rewards. Full V3 preserves this flag; lossy V2 omits these records.')}</p></>:<p>{t('每个文件是独立的 1/1 批次，最多 50 个未完成普通任务、100 个未完成子任务，1 MiB。整批必须无标签、重复、提醒、回收站、专注、日程或计时关联；不含其他清单、历史、设置、图片和阳光。无法完整救出该清单则拒绝整批，不静默省略记录。','Each file is a self-contained 1/1 batch: at most 50 unfinished ordinary tasks, 100 unfinished subtasks, and 1 MiB. No tags, repetition, reminders, Trash, focus, schedule or timer links. Other lists, history, settings, images and sunlight are excluded. An unsupported list is rejected as a whole, not silently shortened.')}</p>}
         {!api.supported&&<p role="alert">{errors['rescue-unavailable']}</p>}
         {exporting?focus?null:<><div className="domain-setting"><span>{t('选择清单','Choose list')}</span><SettingsSelect fitDialog searchable={false} aria-label={t('选择清单','Choose list')} value={list} disabled={working} onChange={event=>{setList(event.target.value);setResult(undefined);setError('')}}>
-          <option value="">{t('请选择','Select a list')}</option>{lists.map(row=><option key={row.id} value={row.id}>{String(row.name)}</option>)}</SettingsSelect></div>
-          {!lists.length&&<p>{t('没有可选择的根级自定义清单。','No eligible root custom lists are available.')}</p>}
+          <option value="">{t('请选择','Select a list')}</option>{lists.map(row=>{
+            const folder=row.emergencyFolder||folders.get(String(row.parentId));
+            return <option key={row.id} value={row.id}>{folder?`${folder} / ${row.name}`:String(row.name)}</option>;
+          })}</SettingsSelect></div>
+          {!lists.length&&<p>{t('没有符合条件的自定义清单。','No eligible custom lists are available.')}</p>}
         </>:<>
           <p>{t('仅新增，保留原始标识；重复或冲突整批拒绝，不改当前任务、设置或阳光。建议在独立资料库恢复。','Add only, preserving original IDs. Duplicate or conflicting batches are rejected without changing current tasks, settings or sunlight. Restore in a separate data library.')}</p>
           {focus&&<p>{t('可一次选择 1–4 个独立文件（合计最多 4 MiB、800 条索引记录），只恢复所选文件中的记录，不代表完整历史。日期区间不得重叠，任一批次错误将拒绝整个选集。','Choose 1–4 independent files (up to 4 MiB and 800 indexed records in total). Only records in the selected files are restored, not a complete history. Date ranges must not overlap; any invalid batch rejects the entire selection.')}</p>}
@@ -128,7 +133,8 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
             <p>{t('已核对每档目标引用；确认时将重新检查并原子新增整个选集。','Destination references checked for each file. Confirm to recheck and add the entire selection atomically.')}</p></>:'records' in info?<><p data-selectable>{info.first} – {info.last} · {info.zone}</p>
             <p>{t('批次 1/1 · 专注记录','Batch 1/1 · Focus records')} {info.records} · {t('排除已删除','Deleted excluded')} {info.deleted}</p>
             <p>{t('任务引用','Task references')} {info.taskRefs} · {t('子任务引用','Subtask references')} {info.subtaskRefs}</p></>:
-            <><p data-selectable>{info.name}</p><p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p></>}
+            <><p data-selectable>{info.name}</p>{info.folder&&<p data-selectable>{t('直属文件夹','Parent folder')} · {info.folder}</p>}
+              <p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p></>}
           <p>{exporting?t('已生成 SHA-256 校验和（非认证）','SHA-256 checksum generated (not authentication)'):t('SHA-256 完整性校验通过（非认证）','SHA-256 integrity check passed (not authentication)')}</p>
         </section>}
         {result&&<p role="status">{t('已发起下载，请确认文件已保存。','Download started. Confirm the file was saved.')}</p>}

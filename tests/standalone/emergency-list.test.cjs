@@ -98,3 +98,44 @@ test('source bounds, unrelated oversized data and aborted reads leave original d
     await seed(h.data,'Task',Array.from({length:50},(_,i)=>({...task,id:'extra-'+i})));
     await assert.rejects(h.app.emergencyList.exportList(project.id),{code:'rescue-size'});
 });
+
+test('folder batches preserve the parent and exclude sibling lists, with exact-match reuse and atomic rollback',async t=>{
+    const source=await createApplication(),target=await createApplication(),conflict=await createApplication();
+    t.after(source.dispose);t.after(target.dispose);t.after(conflict.dispose);
+    const {project,task,child}=await fixture(source);
+    const folder=await source.app.business.command({type:'addProject',values:{name:'Rescue parent',type:2000}});
+    const nested=await source.app.business.command({type:'updateProject',id:project.id,changes:{parentId:folder.id}});
+    const sibling=await source.app.business.command({type:'addProject',values:{name:'Excluded sibling',type:1000,parentId:folder.id}});
+    const {file,summary}=await source.app.emergencyList.exportList(project.id);
+    const payload=JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(9,-32));
+    assert.equal(payload.kind,'folder-list');
+    assert.equal(summary.folder,folder.name);
+    assert.deepEqual(payload.folder,folder);
+    assert.deepEqual(payload.project,nested);
+    assert(!JSON.stringify(payload).includes(sibling.id));
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>p.folder.parentId='wrong')), {code:'rescue-scope'});
+
+    const pending=await target.app.emergencyList.prepare(file),before=await target.data.snapshotForInspection();
+    const nativeAdd=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(row,...rest){
+        if(this.name==='Subtask'&&row.id===child.id)throw Error('Synthetic folder batch failure');
+        return nativeAdd.call(this,row,...rest);
+    };
+    try{await assert.rejects(pending.restore(),/folder batch failure/);}
+    finally{IDBObjectStore.prototype.add=nativeAdd;}
+    assert.deepEqual(await target.data.snapshotForInspection(),before);
+    await seed(target.data,'Project',[folder,{...sibling,name:'Existing destination sibling'}]);
+    await pending.restore();
+    const after=await target.data.snapshotForInspection();
+    assert.deepEqual(after.localStorage,before.localStorage);
+    assert.deepEqual(after.indexedDB.Project.find(row=>row.id===folder.id),folder);
+    assert.equal(after.indexedDB.Project.find(row=>row.id===sibling.id).name,'Existing destination sibling');
+    assert.deepEqual(after.indexedDB.Project.find(row=>row.id===project.id),nested);
+    assert.deepEqual(after.indexedDB.Task.find(row=>row.id===task.id),task);
+    assert.deepEqual(after.indexedDB.Subtask.find(row=>row.id===child.id),child);
+    await assert.rejects(pending.restore(),{code:'rescue-duplicate'});
+    await seed(conflict.data,'Project',[{...folder,name:'Different destination folder'}]);
+    const changed=await conflict.data.snapshotForInspection();
+    await assert.rejects((await conflict.app.emergencyList.prepare(file)).restore(),{code:'rescue-conflict'});
+    assert.deepEqual(await conflict.data.snapshotForInspection(),changed);
+});
