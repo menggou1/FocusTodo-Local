@@ -119,7 +119,7 @@ function inspectForest(storage, indexedDB) {
     return { entries: log.length, pending: pending.length };
 }
 
-function inspectContent(payload, validate) {
+function inspectContent(payload, validate, parsedJson = false) {
     if (!record(payload) || Object.keys(payload).length !== 4 || payload.schema !== 3 ||
         typeof payload.created !== 'string' || !record(payload.indexedDB) || !record(payload.localStorage) ||
         Object.keys(payload.indexedDB).length !== tables.length ||
@@ -130,7 +130,7 @@ function inspectContent(payload, validate) {
     const { indexedDB, localStorage } = payload;
     const data = { meta: { app: 'FocusTodo', exportVersion: 2, dbVersion: 3, exportDate: payload.created }, indexedDB, localStorage };
     // Validate source rows and timer semantics without modifying the candidate.
-    try { validate(data); } catch { fail('v3-content'); }
+    try { validate(data, parsedJson ? { inspectParsedJson: true } : undefined); } catch { fail('v3-content'); }
     const projects = new Set(indexedDB.Project.map(row => row.id));
     const tasks = new Set(indexedDB.Task.map(row => row.id));
     const subtasks = new Map(indexedDB.Subtask.map(row => [row.id, row]));
@@ -203,10 +203,10 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
                 });
                 signal?.throwIfAborted();
                 checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);
-                return inspectContent(payload, validate);
+                return inspectContent(payload, validate, true);
             }
             const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(header.length, end));
-            return inspectContent(parseBackupObject(json), validate);
+            return inspectContent(parseBackupObject(json), validate, true);
         } catch (error) {
             if (signal?.aborted) signal.throwIfAborted();
             if (bytes[9] === chunkEncoding && ['v3-size','v3-chunks','v3-format','v3-checksum','v3-gzip-unavailable'].includes(error?.code)) throw error;

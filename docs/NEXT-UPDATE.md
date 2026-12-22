@@ -20,6 +20,10 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 正式入口新增 schema 1、2 的合成迁移矩阵。三引擎核对八张历史业务表的完整行、未知兼容字段、清单与任务关联、专注和日程引用、图片原字节及 V3 导出内容，保存 schema 3 迁移、配额及中断恢复回归。独立的 1.9.4 运行时样本另通过 Chromium 同源升级及 V3 恢复。 Synthetic schema 1 and 2 fixtures preserve all eight historical business tables through schema 4 and V3 export. V07 continues to track authorized long-term data separately.
+
+- 2026-12-22 · V3 预览对严格解析的 JSON 直接做只读校验，避免复制整份记录和图片字符串。旧格式与正式恢复仍走完整规范化，活动计时仍要求确认中断区间。Windows Chromium Worker 用同一约 25.5 MiB 混合图片／记录备份交替前后各三轮，解码后最大渲染进程峰值工作集，非压缩中位数 521.5 → 495.4 MiB，gzip 499.2 → 453.3 MiB。解码中位数分别为 1432 → 1335 ms、1624 → 1589 ms，单次有波动。前后备份在各格式内逐字节一致。正式入口复验旧标记 2、当前标记 3、取消、故障回滚及近上限恢复。 V3 preview avoids a full JSON round trip during validation and keeps the original activity snapshot for the restore transaction.
+
 - 2026-12-22 · 新增受保护的回收站清空预览与确认。核对全部删除对象，旧条目、未支持关联、待领奖励、未知账本或超限会阻挡整批。合格的任务、子任务、日程和应急专注历史共用一次事务保留 ID 防护。Windows Chromium、Firefox、WebKit 实际验证旧条目阻挡、取消、明确确认、刷新及 V3 防护行校验。服务测试另覆盖新增旧条目后的确认失效、晚到的账本变化、整批回滚及 V3 恢复。 Empty Trash checks the entire bin, requires explicit confirmation, and commits eligible ID fences atomically.
 
 - 2026-12-22 · 保留并定位 CI 浏览器回归。schema 4 测试用例显式升级至 5 并保留旧标签拒绝写入断言。应急测试等待首轮签到与成就同步完成后再比对精确账本。Windows Firefox 差分探针复现 Playwright 对嵌套应急弹窗按角色和名称求值时内容进程崩溃。统一入口验证改用原生 `dialog[open]`、显式核对标题关联、实际点击取消，完整保留中英文菜单项与导入导出断言。子任务确认框按实际文案行高差校验两代窗口同宽、居中和外壳高度，避免平台字体换行被误判为布局偏移。 The browser tests now check the native labelled dialog and account for the deliberate copy change in parity geometry.

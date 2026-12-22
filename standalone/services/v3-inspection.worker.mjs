@@ -5,7 +5,7 @@ import { validateBackup } from './backup-validation.mjs';
 
 const timerCore = createTimerCore();
 const {validateScope} = createBackupCodec();
-const backup = createV3Backup({crypto:globalThis.crypto, validate:input=>validateBackup(input,{timerCore,validateScope})});
+const backup = createV3Backup({crypto:globalThis.crypto, validate:(input,options)=>validateBackup(input,{timerCore,validateScope},options)});
 let started=false, candidate;
 
 self.onmessage = async ({data}) => {

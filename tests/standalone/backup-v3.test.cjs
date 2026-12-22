@@ -66,6 +66,22 @@ test('V3 logical size stays exact at the UTF-8 limit across a surrogate pair', a
     await assert.rejects(codec.encodeChunked(snapshot,false,undefined,phase),{code:'v3-size'});
 });
 
+test('V3 inspection leaves active timer data unchanged while normal restore validation requires recovery', async t => {
+    const h = await createApplication();
+    t.after(h.dispose);
+    const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
+    const codec = createV3Backup({crypto:webcrypto,validate:h.data.validate});
+    await h.app.timer.command({type:'start',sessionId:'archived-running-session'});
+    const snapshot=await h.data.snapshotForInspection(), source=snapshot.indexedDB.TimerSession[0];
+    assert.equal(source.state,'work');
+    for(const file of [await codec.encode(snapshot),(await codec.encodeChunked(snapshot,false)).file]){
+        const {data}=await codec.open(file);
+        assert.deepEqual(data.indexedDB.TimerSession,[source]);
+        assert.equal(h.data.validate(data).indexedDB.TimerSession[0].pendingRecovery.source,'import');
+        assert.deepEqual(data.indexedDB.TimerSession,[source]);
+    }
+});
+
 test('V3 checks structurally valid checksummed payloads and rejects unknown settings and broken references', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);

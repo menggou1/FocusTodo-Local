@@ -472,7 +472,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         if (!saveBackup) throw new Error('A pre-import backup sink is required.');
         await saveBackup({ ...snapshot, localStorage: portableSettings(snapshot.localStorage) }, prefix);
     }
-    const validate = input => validateBackup(input, { timerCore, validateScope: backupCodec.validateScope, translate });
+    const validate = (input, options) => validateBackup(input, { timerCore, validateScope: backupCodec.validateScope, translate }, options);
     async function replaceRows(db, dataset, journal, operation, phase, onProgress) {
         journalOwned(journal, operation);
         return ownedTransaction(db, operation, DATA, (tx, done, fail, marker) => {

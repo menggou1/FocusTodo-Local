@@ -14,7 +14,7 @@ export const backupRowKeys = Object.freeze({ Group: 'groupId', Message: 'message
 // Finite numbers outside the Date range still crash date formatting and
 // create unusable index ranges after an import.
 export const validDate = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15;
-export function validateBackup(input, { timerCore, validateScope, translate = value => value }) {
+export function validateBackup(input, { timerCore, validateScope, translate = value => value }, { inspectParsedJson = false } = {}) {
     if (!input || typeof input !== 'object' || !input.meta || input.meta.app !== 'FocusTodo' ||
         ![1, 2].includes(input.meta.exportVersion) || !input.indexedDB || !input.localStorage || Array.isArray(input.localStorage)) {
         throw new Error(translate('不是受支持的 FocusTodo 完整备份。仅设置备份不能覆盖数据库。'));
@@ -22,7 +22,10 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     if (input.meta.scope !== undefined && !['full', 'without-wallpapers'].includes(input.meta.scope)) throw new Error(translate('备份范围标记不受支持。'));
     validateScope?.(input);
     if (Number(input.meta.dbVersion) > backupDbVersion) throw new Error(translate('备份来自较新的数据库版本，请先更新程序。'));
-    const data = JSON.parse(JSON.stringify(input));
+    // V3 inspection has a strictly parsed JSON graph. Copy the settings
+    // to apply the same journal exclusions without touching the candidate.
+    const data = inspectParsedJson ? { ...input, localStorage: { ...input.localStorage } }
+        : JSON.parse(JSON.stringify(input));
     delete data.localStorage['FocusTodo.themeJournal'];
     delete data.localStorage[presetJournalKey];
     parsePresets(data.localStorage[presetKey]);
@@ -92,14 +95,16 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
             if (!Number.isFinite(exportAt)) throw new Error(translate('计时快照与导出日期不一致。'));
             // The system clock can move back before the next timer tick.
             // Require confirmation but never count the backwards interval.
-            s.pendingRecovery = { from: s.cursorAt, to: Math.max(s.cursorAt, exportAt), priorState: s.state,
-                detectedAt: exportAt, clockChanged: exportAt < s.cursorAt, source: 'import' };
-            s.state = 'recovery';
+            if (!inspectParsedJson) {
+                s.pendingRecovery = { from: s.cursorAt, to: Math.max(s.cursorAt, exportAt), priorState: s.state,
+                    detectedAt: exportAt, clockChanged: exportAt < s.cursorAt, source: 'import' };
+                s.state = 'recovery';
+            }
         } else if (s.state === 'recovery') {
             const p = s.pendingRecovery;
             if (!p || !validDate(p.from) || !validDate(p.to) || !validDate(p.detectedAt) || p.from !== s.cursorAt || p.to < p.from ||
                 (p.clockChanged !== undefined && typeof p.clockChanged !== 'boolean') || !['work', 'rest'].includes(p.priorState)) throw new Error(translate('无效的待确认区间。'));
-            p.source = 'import';
+            if (!inspectParsedJson) p.source = 'import';
         }
     });
     const invalidTrash = inspectTrashGroups({ tasks: data.indexedDB.Task, subtasks: data.indexedDB.Subtask,
@@ -108,13 +113,14 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     const subtaskFences=new Set(data.indexedDB.Subtask.filter(isSubtaskFence).map(row=>row.id));
     if(subtaskFences.size&&[data.indexedDB.Pomodoro,data.indexedDB.Schedule,sessions].some(rows=>rows.some(row=>subtaskFences.has(row.subtaskId))))
         throw new ServiceError('validation',translate('备份中有记录指向已永久删除的子任务。','Backup contains links to a permanently removed subtask.'));
+    for (const key of ['WorkInterval', 'ShortBreakInterval', 'LongBreakInterval']) {
+        if (key in data.localStorage && (!Number.isFinite(Number(data.localStorage[key])) || Number(data.localStorage[key]) < 1 || Number(data.localStorage[key]) > 28800)) throw new Error(translate('无效计时设置：') + key);
+    }
+    if (inspectParsedJson) return;
     data.indexedDB.TimerSession = sessions;
     data.localStorage.Version = '6.5';
     data.localStorage.ExpiredDate = '0';
     data.localStorage.timingTaskId = '';
     data.localStorage.timingSubtaskId = '';
-    for (const key of ['WorkInterval', 'ShortBreakInterval', 'LongBreakInterval']) {
-        if (key in data.localStorage && (!Number.isFinite(Number(data.localStorage[key])) || Number(data.localStorage[key]) < 1 || Number(data.localStorage[key]) > 28800)) throw new Error(translate('无效计时设置：') + key);
-    }
     return data;
 }

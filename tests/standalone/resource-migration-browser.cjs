@@ -1,5 +1,5 @@
 /* Formal schema upgrade on an isolated random origin, including actual cutover failures. */
-const {assert,fs,path,evidence,launch,contextFor,readV3Archive}=require('./helpers.cjs');
+const {assert,fs,path,evidence,launch,contextFor,readV3Archive,waitForestReady}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const production=process.env.FOCUS_RESOURCE_PRODUCTION==='1';
@@ -8,31 +8,42 @@ const portrait='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../
 const wallpaper='data:image/png;base64,'+fs.readFileSync(path.join(__dirname,'../../public/img/focus-app_48.png'),'base64');
 const legacyLibrary={custom_legacy:{name:'Legacy image',type:'custom',dataUrl:wallpaper,thumbnail:wallpaper,originalDataUrl:portrait,createdAt:1700000000000,opaque:{keep:true}}};
 const indexes={Project:['state','sync','parentId'],Task:['projectId','deadline','reminderDate','finishedDate','sync'],Subtask:['taskId','sync','finishedDate'],Pomodoro:['taskId','subtaskId','endDate','sync'],Schedule:['taskId','subtaskId','endDate','sync'],Group:['groupLeader','createdDate','secret','membersNum'],GroupUser:['groupId','uuid','sync','name','todayPomodoroTime','weekPomodoroTime','focusEndDate'],Message:['groupId','userId','state','sync','creationDate','replyUserId','replyMessageId','parentId','username']};
-async function seed(page,origin,hold=false){
+const legacyRows={
+    Project:{id:'legacy-project',name:'Migration list',type:1000,state:0,color:'4670F6',order:123},
+    Task:{id:'legacy-task',name:'Migration task',projectId:'legacy-project',state:0,unknownField:{retain:true}},
+    Subtask:{id:'legacy-subtask',name:'Migration subtask',taskId:'legacy-task',state:0},
+    Group:{groupId:'legacy-group',unrecognized:'keep'},
+};
+const historicalRows={...legacyRows,
+    Pomodoro:{id:'legacy-focus',state:0,taskId:'legacy-task',subtaskId:'legacy-subtask',endDate:1700000000000,interval:300,pomodoroInterval:1500,legacyNote:'preserve'},
+    Schedule:{id:'legacy-calendar',state:0,taskId:'legacy-task',subtaskId:'legacy-subtask',endDate:1700000300000,interval:600,legacyNote:'preserve'},
+    GroupUser:{id:'legacy-user',groupId:'legacy-group',uuid:'legacy-uuid',membersNum:2},
+    Message:{messageId:'legacy-message',groupId:'legacy-group',userId:'legacy-user',replyUserId:'legacy-user',content:'Synthetic fixture'},
+};
+async function seed(page,origin,hold=false,schema=3){
     const fixtureURL=origin+'/__resource-migration-fixture';
     await page.route(fixtureURL,route=>route.fulfill({contentType:'text/html',body:'<!doctype html><title>Isolated migration fixture</title>'}));
     await page.goto(fixtureURL);
-    await page.evaluate(({name,prefix,portrait,legacyLibrary,indexes,hold})=>new Promise((resolve,reject)=>{
+    await page.evaluate(({name,prefix,portrait,legacyLibrary,indexes,hold,schema,records})=>new Promise((resolve,reject)=>{
         localStorage.setItem(prefix+'Portrait',portrait);localStorage.setItem(prefix+'Theme','custom_legacy');
         localStorage.setItem(prefix+'lexible-active-custom-theme','custom_legacy');localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify(legacyLibrary));
         localStorage.setItem(prefix+'Unknown.migration','preserved');localStorage.setItem(prefix+'WorkInterval','1800');
-        const request=indexedDB.open(name,3);
+        const request=indexedDB.open(name,schema);
         request.onerror=()=>reject(request.error);
         request.onupgradeneeded=()=>{
             const db=request.result;
-            for(const table of [...Object.keys(indexes),'TimerSession','LocalMeta']){
+            const tables=schema===3?[...Object.keys(indexes),'TimerSession','LocalMeta']:Object.keys(indexes);
+            for(const table of tables){
                 const store=db.createObjectStore(table,{keyPath:table==='Group'?'groupId':table==='Message'?'messageId':'id'});
-                for(const key of indexes[table]||[])store.createIndex(key,key);
+                const tableIndexes=indexes[table]||[];
+                for(const key of schema===3?tableIndexes:schema===2?tableIndexes.slice(0,1):[])store.createIndex(key,key);
             }
             const tx=request.transaction;
-            tx.objectStore('Project').add({id:'legacy-project',name:'Migration list',type:1000,state:0,color:'4670F6',order:123});
-            tx.objectStore('Task').add({id:'legacy-task',name:'Migration task',projectId:'legacy-project',state:0,unknownField:{retain:true}});
-            tx.objectStore('Subtask').add({id:'legacy-subtask',name:'Migration subtask',taskId:'legacy-task',state:0});
-            tx.objectStore('Group').add({groupId:'legacy-group',unrecognized:'keep'});
-            for(const id of ['client-protocol','storage-version'])tx.objectStore('LocalMeta').put({id,protocol:1,family:'FocusTodoStandalone',appVersion:'3.0.0',schemaVersion:3});
+            for(const [table,row] of Object.entries(records))tx.objectStore(table).add(row);
+            if(schema===3)for(const id of ['client-protocol','storage-version'])tx.objectStore('LocalMeta').put({id,protocol:1,family:'FocusTodoStandalone',appVersion:'3.0.0',schemaVersion:3});
         };
         request.onsuccess=()=>{if(hold)window.legacyConnection=request.result;else request.result.close();resolve()};
-    }),{name,prefix,portrait,legacyLibrary,indexes,hold});
+    }),{name,prefix,portrait,legacyLibrary,indexes,hold,schema,records:schema===3?legacyRows:historicalRows});
 }
 async function inspect(page){return page.evaluate(async({name,prefix})=>{
     const db=await new Promise((resolve,reject)=>{const request=indexedDB.open(name);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
@@ -60,7 +71,8 @@ async function waitForWorkspace(page,label){
 }
 async function ready(page,origin){await page.goto(origin);await waitForWorkspace(page,'navigation')}
 async function dataPage(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()}
-async function verify(page){
+async function verify(page,label='initial'){
+    await waitForestReady(page,prefix);
     await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
     assert.equal(await page.locator('.domain-avatar').getAttribute('src'),portrait);
     await page.locator('[data-settings-tab=appearance]').click();
@@ -75,7 +87,11 @@ async function verify(page){
     await page.locator('[data-settings-tab=data]').click();
     await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
-    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup',exact:true}).click()]);
+    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup',exact:true}).click()]).catch(async error=>{
+        await page.screenshot({path:path.join(evidence,'migration-export-failure-'+label+'.png')}).catch(()=>{});
+        const status=await dialog.locator('[role=alert],[role=status]').allTextContents().catch(()=>[]);
+        throw new Error('V3 download failed after '+label+': '+JSON.stringify(status),{cause:error});
+    });
     const archive=await readV3Archive(fs.readFileSync(await file.path()));
     assert.equal(archive.localStorage.Portrait,portrait);assert.deepEqual(JSON.parse(archive.localStorage['lexible-custom-themes']),legacyLibrary);
     assert(archive.indexedDB.Task.some(row=>row.id==='legacy-task'));
@@ -86,6 +102,22 @@ async function verify(page){
     fs.mkdirSync(evidence,{recursive:true});const server=production?createAppServer():createStandaloneServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port,browser=await launch(process.env.FOCUS_RESOURCE_ENGINE||'chromium');
     try{
+        for(const schema of [1,2]){
+            const historical=await contextFor(browser,origin,{locale:'en'});
+            try{
+                await seed(historical.page,origin,false,schema);
+                await ready(historical.page,origin);
+                const {state,bytes}=await verify(historical.page,'schema-'+schema);
+                const archive=await readV3Archive(bytes);
+                for(const [table,row] of Object.entries(historicalRows)){
+                    const key=table==='Group'?'groupId':table==='Message'?'messageId':'id';
+                    for(const actual of [state.rows[table],archive.indexedDB[table]])
+                        assert.deepEqual(actual.find(value=>value[key]===row[key]),row,`schema ${schema}, ${table}`);
+                }
+                await historical.page.screenshot({path:path.join(evidence,'migration-historical-schema-'+schema+'.png')});
+                console.log(`PASS synthetic schema ${schema} → 4, all eight legacy business tables, raw image byte graph and V3 export`);
+            }finally{await historical.context.close();}
+        }
         const normal=await contextFor(browser,origin,{locale:'en',viewport:{width:1280,height:850}});
         await seed(normal.page,origin);await ready(normal.page,origin);
         const initial=await verify(normal.page);
@@ -170,14 +202,14 @@ async function verify(page){
             else{assert.equal(partial.rows.ImageSettings[0].phase,'copied');assert.equal(partial.settings.Theme,'custom_legacy')}
             await blocked.page.screenshot({path:path.join(evidence,'migration-'+failure+'-blocked.png')});
             await blocked.page.evaluate(()=>sessionStorage.setItem('retry','yes'));await blocked.page.reload();await waitForWorkspace(blocked.page,failure);
-            await verify(blocked.page);await blocked.context.close();
+            await verify(blocked.page,failure);await blocked.context.close();
         }
         const old=await contextFor(browser,origin,{locale:'en'});await seed(old.page,origin,true);
         const other=await old.context.newPage();await other.goto(origin);
         await other.getByRole('button',{name:/retry|reload/i}).first().waitFor();
         assert.equal(await other.getByTestId('app-shell').count(),0);
         assert.equal(await old.page.evaluate(()=>window.legacyConnection.version),3);await old.page.evaluate(()=>window.legacyConnection.close());
-        await other.reload();await waitForWorkspace(other,'closing-old-connection');await verify(other);
+        await other.reload();await waitForWorkspace(other,'closing-old-connection');await verify(other,'closing-old-connection');
         await other.screenshot({path:path.join(evidence,'migration-after-old-connection.png')});
         const authoritative=await inspect(normal.page);
         await normal.page.evaluate(({prefix,wallpaper})=>localStorage.setItem(prefix+'Portrait',wallpaper),{prefix,wallpaper});
