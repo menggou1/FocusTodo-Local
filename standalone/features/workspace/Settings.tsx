@@ -334,7 +334,8 @@ function LegacyRecoverySummary({recovery}:{recovery:BackupRecovery}) {
   return <section className="legacy-recovery-summary"  aria-label={t('旧备份恢复报告','Legacy recovery report')}>
     <p><strong>{t('此旧备份存在缺失或异常。请保留原文件。','This legacy backup is incomplete or has issues. Keep the original file.')}</strong></p>
     {recovery.conflicts>0&&<p>{t(`检测到 ${recovery.conflicts} 处冲突。建议重新导出 JSON 或选择正确备份。若只剩此文件，可继续尽力恢复。`,`Found ${recovery.conflicts} conflict${recovery.conflicts===1?'':'s'}. Export a new JSON file or choose the correct backup if possible. You can continue best-effort recovery with this file.`)}</p>}
-    {recovery.preserveForest&&<p>{t('原文件的阳光结算无法确认。本次保留当前森林账目，跳过原文件中的专注和计时会话。','The file’s sunlight settlement could not be verified. This import keeps the current forest accounts and skips focus records and timer sessions from the file.')}</p>}
+    {recovery.preserveForest&&<p>{t('原文件的阳光结算无法确认。本次保留当前森林账目。','The file’s sunlight settlement could not be verified. This import keeps the current forest accounts.')}</p>}
+    {!!recovery.rewardExcluded&&<p>{recovery.rewardExcluded} {t('条历史专注记录将计入统计，且不会重新发放专注阳光或专注成就奖励。','historical focus records will count in reports without granting focus sunlight or focus achievement rewards again.')}</p>}
     <ul>
       {recovery.linked>0&&<li>{t(`按关联补齐 ${recovery.linked} 项。`,`Filled ${recovery.linked} fields from verified links.`)}</li>}
       {recovery.defaulted>0&&<li>{t(`按默认值补齐或修正 ${recovery.defaulted} 项。`,`Filled or corrected ${recovery.defaulted} fields with defaults.`)}</li>}

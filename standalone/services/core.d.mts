@@ -43,7 +43,7 @@ export type BackupRecovery = { kind: 'defaults' } | {
     kind: 'recovered'; defaulted: number; linked: number; removedInvalid: number;
     missingTables: string[]; omitted: Record<string, number>; ignoredSettings: number; unknownSections?: number; orphaned: number;
     details: { kind: 'default' | 'link' | 'repeat' | 'conflict' | 'selectedConflict' | 'omittedConflict' | 'mergedConflict' | 'invalid' | 'invalidField' | 'orphan' | 'missing' | 'ignored'; position: string; source?: string; selected?: string }[];
-    detailCount: number; conflicts: number; preserveForest: boolean;
+    detailCount: number; conflicts: number; preserveForest: boolean; rewardExcluded?: number;
 };
 export interface LegacyImportInspection extends BackupInspection { recovery?: BackupRecovery }
 export interface V3BackupSummary {

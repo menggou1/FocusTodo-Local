@@ -122,15 +122,16 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         repairs.removedInvalid++;
         detail('invalidField', 'localStorage.Goals');
     }
+    let legacyForest = false;
+    function validLegacyField(key, value) {
+        if (key === 'Sunlight') return typeof value === 'string' && value.trim() !== '' && integer(Number(value), 0, Number.MAX_SAFE_INTEGER);
+        if (typeof value !== 'string') return false;
+        const history = JSON.parse(value || '[]');
+        if (!Array.isArray(history) || history.some(row => !record(row))) return false;
+        checkShape(history, fail);
+        return true;
+    }
     try {
-        const sunlight = fixedSettings.Sunlight;
-        if (sunlight !== undefined && (sunlight.trim() === '' || !integer(Number(sunlight), 0, Number.MAX_SAFE_INTEGER))) fail('unsafe');
-        for (const key of reviewLedger) {
-            if (!has(fixedSettings, key)) continue;
-            const history = JSON.parse(fixedSettings[key] || '[]');
-            if (!Array.isArray(history) || history.some(row => !record(row))) fail('unsafe');
-            checkShape(history, fail);
-        }
         if (has(fixedSettings, 'FocusTodo.forestState')) {
             const forest = JSON.parse(fixedSettings['FocusTodo.forestState']);
             checkShape(forest, fail);
@@ -148,6 +149,21 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
                     forest.pending.reduce((grams, row) => grams + (row.itemType === 0 ? row.powerValue : 0), 0) > 1440 ||
                     forest.log.some(row => !record(row) || typeof row.kind !== 'string' || !timestamp(row.time) ||
                         !Number.isSafeInteger(row.amount))))) fail('unsafe');
+            for (const key of reviewLedger) if (has(forest.fields, key) && !validLegacyField(key, forest.fields[key])) fail('unsafe');
+            legacyForest = forest.version === 1;
+            // The versioned ledger takes precedence over legacy mirror keys.
+            for (const key of ['Sunlight', ...reviewLedger]) {
+                if (!has(fixedSettings, key)) continue;
+                let valid = false;
+                try { valid = validLegacyField(key, fixedSettings[key]); } catch { /* Invalid mirror. */ }
+                if (!valid) { delete fixedSettings[key]; repairs.removedInvalid++; detail('invalidField', 'localStorage.' + key); }
+            }
+        } else {
+            for (const key of ['Sunlight', ...reviewLedger])
+                if (has(fixedSettings, key) && !validLegacyField(key, fixedSettings[key])) fail('unsafe');
+            // A legacy claim list cannot tell apart unsettled focus and rows
+            // already credited through another historical representation.
+            legacyForest = true;
         }
     } catch { repairs.preserveForest = true; }
 
@@ -311,19 +327,24 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
     }
 
     if (repairs.preserveForest) {
-        // Importing focus history with uncertain settlement evidence could mint
-        // old rewards again. Keep the current local ledger and omit that history.
+        // Keep the destination ledger when the source cannot establish it.
         for (const key of ledgerKeys) delete fixedSettings[key];
-        for (const table of ['Pomodoro', 'TimerSession']) {
-            for (const row of data.indexedDB[table]) { omit(table); detail('invalid', at(row)); }
-            data.indexedDB[table] = [];
+    }
+    // The existing V3 marker makes historical records reportable without
+    // scheduling new focus rewards, including after a later V3 round trip.
+    if (repairs.preserveForest || legacyForest) {
+        for (const row of data.indexedDB.Pomodoro) {
+            if (row.emergencyHistory === true) continue;
+            row.emergencyHistory = true;
+            repairs.rewardExcluded = (repairs.rewardExcluded ?? 0) + 1;
         }
     }
     // Preserve committed records. Session state with missing focus evidence
     // cannot resume safely, so leave that session in the source file.
     const sessions = data.indexedDB.TimerSession;
     if (sessions.length) {
-        let usable = !repairs.omitted.Pomodoro && !repairs.omitted.TimerSession;
+        let usable = !repairs.omitted.TimerSession &&
+            (!repairs.omitted.Pomodoro || sessions.every(row => row.state === 'initial'));
         try { if (usable) validate(data); } catch { usable = false; }
         if (!usable) {
             for (const row of sessions) { omit('TimerSession'); detail('invalid', at(row)); }
@@ -333,7 +354,7 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
     const missingEnvelope = ![input.meta, input.indexedDB, input.localStorage].every(record) ||
         meta.app !== 'FocusTodo' || !has(meta, 'exportVersion') || !has(meta, 'dbVersion');
     const repaired = missingEnvelope || repairs.defaulted || repairs.linked || repairs.removedInvalid ||
-        repairs.missingTables.length || Object.keys(repairs.omitted).length || repairs.ignoredSettings || repairs.unknownSections || repairs.conflicts || repairs.preserveForest;
+        repairs.missingTables.length || Object.keys(repairs.omitted).length || repairs.ignoredSettings || repairs.unknownSections || repairs.conflicts || repairs.preserveForest || repairs.rewardExcluded;
     if (repaired && !tables.some(key => data.indexedDB[key].length)) fail('empty');
     if (!has(indexedDB, 'Project') || !Array.isArray(indexedDB.Project)) data.indexedDB.Project = standard;
     validate(data);

@@ -130,7 +130,9 @@ test('seeded numeric and missing-key probes preserve valid evidence and reject u
     }
     const oversized = { size: h.app.backup.maxBytes + 1, arrayBuffer() { assert.fail('oversize must be rejected before reading'); } };
     await assert.rejects(h.app.backup.inspectImport(oversized), Error);
-    assert.deepEqual((await h.app.backup.inspectImport(JSON.stringify(fixture()))).data, fixture());
+    const expected = fixture();
+    expected.indexedDB.Pomodoro[0].emergencyHistory = true;
+    assert.deepEqual((await h.app.backup.inspectImport(JSON.stringify(fixture()))).data, expected);
 });
 
 test('defaults require a safety backup and rollback restores earlier settings and tasks', async t => {
@@ -217,10 +219,12 @@ test('scope and lexing preserve normal strings and fold only verified identical 
     const normal = fixture();
     normal.indexedDB.Task[0].name = 'Quoted "id": false, rows brackets { } \\ and emoji 🌲';
     normal.indexedDB.Task.push({ ...normal.indexedDB.Task[0], id: 'second' });
-    assert.equal((await h.app.backup.inspectImport(JSON.stringify(normal))).recovery, undefined);
+    const expected = structuredClone(normal);
+    expected.indexedDB.Pomodoro[0].emergencyHistory = true;
+    assert.deepEqual((await h.app.backup.inspectImport(JSON.stringify(normal))).data, expected);
     const duplicate = JSON.stringify(normal).replace('"id":"t"', '"id":"t","\\u0069d":"t"');
     const preview = await h.app.backup.inspectImport(duplicate);
-    assert.deepEqual(preview.data, normal);
+    assert.deepEqual(preview.data, expected);
     assert.deepEqual(preview.recovery.details, [{ kind: 'repeat', position: '$["indexedDB"]["Task"][0]["id"]', selected: undefined }]);
     assert.equal(h.backups.length, 0);
 });
@@ -242,16 +246,23 @@ test('cross-table competing evidence reports both positions and never chooses a 
     assert.equal(h.backups.length, 0);
 });
 
-test('uncertain forest settlements preserve the existing ledger without importing reward history', async t => {
+test('uncertain forest settlement preserves the ledger and restores history without focus rewards', async t => {
     const h = await createApplication();
     t.after(h.dispose);
     h.storage.setItem('Sunlight', '456');
     const input = JSON.stringify(fixture()).replace('"Sunlight":"0"', '"Sunlight":"0","Sunlight":"900"');
     const preview = await h.app.backup.inspectImport(input);
     assert.equal(preview.recovery.preserveForest, true);
-    assert.equal(preview.recovery.omitted.Pomodoro, 1);
-    await h.app.backup.restoreImport(input);
-    assert.equal(h.app.forest.get('Sunlight'), 456);
-    assert.equal(h.app.business.getSnapshot().tasks.length, 1);
-    assert.deepEqual(h.app.business.getSnapshot().records, []);
+    assert.equal(preview.recovery.rewardExcluded, 1);
+    const expected = [{ ...fixture().indexedDB.Pomodoro[0], emergencyHistory: true }];
+    for (let attempt = 0; attempt < 2; attempt++) {
+        await h.app.backup.restoreImport(input);
+        assert.equal(h.app.forest.get('Sunlight'), 456);
+        assert.equal(h.app.business.getSnapshot().tasks.length, 1);
+        assert.deepEqual(h.app.business.getSnapshot().records, expected);
+        assert.deepEqual((await h.app.forest.rewards()).filter(row => row.itemType === 0), []);
+    }
+    const v3 = await h.app.backupV3.export();
+    await (await h.app.backupV3.prepareRestore(v3)).restore();
+    assert.deepEqual(h.app.business.getSnapshot().records, expected);
 });
