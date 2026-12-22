@@ -15,7 +15,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             await page.waitForFunction(()=>!!localStorage.getItem('FocusTodo.forestState'));
             if(!zh){
                 await page.evaluate(()=>new Promise((resolve,reject)=>{
-                    const request=indexedDB.open('PomodoroDB6',3);
+                    const request=indexedDB.open('PomodoroDB6',4);
                     request.onerror=()=>reject(request.error);
                     request.onsuccess=()=>{
                         const db=request.result,tx=db.transaction('Task','readwrite');

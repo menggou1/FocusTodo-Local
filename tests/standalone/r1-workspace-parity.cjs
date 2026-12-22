@@ -40,7 +40,7 @@ async function imageEqual(a,b,label){
 }
 async function nav(pair,id){await pair.old.locator('#'+id).click();await pair.new.locator('[data-project-id="'+id+'"] .workspace-nav').click();await pair.old.waitForTimeout(180)}
 async function open(pair,name){await task(pair.old,name).locator('[class*=TaskItem-name-]').click();await task(pair.new,name).locator('.workspace-task-name').click();await pair.old.locator('[class*=SubtaskList-root]').waitFor();await pair.new.locator('.legacy-detail-subtasks').waitFor();await pair.old.waitForTimeout(300);}
-async function rows(page,table){return page.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
+async function rows(page,table){return page.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
 (async()=>{
  fs.mkdirSync(out,{recursive:true});
  for(const locale of ['zh-CN','en'])for(const dark of [false,true]){

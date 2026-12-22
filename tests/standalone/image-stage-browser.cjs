@@ -1,10 +1,10 @@
 /* Production UI and separate synthetic browser profiles. */
-const {readV3Download, assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,readV3Download, assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const stageDB='PomodoroDB6-image-stage';
 
 async function persistentSource(page) {
-    return page.evaluate(async ()=>{
+    const result=await page.evaluate(async ()=>{
         const req=indexedDB.open('PomodoroDB6');
         const db=await new Promise((resolve,reject)=>{req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)});
         const names=Array.from(db.objectStoreNames), tx=db.transaction(names,'readonly');
@@ -15,6 +15,7 @@ async function persistentSource(page) {
         db.close();
         return {settings:Object.fromEntries(Object.entries(localStorage).sort(([a],[b])=>a.localeCompare(b))),rows:Object.fromEntries(names.map((name,i)=>[name,rows[i]]))};
     });
+    return {...result,settings:await logicalSettings(page)};
 }
 
 async function readStage(page, exists) {
@@ -74,9 +75,7 @@ async function readStage(page, exists) {
                     unknown_row:{dataUrl:images[2]},
                 }),UnknownImage:images[2],
             };
-            const seed= (portrait = avatar)=>current.evaluate(obj=>{
-                for(const [key,value] of Object.entries(obj))localStorage.setItem(key,value);
-            },{...setting,Portrait:portrait});
+            const seed= (portrait = avatar)=>seedSettingsFixture(current,'',{...setting,Portrait:portrait});
             const estimate=remaining=>current.evaluate(n=>{
                 Object.defineProperty(Object.getPrototypeOf(navigator.storage),'estimate',{configurable:true,
                     value:n===null?undefined:async()=>({usage:10000,quota:10000+n})});
@@ -160,7 +159,7 @@ async function readStage(page, exists) {
             await checkOriginal(before);
 
             await prepare();
-            await current.evaluate(portrait=>localStorage.setItem('Portrait',portrait),images[2]);
+            await seedSettingsFixture(current,'',{Portrait:images[2]});
             const changed=await persistentSource(current);
             await confirm().click();
             await trial().getByRole('alert').getByText(t(/Image settings changed/,/图片设置已变化/)).waitFor();
@@ -306,11 +305,8 @@ async function readStage(page, exists) {
                 await reset.waitFor({state:'detached'});
                 current.off('download',countDownload);
                 // Remove the synthetic corruption from this fixture for the successful reset case.
-                await current.evaluate(()=>{
-                    const key='lexible-custom-themes', themes=JSON.parse(localStorage.getItem(key));
-                    delete themes.custom_bad;
-                    localStorage.setItem(key,JSON.stringify(themes));
-                });
+                const themes=JSON.parse((await logicalSettings(current))['lexible-custom-themes']);delete themes.custom_bad;
+                await seedSettingsFixture(current,'',{'lexible-custom-themes':JSON.stringify(themes)});
                 await current.getByRole('button',{name:'Delete data',exact:true}).click();
                 const [download]=await Promise.all([
                     current.waitForEvent('download'),reset.locator('button.primary').click(),

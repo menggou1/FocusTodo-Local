@@ -1,28 +1,31 @@
 const assert=require('node:assert/strict');
 const {test}=require('node:test');
 const {webcrypto}=require('node:crypto');
-const {createApplication}=require('./core-helpers.cjs');
+const {createApplication,MemoryStorage}=require('./core-helpers.cjs');
 
 const create=options=>createApplication({...options,application:{backupCrypto:webcrypto,...options?.application}});
 const presetKey='FocusTodo.settingPresets';
 const journalKey='FocusTodo.presetApplyJournal';
+const rawPreset=async app=>(await app.repository.snapshot()).localStorage[presetKey]??null;
 
 
 test('preset CRUD is bounded and uses stable distinct IDs, with no credentials or image resources',async t=>{
-    const {app,storage,dispose}=await create();t.after(dispose);
+    const physical=new MemoryStorage();
+    physical.setItem('FocusTodoStandalone.data.Theme','custom_fixture');
+    physical.setItem('FocusTodoStandalone.data.flexible-active-custom-theme','custom_fixture');
+    physical.setItem('FocusTodoStandalone.data.Portrait','junk identity image');
+    const {app,storage,dispose}=await create({storage:physical});t.after(dispose);
     await app.settings.set('ringtoneVolume',0);
     await app.settings.set('autoBreakEnabled',false);
-    storage.setItem('Theme','custom_fixture');
-    storage.setItem('lexible-active-custom-theme','custom_fixture');
-    storage.setItem('Portrait','junk identity image');
     await app.presets.create('Deep work',['timer','sound','appearance']);
     const [created]=app.presets.list();
     assert.equal(created.values.ringtoneVolume,0);
     assert.equal(created.values.autoBreakEnabled,false);
     assert.equal(created.values.isDarkMode,null);
     assert(!Object.hasOwn(created.values,'theme'));
-    assert(!storage.getItem(presetKey).includes('custom_fixture'));
-    assert(!storage.getItem(presetKey).includes('junk identity image'));
+    assert(!(await rawPreset(app)).includes('custom_fixture'));
+    assert(!(await rawPreset(app)).includes('junk identity image'));
+    assert.equal(storage.getItem(presetKey),null);
     await app.presets.rename(created.id,'Renamed','Deep work');
     await app.presets.copy(created.id,'Duplicate');
     const [renamed,copied]=app.presets.list();
@@ -32,7 +35,7 @@ test('preset CRUD is bounded and uses stable distinct IDs, with no credentials o
     await assert.rejects(app.presets.remove(renamed.id,'Deep work'),{code:'preset-stale'});
     await app.presets.remove(renamed.id,'Renamed');
     assert.equal(app.presets.list()[0].id,copied.id);
-    assert.equal(storage.getItem('Portrait'),'junk identity image');
+    assert.equal(app.settings.profile().avatar,'junk identity image');
     assert.equal(storage.getItem('RtnVol'),'0');
     await assert.rejects(app.presets.create(' ',['timer']),{code:'preset-name'});
     for(let i=1;i<24;i++)await app.presets.copy(copied.id,'Copy '+i);
@@ -107,21 +110,21 @@ test('V3 restores the preset library; V2 compatibility omits it and reset safety
     const older=await app.backupV3.export();
     assert.equal((await app.backupV3.inspect(older)).presets,0);
     await app.presets.create('Backup preset',['timer','appearance']);
-    const raw=storage.getItem(presetKey);
+    const raw=await rawPreset(app);
     const archive=await app.backupV3.export();
     assert.equal((await app.backupV3.inspect(archive)).presets,1);
     const compat=await app.backup.prepareCompatibilityExport();
     assert(!Object.hasOwn(JSON.parse(await compat.file.text()).localStorage,presetKey));
     const legacy=await app.backup.export({format:'json'});
     await app.backup.reset();
-    assert.equal(storage.getItem(presetKey),null);
+    assert.equal(await rawPreset(app),null);
     assert.equal(backups.at(-1).localStorage[presetKey],raw);
     const v2=await app.backup.inspectImport(new Blob([legacy.bytes]));
     assert.equal(v2.data.localStorage[presetKey],raw);
     await (await app.backupV3.prepareRestore(archive)).restore();
-    assert.equal(storage.getItem(presetKey),raw);
+    assert.equal(await rawPreset(app),raw);
     await (await app.backupV3.prepareRestore(older)).restore();
-    assert.equal(storage.getItem(presetKey),null);
+    assert.equal(await rawPreset(app),null);
 });
 
 test('Default follows effective settings, identity changes only on confirmation, and active removal keeps settings',async t=>{
@@ -137,7 +140,7 @@ test('Default follows effective settings, identity changes only on confirmation,
     assert.equal(app.presets.activeId(),'');
     await confirm.apply();
     assert.equal(app.presets.activeId(),preset.id);
-    assert.equal(JSON.parse(storage.getItem(presetKey)).defaults.workInterval,1800);
+    assert.equal(JSON.parse(await rawPreset(app)).defaults.workInterval,1800);
     await app.settings.set('workInterval',2100);
     assert.equal(app.presets.list()[0].values.workInterval,1800);
     await app.presets.save(preset.id,JSON.stringify(preset));
@@ -157,12 +160,12 @@ test('Default follows effective settings, identity changes only on confirmation,
 
 test('identity write failures roll back the settings and preserve v1 libraries across V3 upgrade',async t=>{
     let inject=false;
-    const h=await create({application:{fault(point,{key}={}){
+    const old={version:1,items:[{id:'old-settings',name:'Old preset',categories:['timer'],values:{workInterval:2100}}]};
+    const physical=new MemoryStorage();physical.setItem('FocusTodoStandalone.data.'+presetKey,JSON.stringify(old));
+    const h=await create({storage:physical,application:{fault(point,{key}={}){
         if(inject&&point==='preset-setting-written'&&key===presetKey)throw Error('identity write failed');
     }}});
     const {app,storage}=h;t.after(h.dispose);
-    const old={version:1,items:[{id:'old-settings',name:'Old preset',categories:['timer'],values:{workInterval:2100}}]};
-    storage.setItem(presetKey,JSON.stringify(old));app.presets.refresh();
     assert.equal(app.presets.activeId(),'');
     assert.deepEqual(app.presets.list(),old.items);
     const prior=await app.backupV3.export();
@@ -170,7 +173,7 @@ test('identity write failures roll back the settings and preserve v1 libraries a
     const preview=await app.presets.prepareApply('old-settings',['timer']);
     inject=true;
     await assert.rejects(preview.apply(),/identity write failed/);
-    assert.equal(storage.getItem(presetKey),JSON.stringify(old));
+    assert.equal(await rawPreset(app),JSON.stringify(old));
     assert.equal(app.settings.getSnapshot().workInterval,1500);
     assert.equal(app.presets.activeId(),'');
     inject=false;

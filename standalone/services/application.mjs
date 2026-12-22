@@ -1,5 +1,6 @@
 import { createPresetJournal, presetJournalKey } from './preset-journal.mjs';
 import { createPresetService } from './preset-service.mjs';
+import { presetImageOwners,presetKey } from './preset-model.mjs';
 import { projectBackupFor221 } from './backup-v2-compat.mjs';
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
@@ -18,6 +19,7 @@ import { createBusinessService } from './business.mjs';
 import { createNetworkService } from './network.mjs';
 import { createWallpaperService } from './wallpaper.mjs';
 import { captureImageSettings, inspectLocalImages } from './image-integrity.mjs';
+import { createImageResourceStorage } from './image-resources.mjs';
 import { createImageStage } from './image-stage.mjs';
 import { createAudioService } from './audio.mjs';
 import { createNotificationService, createReminderService } from './notifications.mjs';
@@ -36,7 +38,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
     decodeStoredImage, inspectV3InWorker, exportV3InWorker, observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
-    const storage = createScopedStorage(physicalStorage, storagePrefix), releases = releaseMetadata(metadataSource);
+    const imageResources=createImageResourceStorage(createScopedStorage(physicalStorage,storagePrefix),backupCrypto??globalThis.crypto);
+    const storage=imageResources.storage, releases = releaseMetadata(metadataSource);
     invariant(!appVersion || appVersion === releases.version, 'Application/release metadata mismatch');
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
     const core = createTimerCore({ translate }), codec = createBackupCodec({ compression, translate });
@@ -71,11 +74,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             if (error.code !== 'cancelled') report(error);
         });
     };
-    const presetJournal = createPresetJournal(storage,fault);
+    const presetJournal = createPresetJournal(storage,fault,imageResources.committedValue);
     const journal = themeFactory.create({ get: key => storage.getItem(key), set: (key, value) => storage.setItem(key, value), remove: key => storage.removeItem(key),
         assertWritable() { invariant(!data.maintenance, 'Recover data maintenance before changing themes', 'conflict'); } });
     const refresh = async () => {
         if (disposed || halted || !ready || data.maintenance) return;
+        await data.refreshImageSettings();
         settings.refresh(); presets.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
     };
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
@@ -97,7 +101,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             const result = await v3.encodeChunked(snapshot, readableGzip);
             await saveBackup(result.file, prefix, result.fallback || !readableGzip);
         }), translate, fault,
-        recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,
+        recoverTheme: () => journal.recover(), recoverPresets: presetJournal.recover,imageResources,
         emit(type, detail) {
             if (['image-stage-changed','maintenance','versionchange','blocked','invalidated'].includes(type)) {
                 imageStageRevision++;
@@ -136,12 +140,22 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     },
         async commit(changes, guard = () => true) {
             const expected = journal.read();
-            return data.themeStorageOperation(() => {
+            const result=await data.themeStorageOperation(() => {
                 const actual = journal.read();
                 invariant(Object.keys(expected).every(key => expected[key] === actual[key]), 'Theme changed; refresh and retry', 'conflict');
                 invariant(guard(), 'Theme operation cancelled', 'cancelled');
-                const result = journal.commit(changes); data.changed('settings'); return result;
+                const retained=new Set(presetImageOwners(storage.getItem(presetKey)).map(owner=>owner.themeId));
+                if(retained.size||actual.themes?.includes('presetOnly')){
+                    const before=JSON.parse(actual.themes||'{}'),next=JSON.parse(Object.hasOwn(changes,'themes')?changes.themes||'{}':actual.themes||'{}');
+                    const active=Object.hasOwn(changes,'active')?changes.active:actual.active;
+                    for(const id of retained)if(!Object.hasOwn(next,id)&&Object.hasOwn(before,id))next[id]={...before[id],presetOnly:true};
+                    for(const [id,row] of Object.entries(next))if(row?.presetOnly===true&&!retained.has(id)&&active!==id)delete next[id];
+                    const library=JSON.stringify(next);
+                    if(library!==(actual.themes||'{}')||Object.hasOwn(changes,'themes'))changes={...changes,themes:library};
+                }
+                return journal.commit(changes);
             });
+            data.changed('settings');return result;
         },
     });
     const network = createNetworkService({ fetch: transport, origin, settings, setTimeout: schedule, clearTimeout: cancel });
@@ -184,8 +198,11 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         await timer.recover(); await business.refresh();
         if (!storageVersion) activate();
     } catch (error) { dispose(); throw error; }
-    const captureImages = () => captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
-        () => disposed || halted || data.maintenance || storage.getItem(presetJournalKey) !== null);
+    const captureImages = () => {
+        imageResources.checkLegacy();
+        return captureImageSettings(key => storage.getItem(key), themeFactory.KEYS, themeFactory.JOURNAL_KEY,
+            () => disposed || halted || data.maintenance || storage.getItem(presetJournalKey) !== null);
+    };
     const yieldTurn = () => new Promise(resolve => schedule(resolve, 0));
     const scanImages = (snapshot, signal, onReadable) => inspectLocalImages(snapshot, { decode: decodeStoredImage, signal, yieldTurn, onReadable });
     const imageStage = createImageStage({
@@ -194,7 +211,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         protectImport: body=>data.themeStorageOperation(body,{inspect:true,resourcePreparation:true}),
         resourceVersion: {clientVersion:storageVersion,schemaVersion:data.DB_VERSION},
     });
-    const imageStorageKeys = new Set(['Portrait', presetJournalKey, themeFactory.JOURNAL_KEY, ...Object.values(themeFactory.KEYS)]
+    const imageStorageKeys = new Set(['Portrait',presetKey, presetJournalKey, themeFactory.JOURNAL_KEY, ...Object.values(themeFactory.KEYS)]
         .map(key => storagePrefix + key));
     const v3 = createV3Backup({ crypto: backupCrypto, validate: data.validate, compression });
     async function exportChunked(compressRecords, signal, phase) {
@@ -239,6 +256,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         async inspectStoredImages(signal) {
             await yieldTurn();
             signal?.throwIfAborted();
+            await data.refreshImageSettings();
+            signal?.throwIfAborted();
             const source = captureImages();
             const revision = imageStageRevision, readable = [];
             const inventory = await scanImages(source, signal, ref => { readable.push(ref); });
@@ -253,11 +272,14 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return {...summary, stage, stageSpace};
         },
         isImageHealthStorageKey: key => key === null || imageStorageKeys.has(key),
+        inspectImageResources:data.inspectImageResources,
+        async clearImageOrphans(expected){const result=await data.clearImageOrphans(expected);data.changed('image-stage');return result},
         subscribeImageHealth(listener) {
             imageHealthListeners.add(listener);
             return () => { imageHealthListeners.delete(listener); };
         },
         async prepareImageStage(signal) {
+            await data.refreshImageSettings();
             const {preview, commit} = await imageStage.prepare(signal);
             return {preview, async commit(signal, available) {
                 const result = await commit(signal, available);

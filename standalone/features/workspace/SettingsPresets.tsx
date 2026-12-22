@@ -17,7 +17,7 @@ const labels:Record<string,readonly [string,string]>={
   completeSoundEnabled:['任务完成音效','Task completion sound'],workAlarm:['专注结束铃声','Focus alarm'],
   breakAlarm:['休息结束铃声','Break alarm'],bgMusic:['背景白噪声','Background noise'],
   ringtoneVolume:['提示音音量','Alert volume'],whiteNoiseVolume:['白噪声音量','White noise volume'],
-  isDarkMode:['深色模式','Color mode'],theme:['内置背景','Built-in wallpaper'],
+  isDarkMode:['深色模式','Color mode'],theme:['背景','Wallpaper'],
 };
 type Translate=(zh:string,en:string)=>string;
 const categoryName=(t:Translate,category:PresetCategory)=>({
@@ -97,7 +97,12 @@ export function SettingsPresets(){
   }
   const unavailable=busy||blocked;
   const describe=(field:string,item:PresetValue,caption:string)=>{
-    if(field==='theme')return item===null?t('自定义或未知背景','Custom or unknown wallpaper'):String(item);
+    if(field==='theme'){
+      if(item===null)return t('未知背景','Unknown wallpaper');
+      let background;
+      try{if(typeof item==='string'&&item.startsWith('custom_'))background=services.wallpaper.read()[item]}catch{/* Leave the stored ID visible if its metadata cannot be read. */}
+      return background?String(background.originalName||background.name||t('自定义背景','Custom wallpaper')):String(item);
+    }
     if(field==='isDarkMode')return item===null?t('跟随系统','Follow system'):item?t('深色','Dark'):t('浅色','Light');
     if(typeof item==='boolean')return <input className="legacy-switch" type="checkbox" role="switch" aria-label={caption} checked={item} readOnly disabled/>;
     if(typeof item==='string'&&/^(alm|bgm)_/.test(item)){
@@ -207,7 +212,7 @@ function PresetDialog({intent,active,close,afterSave}:{intent:Intent;active:bool
         </label>}
         {creating&&<>
           <CategoryInputs allowed={categories} selected={selected} setSelected={setSelected} disabled={pending} title={t('保存类别','Save categories')} t={t}/>
-          <p>{t('外观可保存显示模式和当前内置背景。自定义图片不会写入预设。','Appearance saves the color mode and any selected built-in wallpaper. Custom images stay out of presets.')}</p>
+          <p>{t('外观可保存显示模式和当前内置或自定义背景。预设共享本地图片资源。','Appearance saves the color mode and current built-in or custom wallpaper. Presets share local image resources.')}</p>
         </>}
         {intent.kind==='remove'&&<>
           <p className="preset-item-title">{intent.preset.name}</p>

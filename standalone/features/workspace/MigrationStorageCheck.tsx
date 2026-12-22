@@ -3,7 +3,8 @@ import {useWorkspace} from './Context';
 import {Dialog} from './Dialog';
 import {ImageStage} from './ImageStage';
 import {ResourceImportPreparation} from './ResourceImportPreparation';
-import type {CoreServices, LocalImageReference} from '../../services/core.mjs';
+import {confirmInApp} from '../../services/confirmation';
+import type {CoreServices, ImageResourceHealth, LocalImageReference} from '../../services/core.mjs';
 
 type Estimate =
   | {state:'pending'|'unavailable'|'failed'}
@@ -85,6 +86,7 @@ export function MigrationStorageCheck({close,openClearStage,openBackup}:{close()
 
   return <Dialog appTile className="legacy-backup-dialog local-data-check migration-storage-check" title={t(...storageHealthLabel)} close={close}>{dismiss=><>
     <div className="migration-storage-scroll" tabIndex={0} aria-label={t('空间预检结果','Storage check results')} role="region">
+      <ResourceHealth attempt={attempt} display={display} t={t}/>
       {table(t('本地图片数据','Local image data'),[
         [t('头像','Avatar'),images?.bytes.avatar??null],
         [t('壁纸与缩略图','Wallpapers and thumbnails'),images?.bytes.wallpapers??null],
@@ -105,13 +107,45 @@ export function MigrationStorageCheck({close,openClearStage,openBackup}:{close()
         : t('估算剩余空间小于已测得的图片数据量。','The estimated remaining quota is below the measured image data size.')}</p>}
       <StagingSpace space={images?.stageSpace??null} t={t} display={display} available={available}
         openClearStage={openClearStage} openBackup={openBackup}/>
-      <p>{t('迁移前请先保存旧版备份。迁移是否安全仍未知，包括旧标签页是否打开及写入能否隔离。','Save a backup from the old version before migration. Migration readiness remains unknown, including older tabs and whether writes can be isolated.')}</p>
+      <p>{t('升级前请先保存旧版备份并关闭旧标签页。当前资源表的完整性检查独立于暂存副本。','Save a backup from the old version and close old tabs before upgrading. The current resource table is checked independently of the staging copy.')}</p>
       <ImageHealth health={health} t={t} display={display}/>
       <ImageStage t={t} display={display}/>
       <ResourceImportPreparation t={t} display={display}/>
     </div>
     <footer><button type="button" aria-disabled={health==='pending'} onClick={()=>{if(health!=='pending'){setHealth('pending');setAttempt(n=>n+1)}}}>{t('重新检查图片','Check images again')}</button><button type="button" onClick={dismiss}>{text.close}</button></footer>
   </>}</Dialog>;
+}
+
+function ResourceHealth({attempt,display,t}:{attempt:number;display:(bytes:number|null)=>string;t:(zh:string,en:string)=>string}){
+  const {services,busy,blocked,run}=useWorkspace();
+  const [health,setHealth]=useState<ImageResourceHealth|'failed'|'stale'|null>(null);
+  const [revision,setRevision]=useState(0),[notice,setNotice]=useState('');
+  useEffect(()=>{
+    let live=true;
+    setHealth(null);
+    const unsubscribe=services.subscribeImageHealth(()=>{if(live){live=false;setHealth('stale')}});
+    void services.inspectImageResources().then(value=>{if(live)setHealth(value)},()=>{if(live)setHealth('failed')});
+    return()=>{live=false;unsubscribe()};
+  },[services,attempt,revision]);
+  const detail=typeof health==='object'?health:null;
+  async function clear(){
+    if(!detail||!detail.orphanIds.length||busy||blocked)return;
+    if(!await confirmInApp(t('清理孤立资源','Clear orphan resources'),t('删除 '+detail.orphanIds.length+' 个已核验无引用的图片资源（'+display(detail.orphanBytes)+'）？','Delete '+detail.orphanIds.length+' verified unreferenced image resources ('+display(detail.orphanBytes)+')?')))return;
+    setNotice('');
+    await run(async()=>{const result=await services.clearImageOrphans(detail);setNotice(t('已清理 '+result.count+' 个孤立资源。','Cleared '+result.count+' orphan resources.'))});
+    setRevision(n=>n+1);
+  }
+  return <section className="image-stage-health" aria-label={t('正式图片资源','Persistent image resources')}>
+    <h3>{t('正式图片资源','Persistent image resources')}</h3>
+    {detail?<><table className="legacy-backup-analysis"><tbody>
+      <tr><th scope="row">{t('资源总数','Resources')}</th><td>{detail.resources}</td></tr>
+      <tr><th scope="row">{t('图片引用','Image references')}</th><td>{detail.references}</td></tr>
+      <tr><th scope="row">{t('已核验孤立资源','Verified orphan resources')}</th><td>{detail.orphanIds.length} · {display(detail.orphanBytes)}</td></tr>
+      <tr><th scope="row">{t('未核验孤立资源','Unverified orphan resources')}</th><td>{detail.unverifiedOrphans}</td></tr>
+    </tbody></table><button className="reset-clear-stage" type="button" disabled={busy||blocked||!detail.orphanIds.length} onClick={()=>void clear()}>{t('清理孤立资源','Clear orphan resources')}</button></>:
+      <p role="status">{health==='failed'?t('资源或引用核验失败。','Resource or reference verification failed.'):health==='stale'?t('结果已失效，请重新检查。','Results are stale. Check again.'):t('正在核验正式资源和引用…','Verifying persistent resources and references…')}</p>}
+    {notice&&<p role="status">{notice}</p>}
+  </section>;
 }
 
 function StagingSpace({space,t,display,available,openClearStage,openBackup}:{space:Images['stageSpace']|null;
@@ -146,7 +180,7 @@ function StagingSpace({space,t,display,available,openClearStage,openBackup}:{spa
       {available!==null&&known!==null&&known>0&&available<known&&<p role="alert">{t('估算剩余配额小于这两类已识别 Blob 的逻辑字节合计。写入或替换可能失败，请先确认备份并核对副本。','Estimated remaining quota is below the combined recognized logical Blob bytes. Writes or replacements may fail; confirm your backup and review the copies first.')}</p>}
     </>}
     <p>{t('按已识别 Blob 的实际 size 求和，暂存和候选分别计入；不读取图片内容来推断容量，也不计未知键、清单元数据或数据库开销。不是磁盘占用、可释放空间或迁移就绪证明；浏览器可能共享底层存储。','Sums actual size of recognized Blobs, counting staging and candidate separately. This does not read image contents to infer size or count unknown keys, manifest metadata or database overhead. It is not disk usage, reclaimable space or proof of migration readiness; the browser may share underlying storage.')}</p>
-    <p>{t('应用仍使用原图。完整 V3 不包含这些隔离副本；先保存并检查备份，再按需选择撤销候选（保留暂存）或清除整份暂存（同时撤销候选）。以下入口只打开现有操作，不直接修改数据。','The app still uses originals. Full V3 excludes these isolated copies. Save and inspect a backup first, then optionally revoke the candidate (keep staging) or clear staging (also removes the candidate). These links only open existing operations; no data changes directly.')}</p>
+    <p>{t('应用从正式资源表读取图片。完整 V3 不包含这些隔离副本；可按需撤销候选（保留暂存）或清除整份暂存（同时撤销候选）。','The app reads images from the persistent resource table. Full V3 excludes these isolated copies. You can revoke the candidate (keep staging) or clear staging (also removes the candidate).')}</p>
     <div className="image-stage-actions">
       <button type="button" onClick={openBackup}>{t('打开完整 V3 备份','Open full V3 backup')}</button>
       {hasCandidate&&<button type="button" onClick={locatePreparation}>{t('前往候选核对与撤销','Go to candidate check and revocation')}</button>}

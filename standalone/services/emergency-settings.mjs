@@ -95,10 +95,10 @@ export function createEmergencySettingsService({crypto,now=Date.now,readSource,p
                 let applied=false;
                 return Object.freeze({summary:summary(payload),changes:immutable(changes),async restore(){
                     if(applied)fail('rescue-conflict');
-                    await protect(guard=>{
+                    await protect(async guard=>{
                         guard();
                         if(applied||Object.entries(watch).some(([name,value])=>storage.getItem(name)!==value))fail('rescue-conflict');
-                        if(Object.keys(target).length)journal.commit(before,target);
+                        if(Object.keys(target).length)await journal.commit(before,target);
                         applied=true;
                         if(Object.keys(target).length)onApplied();
                     });

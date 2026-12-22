@@ -24,7 +24,7 @@ const release=require('../../release.json');
    localStorage.setItem('WorkInterval','1800');localStorage.setItem('FocusTodo.releaseRead','7.1.1-local.1.9.3');return FocusLocalData.snapshot()});
   upgraded=true;h.requests.length=0;await p.goto(origin+'/FocusTodo-Local/');await p.getByTestId('app-shell').waitFor();
   await assertNoLegacyRuntime(p,h.requests);
-  const rows=()=>p.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('PomodoroDB6',3);r.onsuccess=()=>{const db=r.result,q=db.transaction('Task').objectStore('Task').getAll();q.onsuccess=()=>{db.close();resolve(q.result)}};r.onerror=()=>reject(r.error)}));
+  const rows=()=>p.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('PomodoroDB6',4);r.onsuccess=()=>{const db=r.result,q=db.transaction('Task').objectStore('Task').getAll();q.onsuccess=()=>{db.close();resolve(q.result)}};r.onerror=()=>reject(r.error)}));
   assert.deepEqual((await rows()).map(x=>[x.id,x.name]),before.indexedDB.Task.map(x=>[x.id,x.name]));
   assert.equal(await p.evaluate(()=>localStorage.getItem('WorkInterval')),'1800');
   assert.equal(await p.evaluate(()=>localStorage.getItem('FocusTodo.releaseRead')),'7.1.1-local.1.9.3');

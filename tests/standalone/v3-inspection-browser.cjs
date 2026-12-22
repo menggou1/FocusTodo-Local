@@ -122,7 +122,7 @@ async function benchmark(browser,origin,label) {
 async function persistence(page) {
     return page.evaluate(async()=>{
         const db=await new Promise((resolve,reject)=>{
-            const req=indexedDB.open('PomodoroDB6',3);
+            const req=indexedDB.open('PomodoroDB6',4);
             req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);
         });
         try{

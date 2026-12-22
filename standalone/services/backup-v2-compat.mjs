@@ -132,7 +132,9 @@ function portableImages(source, out, summary) {
     let library;
     try { library = JSON.parse(source['lexible-custom-themes'] ?? '{}'); } catch { summary.omittedImages++; }
     const wallpapers = Object.create(null);
+    const active = source['lexible-active-custom-theme'] || source.Theme;
     if (record(library)) for (const [id, row] of Object.entries(library)) {
+        if(row?.presetOnly===true&&id!==active){summary.omittedImages++;continue}
         if (!/^custom_[\w-]+$/.test(id) || !record(row) || !raster(row.dataUrl)) {
             summary.omittedImages++;
             continue;
@@ -144,7 +146,6 @@ function portableImages(source, out, summary) {
         else if (row.thumbnail !== undefined) summary.omittedImages++;
         if (row.originalDataUrl !== undefined) summary.omittedImages++;
     } else if (library !== undefined) summary.omittedImages++;
-    const active = source['lexible-active-custom-theme'] || source.Theme;
     if (Object.keys(wallpapers).length) out['lexible-custom-themes'] = JSON.stringify(wallpapers);
     if (Object.hasOwn(wallpapers, active)) {
         out['lexible-active-custom-theme'] = active;

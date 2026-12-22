@@ -1,5 +1,5 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
-import { parsePresets, presetKey } from './preset-model.mjs';
+import { parsePresets, presetKey, validatePresetThemes, themeLibraryKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { parseGoals } from './preferences.mjs';
@@ -23,6 +23,7 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     delete data.localStorage['FocusTodo.themeJournal'];
     delete data.localStorage[presetJournalKey];
     parsePresets(data.localStorage[presetKey]);
+    validatePresetThemes(data.localStorage[presetKey],data.localStorage[themeLibraryKey]);
     backupBaseTables.forEach(name => {
         const records = data.indexedDB[name];
         if (!Array.isArray(records)) throw new Error(translate('备份缺少数据表：') + name);

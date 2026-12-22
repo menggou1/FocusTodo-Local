@@ -35,7 +35,7 @@ async function checkDetails(o,n,locale,dark) {
  await n.screenshot({path:path.join(output,'task-details-'+locale+(dark?'-dark':'-light')+'.png')});
 }
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/inspector-dialogs'),results=[];
-async function rows(page,store){return page.evaluate(store=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);r.onsuccess=()=>{const db=r.result,q=db.transaction(store).objectStore(store).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}};r.onerror=()=>reject(r.error)}),store)}
+async function rows(page,store){return page.evaluate(store=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);r.onsuccess=()=>{const db=r.result,q=db.transaction(store).objectStore(store).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}};r.onerror=()=>reject(r.error)}),store)}
 async function check(locale,dark){
  const pair=await paired({locale,dark}),o=pair.old,n=pair.new,zh=locale==='zh-CN';
  try{

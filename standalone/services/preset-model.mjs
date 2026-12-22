@@ -5,6 +5,8 @@ import {invariant} from './errors.mjs';
 export const presetKey='FocusTodo.settingPresets';
 export const presetLimit=24;
 export const presetNameLimit=60;
+export const customPresetTheme=id=>typeof id==='string'&&/^custom_[\w-]+$/.test(id);
+export const themeLibraryKey='lexible-custom-themes';
 export const builtinThemes=Object.freeze({
     Leaf:'leaf',Ocean:'ocean',Trees:'trees',StarrySky:'starrysky',Desert:'desert',Forest:'forest',
     Mountain:'mountain',Beach:'beach',City:'city',Lake:'lake',
@@ -31,7 +33,7 @@ export function presetCategoryFields(categories) {
     return categories.flatMap(key=>presetFields[key]);
 }
 export function presetFieldValid(field,value) {
-    if (field==='theme') return typeof value==='string'&&Object.hasOwn(builtinThemes,value);
+    if (field==='theme') return typeof value==='string'&&(Object.hasOwn(builtinThemes,value)||customPresetTheme(value));
     try {
         if (field==='bgMusic'&&!noises.has(value) || ['workAlarm','breakAlarm'].includes(field)&&!alarms.has(value)) return false;
         validatePreferenceValue(field,value);
@@ -67,6 +69,23 @@ export function parsePresetLibrary(raw) {
 }
 export function parsePresets(raw) {
     return parsePresetLibrary(raw).items;
+}
+
+export function presetImageOwners(raw){
+    const library=parsePresetLibrary(raw),owners=[];
+    for(const item of library.items)if(customPresetTheme(item.values.theme))owners.push({id:'item:'+item.id,themeId:item.values.theme});
+    if(customPresetTheme(library.defaults?.theme))owners.push({id:'default',themeId:library.defaults.theme});
+    return owners;
+}
+
+export function validatePresetThemes(raw,themeRaw){
+    const owners=presetImageOwners(raw);
+    if(!owners.length)return owners;
+    const themes=readLegacyJson(themeRaw??'{}',{strict:true}).data;
+    invariant(record(themes)&&owners.every(({themeId})=>Object.hasOwn(themes,themeId)&&record(themes[themeId])&&
+        typeof themes[themeId].dataUrl==='string'&&/^data:image\//i.test(themes[themeId].dataUrl)),
+        'A setting preset references a missing custom wallpaper','preset-content');
+    return owners;
 }
 
 export const activeThemeKey='lexible-active-custom-theme';

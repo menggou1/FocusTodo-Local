@@ -8,7 +8,7 @@ const dark = process.env.FOCUS_SIDEBAR_DARK === '1';
 const labels = zh ? { editProject: '编辑清单', hideProject: '完成清单', deleteProject: '删除清单', editFolder: '编辑清单夹', deleteFolder: '删除清单夹', editTag: '编辑标签', deleteTag: '删除标签', search: '搜索', searchResults: '搜索结果', ok: '确定', clearSearch: '清除搜索', collapse: '折叠文件夹', expand: '展开文件夹' }
   : { editProject: 'Edit Project', hideProject: 'Complete', deleteProject: 'Delete Project', editFolder: 'Edit Folder', deleteFolder: 'Delete', editTag: 'Edit Tag', deleteTag: 'Delete', search: 'Search', searchResults: 'Search Results', ok: 'OK', clearSearch: 'Clear search', collapse: 'Collapse folder', expand: 'Expand folder' };
 const results = [];
-async function rows(page, table) { return page.evaluate(table => new Promise((resolve, reject) => { const r = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3); r.onerror = () => reject(r.error); r.onsuccess = () => { const db = r.result, q = db.transaction(table).objectStore(table).getAll(); q.onsuccess = () => { db.close(); resolve(q.result) }; q.onerror = () => reject(q.error) } }), table) }
+async function rows(page, table) { return page.evaluate(table => new Promise((resolve, reject) => { const r = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4); r.onerror = () => reject(r.error); r.onsuccess = () => { const db = r.result, q = db.transaction(table).objectStore(table).getAll(); q.onsuccess = () => { db.close(); resolve(q.result) }; q.onerror = () => reject(q.error) } }), table) }
 async function oldProjects(page) { return page.evaluate(async () => (await FocusLocalData.snapshot()).indexedDB.Project) }
 const oldRow = (page, id) => page.locator('#' + id);
 const newRow = (page, id) => page.locator(`[data-project-id="${id}"] > .workspace-nav`);

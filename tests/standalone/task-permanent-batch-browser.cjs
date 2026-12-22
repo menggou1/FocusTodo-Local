@@ -14,7 +14,7 @@ const action=async(p,name,entry)=>{await task(p,name).click({button:'right'});aw
 async function create(p,name){const input=p.locator('main .workspace-add-task input');await input.fill(name);await input.press('Enter');await task(p,name).waitFor();return task(p,name).getAttribute('data-task-id')}
 async function state(p){
     return p.evaluate(dbName=>new Promise((resolve,reject)=>{
-        const q=indexedDB.open(dbName,3);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
+        const q=indexedDB.open(dbName,4);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
             const db=q.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
             for(const name of names){const r=tx.objectStore(name).getAll();r.onsuccess=()=>tables[name]=r.result}
             tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>{db.close();reject(tx.error)};
@@ -23,7 +23,7 @@ async function state(p){
 }
 async function put(p,table,rows){
     await p.evaluate(({dbName,table,rows})=>new Promise((resolve,reject)=>{
-        const q=indexedDB.open(dbName,3);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
+        const q=indexedDB.open(dbName,4);q.onerror=()=>reject(q.error);q.onsuccess=()=>{
             const db=q.result,tx=db.transaction(table,'readwrite');
             for(const row of rows)tx.objectStore(table).put(row);
             tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};

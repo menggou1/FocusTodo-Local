@@ -13,7 +13,7 @@ const days = 1096, perDay = 32, zone = 'America/New_York';
 
 async function seed(page, dayCount=days, daily=perDay) {
     await page.evaluate(({dayCount,daily,database})=>new Promise((resolve,reject)=>{
-        const request=indexedDB.open(database,3);
+        const request=indexedDB.open(database,4);
         request.onerror=()=>reject(request.error);
         request.onsuccess=()=>{
             const db=request.result;

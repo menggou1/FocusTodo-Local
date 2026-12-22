@@ -84,7 +84,7 @@ async function run(locale,dark,width){
   await n.locator('[data-view=settings]').click();await n.getByRole('button',{name:zh?'通用':'General',exact:true}).click();await n.getByRole('checkbox',{name:zh?'专注森林':/Forest/i}).check();await n.getByTestId('close-page').click();await settle(pair);assert.equal(await n.locator('[data-view=forest]').count(),1);
   await n.reload();await n.getByTestId('app-shell').waitFor();assert.equal(await n.locator('[data-view=forest]').count(),1);
   // A long history exposes the former first-frame bitmap/CSS height mismatch.
-  await n.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Pomodoro','readwrite');for(let i=0;i<70;i++)tx.objectStore('Pomodoro').put({id:'long-'+i,state:0,taskId:'reports-task-4',endDate:Date.now()-i*86400000,interval:1500,pomodoroInterval:1500});tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}}));
+  await n.evaluate(()=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Pomodoro','readwrite');for(let i=0;i<70;i++)tx.objectStore('Pomodoro').put({id:'long-'+i,state:0,taskId:'reports-task-4',endDate:Date.now()-i*86400000,interval:1500,pomodoroInterval:1500});tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}}));
   await n.reload();await n.getByTestId('app-shell').waitFor();
   // A busy host can skip the complete 180ms animation between two native RAFs.
   // Check its frames with a controlled clock in a fresh copy of the same data,

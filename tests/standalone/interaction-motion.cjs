@@ -62,7 +62,7 @@ async function motionStart(page, id, y) {
 
 async function pauseWrites(page) {
     await page.evaluate(() => new Promise(resolve => {
-        const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+        const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
         open.onsuccess = () => {
             const db = open.result, transaction = db.transaction('Task', 'readwrite');
             const store = transaction.objectStore('Task');
@@ -110,7 +110,7 @@ const cases = [
             const immediate = boxes[0].checked && boxes[2].hasAttribute('data-completion-spin');
             const persisted = new Promise(resolve => {
                 const check = () => {
-                    const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+                    const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
                     open.onsuccess = () => {
                         const db = open.result, result = db.transaction('Task').objectStore('Task').getAll();
                         result.onsuccess = () => {
@@ -346,7 +346,7 @@ const cases = [
         await page.locator('[data-view=tasks]').click();
         await add(page, 'Chart task');
         await page.evaluate(id => new Promise((resolve, reject) => {
-            const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+            const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
             open.onerror = () => reject(open.error);
             open.onsuccess = () => {
                 const db = open.result, tx = db.transaction(['Project', 'Task'], 'readwrite');

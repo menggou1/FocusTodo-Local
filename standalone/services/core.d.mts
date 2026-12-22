@@ -134,6 +134,7 @@ export interface AudioService {
 }
 export type LocalImageKind = 'avatar'|'avatarOriginal'|'wallpaper'|'wallpaperOriginal'|'thumbnail';
 export type LocalImageReference = {kind: LocalImageKind; themeId: string|null};
+export type ImageResourceHealth={revision:number;resources:number;references:number;orphanIds:string[];orphanBytes:number;unverifiedOrphans:number};
 export type ImageStageHealth =
     | {state: 'empty'|'unavailable'|'damaged'|'limited'}
     | {state: 'checked'; unlinked: number; results: (LocalImageReference & {
@@ -171,6 +172,8 @@ export interface CoreServices {
     }>;
     revokeResourceCandidate(signal:AbortSignal):Promise<'revoked'|'empty'>;
     isImageHealthStorageKey(key: string|null): boolean;
+    inspectImageResources():Promise<ImageResourceHealth>;
+    clearImageOrphans(expected:ImageResourceHealth):Promise<{count:number;bytes:number}>;
     subscribeImageHealth(listener: () => void): () => void;
     inspectStoredImages(signal: AbortSignal): Promise<{
         bytes: {avatar: number | null; wallpapers: number | null};

@@ -3,9 +3,12 @@ import { trashProjectId, trashProjectType, isPermanentTrashMarker } from '../dom
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { preferenceDefinitions } from './preferences.mjs';
-import { backupDbVersion as DB_VERSION, backupBaseTables as BASE, backupRowKeys as keys, validDate, validateBackup } from './backup-validation.mjs';
+import { backupDbVersion, backupBaseTables as BASE, backupRowKeys as keys, validDate, validateBackup } from './backup-validation.mjs';
+import { imageResourceStores } from './image-resources.mjs';
+export const DB_VERSION=4;
 const DATA = BASE.concat('TimerSession');
-const ALL = DATA.concat('LocalMeta');
+const LEGACY_STORES=DATA.concat('LocalMeta');
+const ALL = LEGACY_STORES.concat(imageResourceStores);
 const indexes = {
     Project: ['state', 'sync', 'parentId'], Task: ['projectId', 'deadline', 'reminderDate', 'finishedDate', 'sync'],
     Subtask: ['taskId', 'sync', 'finishedDate'], Pomodoro: ['taskId', 'subtaskId', 'endDate', 'sync'],
@@ -14,9 +17,10 @@ const indexes = {
     Message: ['groupId', 'userId', 'state', 'sync', 'creationDate', 'replyUserId', 'replyMessageId', 'parentId', 'username']
 };
 export function checkSchema(db, tx) {
-    const legacy = db.version < DB_VERSION;
+    const legacy = db.version < 3;
+    const expected=db.version<DB_VERSION?LEGACY_STORES:ALL;
     const stores = Array.from(db.objectStoreNames);
-    if (stores.some(name => !ALL.includes(name)) || (!legacy && ALL.some(name => !stores.includes(name))))
+    if (stores.some(name => !expected.includes(name)) || (!legacy && expected.some(name => !stores.includes(name))))
         throw versionError('unsupported');
     for (const name of stores) {
         const store = tx.objectStore(name);
@@ -78,7 +82,7 @@ export async function checkDataVersion(indexedDB, databaseName, storageVersion, 
         });
     }
     if (!existing) return;
-    const supported = [1, 2, DB_VERSION];
+    const supported = [1, 2, 3, DB_VERSION];
     if (existing.version !== 0 && !supported.includes(existing.version)) throw versionError('unsupported');
     await inspectExistingDatabase(indexedDB, databaseName, signal, (db, finish) => {
         if (!supported.includes(db.version)) throw versionError('unsupported');
@@ -106,7 +110,7 @@ export async function checkDataVersion(indexedDB, databaseName, storageVersion, 
  */
 export function createDataService({ indexedDB, storage: localStorage, timerCore, backupCodec,
     databaseName, allowLegacyData = false, now: clockNow, randomUUID, appVersion, storageVersion, startupSignal, encodeBase64, translate = value => value, locks = null, channel = null,
-    emit: onEvent = () => {}, saveBackup, preserveUnrecognized, recoverTheme, recoverPresets, fault = () => {} }) {
+    emit: onEvent = () => {}, saveBackup, preserveUnrecognized, recoverTheme, recoverPresets, imageResources, fault = () => {} }) {
     if (!(databaseName?.startsWith('FocusTodoStandalone.') || allowLegacyData === true && databaseName === 'PomodoroDB6') || !indexedDB || !localStorage ||
         !timerCore || !backupCodec || ![clockNow, randomUUID, encodeBase64].every(value => typeof value === 'function')) {
         throw new Error('Explicit isolated data-service capabilities are required.');
@@ -117,6 +121,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     const rawRemove = localStorage.removeItem.bind(localStorage);
     const nativeTransaction = function (...args) { return this.transaction(...args); };
     let versionPublished = false, versionFailure;
+    let imagesReady=false;
     let dbPromise, lockPromise, tail = Promise.resolve(), maintenance = false;
     let localOperation = null, remoteOperation = null, invalidated = false, initializing = true, disposed = false;
     const connections = new Set();
@@ -325,6 +330,22 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             hold();
         });
     }
+    const imageTransaction=db=>(stores,mode,body)=>transaction(db,stores,mode,body);
+    async function refreshImages(db,verify=false){
+        if(imagesReady&&await imageResources.refresh(imageTransaction(db),verify))emit('image-stage-changed');
+    }
+    async function withImageSettings(db,lease,body,purge=false){
+        if(!imagesReady)return body(async()=>{});
+        imageResources.begin();
+        const flush=async()=>{
+            if(await imageResources.commit(imageTransaction(db),lease,purge)){emit('image-stage-changed');broadcast('image-stage')}
+        };
+        try{const result=await body(flush);await flush();return result}
+        finally{imageResources.finish()}
+    }
+    async function recoverPresetSettings(db,lease){
+        await withImageSettings(db,lease,flush=>recoverPresets?.(flush));
+    }
     function themeStorageOperation(body, {inspect=false, resourcePreparation=false}={}) {
         return exclusive(()=>maintenanceLock(async lease=>{
             if(maintenance || invalidated)throw new Error(translate('本地数据维护中，请等待完成后刷新。'));
@@ -350,10 +371,11 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     ?fail(new Error(translate('存在待恢复的数据维护，请刷新。'))):done();
             });
             lease.assert();
+            await refreshImages(db);
             if ((inspect||resourcePreparation) && localStorage.getItem(presetJournalKey)!==null)
                 throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
-            if (!inspect&&!resourcePreparation) recoverPresets?.();
-            return resourcePreparation?body(()=>lease.assert()):body();
+            if (!inspect&&!resourcePreparation) await recoverPresetSettings(db,lease);
+            return withImageSettings(db,lease,flush=>resourcePreparation?body(()=>lease.assert()):body(flush));
         }));
     }
     function sameOperation(marker, operation) {
@@ -402,17 +424,18 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             throw error;
         }
     }
-    async function snapshotUnlocked(operation, readOnly = false, signal) {
+    async function snapshotUnlocked(operation, readOnly = false, signal,lease=operation?.lease) {
         signal?.throwIfAborted();
         const db = await open();
+        await refreshImages(db,true);
         if (readOnly) {
             if (localStorage.getItem('FocusTodo.themeJournal') !== null) throw new Error(translate('主题设置有待恢复，请刷新后重试。'));
             if (localStorage.getItem(presetJournalKey)!==null)
                 throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
         } else {
             if (storageVersion) await transaction(db, ['LocalMeta'], 'readonly', () => {});
-            recoverPresets?.();
-            recoverTheme?.();
+            await recoverPresetSettings(db,lease);
+            await withImageSettings(db,lease,()=>recoverTheme?.());
         }
         signal?.throwIfAborted();
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
@@ -436,7 +459,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         });
         signal?.throwIfAborted();
         return {
-            meta: { app: 'FocusTodo', exportVersion: 2, exportDate: new Date(clockNow()).toISOString(), dbName: DB_NAME, dbVersion: DB_VERSION, patch: appVersion },
+            meta: { app: 'FocusTodo', exportVersion: 2, exportDate: new Date(clockNow()).toISOString(), dbName: DB_NAME, dbVersion: backupDbVersion, patch: appVersion },
             indexedDB: indexedDBData, localStorage: storageSnapshot()
         };
     }
@@ -489,18 +512,18 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         journalOwned(journal, operation);
         operation.lease.assert();
         if (journal.phase === 'rollback') {
-            applySettings(journal.backup.localStorage);
+            await withImageSettings(db,operation.lease,()=>applySettings(journal.backup.localStorage));
             await clearOperation(db, operation, true);
             return;
         }
         // Older interrupted imports may still have consent in their journal.
-        try { applySettings(portableSettings(journal.target)); }
+        try { await withImageSettings(db,operation.lease,()=>applySettings(portableSettings(journal.target)),journal.reset===true); }
         catch (error) {
             // Persist the rollback decision with the original rows. A crash or a
             // second settings failure must resume rollback, never replay target.
             await replaceRows(db, journal.backup, journal, operation, 'rollback');
             operation.lease.assert();
-            try { applySettings(journal.backup.localStorage); }
+            try { await withImageSettings(db,operation.lease,()=>applySettings(journal.backup.localStorage)); }
             catch (rollbackError) { throw new Error(translate('设置恢复与回滚未完成，请刷新重试；恢复日志已保留：') + rollbackError.message); }
             await clearOperation(db, operation, true);
             const failure = new Error(translate('设置恢复失败，数据库与设置已回滚：') + error.message);
@@ -544,8 +567,23 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             const db = await open();
             // Reject a concurrently claimed version before touching recovery journals.
             await transaction(db, ['LocalMeta'], 'readonly', () => {});
-            recoverPresets?.();
+            // A legacy import or preset journal must settle before copying the
+            // legacy source. After cutover recovery uses the authoritative graph.
+            const hasImageState=imageResources&&await transaction(db,['ImageSettings'],'readonly',(tx,done)=>{
+                const request=tx.objectStore('ImageSettings').getKey('settings');request.onsuccess=()=>done(request.result!==undefined);
+            });
+            if(imageResources&&!hasImageState&&storageVersion)await transaction(db,['LocalMeta'],'readonly',(tx,done,fail)=>{
+                const request=tx.objectStore('LocalMeta').get(siteVersionKey);
+                request.onsuccess=()=>{
+                    if(request.result?.schemaVersion===DB_VERSION)fail(versionError('unverified'));
+                    else done();
+                };
+            });
+            if(imageResources&&hasImageState){await imageResources.initialize(imageTransaction(db),lease);imagesReady=true;}
+            await recoverPresetSettings(db,lease);
             await recoverLocked(db, lease);
+            await withImageSettings(db,lease,()=>recoverTheme?.());
+            if(imageResources&&!imagesReady){await imageResources.initialize(imageTransaction(db),lease);imagesReady=true;}
             await ensureSystemProjects(db);
             if (!storageVersion) await transaction(db, ['LocalMeta'], 'readwrite', tx => {
                 tx.objectStore('LocalMeta').put(versionRecord(protocolKey, appVersion, DB_VERSION));
@@ -581,7 +619,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             if (localOperation || invalidated) throw new Error(translate('本页数据已变化，请刷新后重试。'));
             const db = await open();
             await transaction(db, ['LocalMeta'], 'readonly', () => {});
-            recoverPresets?.();
+            await refreshImages(db);
+            await recoverPresetSettings(db,lease);
             await recoverLocked(db, lease);
             const operation = { operationId: randomUUID(), ownerId, lease };
             const stores = options.requireIdleTimer ? ['LocalMeta', 'TimerSession'] : ['LocalMeta'];
@@ -622,7 +661,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                         if (Object.hasOwn(backup.localStorage, key)) target.localStorage[key] = backup.localStorage[key];
                     }
                 }
-                const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup };
+                const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup,reset:options.reset===true };
                 await replaceRows(db, target, journal, operation, 'settings');
                 fault('replacement-committed');
                 await finishJournal(db, journal, operation);
@@ -923,9 +962,12 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         replace: initialized(replace), reset: initialized(reset), defaultBackup, putPomodoro: initialized(putPomodoro),
         createCalendarTask: initialized(createCalendarTask), putSchedule: initialized(putSchedule),
         themeStorageOperation: initialized(themeStorageOperation),
-        snapshot: initialized(() => exclusive(() => maintenanceLock(() => snapshotUnlocked()))),
+        refreshImageSettings:initialized(()=>exclusive(()=>maintenanceLock(async()=>{if(!maintenance)await refreshImages(await open())}))),
+        inspectImageResources:initialized(()=>themeStorageOperation(async()=>imageResources.inspect(imageTransaction(await open())),{inspect:true})),
+        clearImageOrphans:initialized(expected=>themeStorageOperation(async assert=>imageResources.clearOrphans(imageTransaction(await open()),expected,{assert}),{inspect:true,resourcePreparation:true})),
+        snapshot: initialized(() => exclusive(() => maintenanceLock(lease => snapshotUnlocked(undefined,false,undefined,lease)))),
         snapshotForInspection: initialized(signal => exclusive(
-            () => maintenanceLock(() => snapshotUnlocked(undefined, true, signal)), signal)),
+            () => maintenanceLock(lease => snapshotUnlocked(undefined, true, signal,lease),signal), signal)),
         get maintenance() { return maintenance || invalidated || disposed; },
         dispose() {
             disposed = true; maintenance = true;

@@ -10,7 +10,7 @@ const at=new Date('2027-01-02T12:00:00-05:00'),t=(en,cn)=>zh?cn:en;
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 async function seed(page){
     return page.evaluate(async ({databaseName,days,perDay})=>{
-        const db=await new Promise((resolve,reject)=>{const request=indexedDB.open(databaseName,3);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
+        const db=await new Promise((resolve,reject)=>{const request=indexedDB.open(databaseName,4);request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
         const tx=db.transaction(['Project','Task','Pomodoro'],'readwrite');
         for(const [id,name] of [['perf-a','Performance list A'],['perf-b','Performance list B']]){
             tx.objectStore('Project').put({id,name,type:1000,state:0,order:10,color:'4670F6',parentId:''});

@@ -8,7 +8,7 @@ const prior=process.env.FOCUS_RETEST_FAILED==='1'&&fs.existsSync(path.join(out,'
 const task=(p,name)=>p.locator('[class*=TaskItem-task],.workspace-task').filter({has:p.locator('[class*=TaskItem-name-],.workspace-task-name').filter({hasText:new RegExp('^'+name+'(?:\\s*#|$)')})}).first();
 const settle=p=>p.waitForTimeout(320);
 async function ready(p){await p.waitForFunction(()=>window.FocusLocalReady&&!document.documentElement.classList.contains('focus-starting'));await p.evaluate(()=>FocusLocalReady);await p.evaluate(()=>document.fonts.ready)}
-async function rows(p,table){return p.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
+async function rows(p,table){return p.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
 async function seed(pair){
  const input=pair.old.locator('[class*=TaskNewItem] input').first();await input.fill('R23 template');await input.press('Enter');await pair.old.getByText('R23 template',{exact:true}).waitFor();
  const backup=await pair.old.evaluate(()=>FocusLocalData.snapshot()),base=backup.indexedDB.Task[0],project=backup.indexedDB.Project.find(x=>x.type===7005),now=+new Date('2026-11-08T12:00:00+08:00');

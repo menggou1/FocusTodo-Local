@@ -8,7 +8,7 @@ const inspector='.legacy-record-inspector';
 
 async function manyLists(page){
     await page.evaluate(()=>new Promise((resolve,reject)=>{
-        const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);
+        const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
         open.onerror=()=>reject(open.error);
         open.onsuccess=()=>{
             const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');

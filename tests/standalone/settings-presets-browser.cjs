@@ -1,18 +1,15 @@
-const {readV3Download,assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,waitLogicalSetting,readV3Download,assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 
 const isolated=process.env.FOCUS_PRESETS_STANDALONE==='1';
 const prefix=isolated?'FocusTodoStandalone.data.':'';
 const presetKey='FocusTodo.settingPresets',journalKey='FocusTodo.presetApplyJournal';
-const snapshot=page=>page.evaluate(prefix=>Object.fromEntries(Object.entries(localStorage)
-    .filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value])),prefix);
-const seed=(page,fields)=>page.evaluate(({prefix,fields})=>{
-    for(const [key,value] of Object.entries(fields))localStorage.setItem(prefix+key,value);
-},{prefix,fields});
+const snapshot=async page=>Object.fromEntries(Object.entries(await logicalSettings(page)).filter(([key])=>key.startsWith(prefix)).map(([key,value])=>[key.slice(prefix.length),value]));
+const seed=(page,fields)=>seedSettingsFixture(page,prefix,fields);
 const ready=page=>page.getByTestId('app-shell').waitFor();
 const session=page=>page.evaluate(database=>new Promise((resolve,reject)=>{
-    const open=indexedDB.open(database,3);
+    const open=indexedDB.open(database,4);
     open.onerror=()=>reject(open.error);
     open.onsuccess=()=>{
         const db=open.result,read=db.transaction('TimerSession').objectStore('TimerSession').get('active');
@@ -261,11 +258,11 @@ async function exercise(browser,origin,url,{locale,colorScheme,width,complete}) 
             await choose(name);await doApply();
             await page.locator('[data-settings-tab=appearance]').click();
             await page.getByRole('button',{name:'Trees',exact:true}).click();
-            await page.waitForFunction(prefix=>localStorage.getItem(prefix+'Theme')==='Trees',prefix);
+            await waitLogicalSetting(page,prefix+'Theme','Trees');
             await page.locator('[data-settings-tab=presets]').click();await choose(name);
             await review.getByRole('checkbox',{name:'Focus and breaks'}).uncheck();
             await review.getByRole('checkbox',{name:'Sounds'}).uncheck();
-            await review.getByRole('row',{name:'Built-in wallpaper Trees Leaf',exact:true}).waitFor();
+            await review.getByRole('row',{name:'Wallpaper Trees Leaf',exact:true}).waitFor();
             await doApply();
             await page.locator('[data-settings-tab=appearance]').click();
             assert.equal(await page.getByRole('button',{name:'Leaf',exact:true}).getAttribute('aria-pressed'),'true');

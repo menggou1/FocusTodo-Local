@@ -8,7 +8,7 @@ const standalone=process.argv.includes('--standalone'),dbName=standalone?'FocusT
 const clock=new Date('2026-12-13T10:00:00Z');
 async function seed(page,rows,large=false) {
     return page.evaluate(({dbName,rows,large})=>new Promise((resolve,reject)=>{
-        const request=indexedDB.open(dbName,3);
+        const request=indexedDB.open(dbName,4);
         request.onerror=()=>reject(request.error);
         request.onsuccess=()=>{
             const db=request.result,tx=db.transaction(['Project','Task','Subtask'],'readwrite');
@@ -21,7 +21,7 @@ async function seed(page,rows,large=false) {
 }
 async function snapshot(page){
     return page.evaluate(dbName=>new Promise((resolve,reject)=>{
-        const request=indexedDB.open(dbName,3);
+        const request=indexedDB.open(dbName,4);
         request.onerror=()=>reject(request.error);
         request.onsuccess=()=>{
             const db=request.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
@@ -178,7 +178,7 @@ function reseal(bytes){
         // Different content under an existing original ID is a conflict,
         // not a duplicate or a license to replace.
         await q.evaluate(({dbName,id})=>new Promise((resolve,reject)=>{
-            const r=indexedDB.open(dbName,3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task'),get=store.get(id);
+            const r=indexedDB.open(dbName,4);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task'),get=store.get(id);
               get.onsuccess=()=>store.put({...get.result,name:'Edited target task'});
               tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};
         }),{dbName,id:records[1][1].id});

@@ -13,7 +13,7 @@ async function prepare(page, locale, rows) {
     await page.clock.setFixedTime(new Date(when('08:00')));
     await page.evaluate(async ({ name, rows, today }) => {
         const db = await new Promise((resolve, reject) => {
-            const opening = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+            const opening = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
             opening.onsuccess = () => resolve(opening.result);
             opening.onerror = () => reject(opening.error);
         });
@@ -58,7 +58,7 @@ async function drag(page, card, dx, dy, expectedTime, resize = false) {
 async function holdSchedule(page, update) {
     // Keep a synthetic IDB transaction ahead of the real app write in its queue.
     await page.evaluate(update => new Promise((resolve, reject) => {
-        const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+        const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
             const db = open.result, tx = db.transaction('Schedule', 'readwrite'), store = tx.objectStore('Schedule');

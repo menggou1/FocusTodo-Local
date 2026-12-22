@@ -3,7 +3,7 @@ process.env.FOCUS_RESTORE_SHARED='1';
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {execFileSync}=require('node:child_process');
 const out=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/d-i');
-async function rows(page,table){return page.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
+async function rows(page,table){return page.evaluate(table=>new Promise((resolve,reject)=>{const r=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{const db=r.result,q=db.transaction(table).objectStore(table).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),table)}
 async function idle(page){await page.waitForFunction(()=>!document.querySelector('.workspace-add-task input')?.disabled)}
 async function menu(page,old=false){const row=page.locator(old?'[class*=TaskItem-table-2]':'[data-testid=task-row]').first();await row.click({button:'right',position:{x:100,y:20}});const root=page.locator(old?'[class*=ContextMenu-contextmenu]':'.legacy-context-menu');await root.waitFor();await page.waitForTimeout(300);return root}
 const results=[];

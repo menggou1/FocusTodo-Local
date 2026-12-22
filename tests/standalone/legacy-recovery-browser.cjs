@@ -4,7 +4,7 @@ const { createAppServer } = require('../../scripts/app-server.cjs');
 async function snapshot(page) {
     return page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('PomodoroDB6', 3);
+            const request = indexedDB.open('PomodoroDB6',4);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
@@ -51,13 +51,20 @@ async function snapshot(page) {
                     await picker.setFiles({ name, mimeType: 'application/octet-stream', buffer: Buffer.from(bytes) });
                 }
                 const before = await snapshot(page);
-                for (const bytes of ['', '{"truncated":', 'FTBACKUP']) {
+                for (const bytes of ['', '{"truncated":']) {
                     await choose(bytes, 'incorrect.json');
                     await modal.locator('.legacy-backup-error').filter({ hasText: /UTF-8 JSON/ }).waitFor();
                     assert(await modal.locator('footer button.primary').isDisabled());
                     await modal.getByRole('button', { name: 'Cancel', exact: true }).click();
                     await modal.waitFor({ state: 'detached' });
                 }
+                await choose('FTBACKUP', 'incorrect.json');
+                const v3=page.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
+                await v3.getByText('The file is truncated or uses an unsupported V3 format.',{exact:true}).waitFor();
+                assert.equal(await v3.getByRole('button',{name:'Replace data and restore V3'}).count(),0);
+                await v3.getByRole('button',{name:'Close',exact:true}).click();
+                await v3.waitFor({state:'detached'});
+                assert.deepEqual(await snapshot(page),before);
                 await choose('{"indexedDB":{"Task":[{"id":"t","name":"first","name":"last"}]}}');
                 const conflicted = modal.getByRole('region', { name: 'Legacy recovery report' });
                 await conflicted.getByText(/Export a new JSON file/).waitFor();

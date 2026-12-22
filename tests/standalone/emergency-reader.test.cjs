@@ -17,14 +17,14 @@ async function fixture(t){
 }
 const open=(factory,name,version)=>new Promise((resolve,reject)=>{const q=factory.open(name,version);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
 async function meta(h,action){
-    const db=await open(h.indexedDB,name,3);
+    const db=await open(h.indexedDB,name,4);
     await new Promise((resolve,reject)=>{const tx=db.transaction('LocalMeta','readwrite');action(tx.objectStore('LocalMeta'));tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
     db.close();
 }
 test('rescue reader needs an existing protected current-schema library, never creates or opens known future schema',async()=>{
     const factory=new IDBFactory(),storage=new MemoryStorage(),r=await reader(factory,storage);
     await assert.rejects(r.discover(signal()),{code:'rescue-no-library'});assert.deepEqual(await factory.databases(),[]);
-    (await open(factory,name,4)).close();const before=await factory.databases();
+    (await open(factory,name,5)).close();const before=await factory.databases();
     const original=factory.open;factory.open=()=>{throw Error('Must not open known higher schema')};
     try{await assert.rejects(r.discover(signal()),{code:'incompatible-client'});assert.deepEqual(await factory.databases(),before)}
     finally{factory.open=original}
@@ -51,7 +51,7 @@ test('missing marker, pending cross-store journal and stale higher version all f
     await meta(h,s=>s.put({id:'settings-journal'}));await assert.rejects(r.discover(signal()),{code:'rescue-busy'});
     await meta(h,s=>{s.delete('settings-journal');s.delete('storage-version')});
     await assert.rejects(r.discover(signal()),{code:'incompatible-client'});
-    await meta(h,s=>s.put({id:'storage-version',family:'FocusTodoStandalone',protocol:1,appVersion:'4.0.0',schemaVersion:3}));
+    await meta(h,s=>s.put({id:'storage-version',family:'FocusTodoStandalone',protocol:1,appVersion:'4.0.0',schemaVersion:4}));
     await assert.rejects(r.list.exportList(p.id,signal()),{code:'incompatible-client',versionReason:'newer'});
 });
 test('occupied maintenance lease stops read, cancellation releases attempt and retry succeeds',async t=>{

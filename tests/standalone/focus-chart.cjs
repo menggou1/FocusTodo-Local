@@ -40,7 +40,7 @@ async function samples(canvas) {
             // The preset Tasks and the blue list otherwise share the same color.
             // Give their fixture rows distinct colors and colliding sort indices.
             await pair.new.evaluate(() => new Promise((resolve, reject) => {
-                const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+                const open = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
                 open.onerror = () => reject(open.error);
                 open.onsuccess = () => {
                     const db = open.result, tx = db.transaction('Project', 'readwrite'), store = tx.objectStore('Project');

@@ -1,5 +1,5 @@
 /* Actual download and preview from the production on-device report entry. */
-const {assert,fs,path,evidence,launch,contextFor,deferred}=require('./helpers.cjs');
+const {seedSettingsFixture,assert,fs,path,evidence,launch,contextFor,deferred}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.env.FOCUS_EXPORTS_STANDALONE==='1';
@@ -18,11 +18,10 @@ function csvRows(text) {
 }
 
 async function seed(page, fixture) {
-    return page.evaluate(async ({nickname,listName,dark,prefix,databaseName})=>{
+    const avatar=await page.evaluate(async ({nickname,listName,dark,prefix,databaseName})=>{
         const canvas=document.createElement('canvas');canvas.width=24;canvas.height=24;
         const ctx=canvas.getContext('2d');ctx.fillStyle='#ff00ff';ctx.fillRect(0,0,24,24);
         const avatar=canvas.toDataURL();
-        localStorage.setItem(prefix+'Portrait',avatar);
         localStorage.setItem(prefix+'cookie.NAME',btoa(unescape(encodeURIComponent(nickname))));
         localStorage.setItem(prefix+'DarkMode',String(dark));
         const open=indexedDB.open(databaseName);
@@ -43,6 +42,8 @@ async function seed(page, fixture) {
         await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});db.close();
         return avatar;
     },{...fixture,prefix,databaseName});
+    await seedSettingsFixture(page,prefix,{Portrait:avatar});
+    return avatar;
 }
 
 async function persisted(page) {

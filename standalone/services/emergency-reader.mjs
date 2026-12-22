@@ -1,6 +1,6 @@
 // A deliberately separate capability: no repository initialization, writes,
 // storage publication, maintenance recovery or full-table reads.
-import {checkSchema} from './data.mjs';
+import {checkSchema,DB_VERSION} from './data.mjs';
 import {backupDbVersion,backupBaseTables} from './backup-validation.mjs';
 import {checkStoredVersion,readVersionRecords,versionError} from './storage-version.mjs';
 import {presetJournalKey} from './preset-journal.mjs';
@@ -8,6 +8,7 @@ import {ServiceError} from './errors.mjs';
 import {createEmergencyListService} from './emergency-list.mjs';
 import {createEmergencyFocusService} from './emergency-focus.mjs';
 import {createEmergencySettingsService} from './emergency-settings.mjs';
+import {imageResourceStores} from './image-resources.mjs';
 
 const allStores=[...backupBaseTables,'TimerSession','LocalMeta'];
 const fail=code=>new ServiceError(code,code);
@@ -49,7 +50,7 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
             active.throwIfAborted();
             const row=catalog.find(r=>r.name===databaseName);
             if(!row)throw fail('rescue-no-library');
-            if(row.version!==backupDbVersion||catalog.find(r=>r.name===lockName)?.version!==1)throw versionError('unsupported');
+            if(![backupDbVersion,DB_VERSION].includes(row.version)||catalog.find(r=>r.name===lockName)?.version!==1)throw versionError('unsupported');
             lock=await openExact(indexedDB,lockName,1,active);
             lock.onversionchange=()=>controller.abort(versionError('busy'));
             if(lock.objectStoreNames.length!==1||!lock.objectStoreNames.contains('ownership'))throw versionError('unsupported');
@@ -75,11 +76,11 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
                         // this store. Keep our readonly lease live until the
                         // guarded main transaction completes.
                         void (async()=>{
-                            db=await openExact(indexedDB,databaseName,backupDbVersion,active);
+                            db=await openExact(indexedDB,databaseName,row.version,active);
                             db.onversionchange=()=>controller.abort(versionError('busy'));
                             return await new Promise((done,rejectMain)=>{
                                 active.throwIfAborted();
-                                const tx=db.transaction(allStores,'readonly');
+                                const tx=db.transaction(db.version===DB_VERSION?allStores.concat(imageResourceStores):allStores,'readonly');
                                 let value,error,consumed=false;
                                 const stop=()=>{try{tx.abort()}catch{/* settled */}};
                                 const failTx=e=>{error=e;stop()};
@@ -94,7 +95,12 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
                                         try{
                                             checkStoredVersion(protocol,storageVersion,db.version,true);
                                             checkStoredVersion(site,storageVersion,db.version,true);
-                                            if(protocol.appVersion!==site.appVersion||protocol.schemaVersion!==db.version||site.schemaVersion!==db.version)throw versionError('unverified');
+                                            // A failed image migration can leave schema 4 with the
+                                            // previous protected schema-3 markers. Read unchanged
+                                            // business tables under the same maintenance lease.
+                                            const pendingImageUpgrade=db.version===DB_VERSION&&protocol.schemaVersion===backupDbVersion&&site.schemaVersion===backupDbVersion;
+                                            if(protocol.appVersion!==site.appVersion||(!pendingImageUpgrade&&
+                                                (protocol.schemaVersion!==db.version||site.schemaVersion!==db.version)))throw versionError('unverified');
                                             const maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
                                             journal.onsuccess=()=>{
                                                 try{

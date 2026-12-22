@@ -1,12 +1,12 @@
 const {installV3ExportProbe}=require('./v3-export-probe.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
-const {readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,waitLogicalSetting,readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
 const ready=page=>page.getByTestId('app-shell').waitFor();
-async function store(page,name){return page.evaluate(name=>new Promise((resolve,reject)=>{const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,q=db.transaction(name).objectStore(name).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),name)}
+async function store(page,name){return page.evaluate(name=>new Promise((resolve,reject)=>{const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);open.onerror=()=>reject(open.error);open.onsuccess=()=>{const db=open.result,q=db.transaction(name).objectStore(name).getAll();q.onsuccess=()=>{db.close();resolve(q.result)}}}),name)}
 async function closePage(page){if(await page.getByTestId('close-page').isVisible())await page.getByTestId('close-page').click()}
 async function add(page,name){await closePage(page);await page.locator('[data-view="tasks"]').click();const input=page.locator('.workspace-add-task input');await input.fill(name);await input.press('Enter');await page.getByRole('button',{name,exact:true}).waitFor()}
 async function formSave(page){const dialog=page.locator('dialog.workspace-dialog[open]').last();await dialog.getByRole('button',{name:'Save',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('dialog.workspace-dialog[open]'))}
@@ -225,7 +225,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const start=Date.parse('2026-11-01T01:20:00-05:00'), interval=1500;
    await page.clock.setFixedTime(new Date('2026-11-01T12:00:00-05:00'));
    await page.evaluate(({start,interval})=>new Promise((resolve,reject)=>{
-    const opening=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);
+    const opening=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
     opening.onerror=()=>reject(opening.error);
     opening.onsuccess=()=>{
      const db=opening.result,tx=db.transaction(['Schedule','Pomodoro'],'readwrite');
@@ -294,7 +294,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const waitPaint=url=>page.waitForFunction(fragment=>getComputedStyle(document.querySelector('.domain-forest-scene')).backgroundImage.includes(fragment),url);
     await page.waitForFunction(key=>!!JSON.parse(localStorage.getItem(key))?.calendar,ledgerKey);
     await page.evaluate(async()=>{await new Promise((resolve,reject)=>{
-     const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+     const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>{
       const db=q.result,tx=db.transaction('Pomodoro','readwrite');
       tx.objectStore('Pomodoro').put({id:'fixture-forest-scene',interval:120,pomodoroInterval:120,endDate:Date.now()-86400001,state:0});
       tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
@@ -815,7 +815,7 @@ function snapshot(page){return page.evaluate(async()=>{
      localStorage.setItem(ledgerKey,JSON.stringify(ledger));
      if(!id)return;
      await new Promise((resolve,reject)=>{
-      const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);
+      const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
       request.onsuccess=()=>{
        const db=request.result,tx=db.transaction('Pomodoro','readwrite');
        tx.objectStore('Pomodoro').put({id,interval:120,pomodoroInterval:120,endDate:Date.now()-86400001,state:0});
@@ -1005,7 +1005,7 @@ function snapshot(page){return page.evaluate(async()=>{
    // This fixture lives only in the temporary browser context created by run().
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.version===2);
    await page.evaluate(async()=>{
-    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>{
      const db=q.result,tx=db.transaction('Pomodoro','readwrite');tx.objectStore('Pomodoro').put({id:'forest-ui',interval:2400,endDate:Date.now()-86400000,state:0});
      tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
     }});
@@ -1032,7 +1032,7 @@ function snapshot(page){return page.evaluate(async()=>{
   await run(browser,engine,'forest daily reduced motion, failed batch retry and closing during collection',async({page})=>{
    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.calendar);
    await page.evaluate(async()=>{
-    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>{
+    await new Promise((resolve,reject)=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>{
      const db=q.result,tx=db.transaction('Pomodoro','readwrite');
      for(const id of ['first','second'])tx.objectStore('Pomodoro').put({id,interval:180,endDate:Date.now()-86400000,state:0});
      tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
@@ -1061,7 +1061,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';
    await page.waitForFunction(key=>JSON.parse(localStorage.getItem(key))?.version===2,ledgerKey);
    await page.evaluate(async()=>{
-    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>resolve(q.result)});
+    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>resolve(q.result)});
     await new Promise((resolve,reject)=>{const tx=db.transaction('Pomodoro','readwrite');
      for(const id of ['one','two','shared'])tx.objectStore('Pomodoro').put({id,interval:180,endDate:Date.now()-86400000,state:0});
      tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
@@ -1107,7 +1107,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const day=86400000,time=await page.evaluate(()=>Date.now());
    await page.evaluate(async({time,day})=>{
     localStorage.setItem('FocusTodoStandalone.data.FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{Sunlight:'100'}}));
-    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);q.onsuccess=()=>resolve(q.result)});
+    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>resolve(q.result)});
     await new Promise((resolve,reject)=>{const tx=db.transaction(['Pomodoro','Task'],'readwrite');
      for(const [id,delay] of [['first',8000],['second',3600000],['third',7200000],['clipped',7300000]])
       tx.objectStore('Pomodoro').put({id,endDate:time-day+delay,interval:28800,state:0});
@@ -1298,7 +1298,7 @@ function snapshot(page){return page.evaluate(async()=>{
    let downloads=0;page.on('download',()=>downloads++);
    const before=await snapshot(page);await open.click();
    await dialog.getByRole('table').waitFor();assert.equal(await dialog.getByRole('row',{name:/^Tasks /}).getByRole('cell').textContent(),mode==='dark'?'1':'0');
-   await dialog.getByText('IndexedDB · Database version 3').waitFor();await dialog.getByText(/Migration readiness is unknown/).waitFor();
+   await dialog.getByText('IndexedDB · Database version 4').waitFor();await dialog.getByText(/Available capacity, resource integrity and older client activity require separate verification/).waitFor();
    assert(await dialog.evaluate(el=>{const b=el.getBoundingClientRect();return b.left>=0&&b.right<=innerWidth+1&&b.top>=0&&b.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1}));
    const columns=await dialog.getByRole('table').evaluate(table=>Array.from(table.rows,row=>{
     const [label,count]=row.cells,range=document.createRange();
@@ -1324,12 +1324,13 @@ function snapshot(page){return page.evaluate(async()=>{
   for(const [locale,mode] of [['en','light'],['zh-CN','dark']])await run(browser,engine,'avatar crop '+locale+' '+mode,async({page})=>{
    const zh=locale==='zh-CN';
    const key='FocusTodoStandalone.data.Portrait';
-   const stored=()=>page.evaluate(key=>localStorage.getItem(key),key);
-   const previous=await page.evaluate(key=>{
+   const stored=async()=>(await logicalSettings(page))[key]??null;
+   const previous=await page.evaluate(()=>{
     const canvas=document.createElement('canvas');canvas.width=canvas.height=64;
     const context=canvas.getContext('2d');context.fillStyle='#974bb3';context.fillRect(0,0,64,64);
-    const avatar=canvas.toDataURL();localStorage.setItem(key,avatar);return avatar;
-   },key);
+    return canvas.toDataURL();
+   });
+   await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:previous});
    await page.reload();await ready(page);
    const source=await page.evaluate(zh=>{
     const canvas=document.createElement('canvas');canvas.width=zh?120:360;canvas.height=zh?360:120;
@@ -1410,13 +1411,13 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.screenshot({path:path.join(evidence,engine+'-avatar-crop-'+locale+'-'+mode+'.png')});
    assert.equal(await stored(),previous);
    if(!zh){
-    await page.evaluate(key=>{
-     const set=Storage.prototype.setItem;
-     Storage.prototype.setItem=function(name,value){
-      if(name===key){Storage.prototype.setItem=set;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
-      return set.call(this,name,value);
+    await page.evaluate(()=>{
+     const add=IDBObjectStore.prototype.add;
+     IDBObjectStore.prototype.add=function(...args){
+      if(this.name==='ImageResource'){IDBObjectStore.prototype.add=add;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
+      return add.apply(this,args);
      };
-    },key);
+    });
     await confirm.click();await dialog.getByText(/Could not save the avatar/).waitFor();
     assert.equal(await stored(),previous);
    }
@@ -1438,7 +1439,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
     const archive=await downloadCompatibility(page);
     assert.equal(JSON.parse(archive).localStorage.Portrait,rendered);
-    await page.evaluate(({key,previous})=>localStorage.setItem(key,previous),{key,previous});
+    await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:previous});
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
     await chooser.setFiles({name:'portrait-backup.json',mimeType:'application/json',buffer:archive});
     const restore=page.locator('.legacy-backup-restore');
@@ -1449,7 +1450,7 @@ function snapshot(page){return page.evaluate(async()=>{
   },{locale});
   await run(browser,engine,'avatar crop preserves small source pixels through legacy backups',async({page})=>{
    const key='FocusTodoStandalone.data.Portrait';
-   const stored=()=>page.evaluate(key=>localStorage.getItem(key),key);
+   const stored=async()=>(await logicalSettings(page))[key]??null;
    const source=async (width,height)=>page.evaluate(({width,height})=>{
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
     const context=canvas.getContext('2d');
@@ -1459,7 +1460,7 @@ function snapshot(page){return page.evaluate(async()=>{
     return canvas.toDataURL();
    },{width,height});
    const legacy=await source(8,8);
-   await page.evaluate(({key,legacy})=>localStorage.setItem(key,legacy),{key,legacy});
+   await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:legacy});
    const decode=rendered=>page.evaluate(async rendered=>{
     const image=new Image();image.src=rendered;await image.decode();
     const canvas=document.createElement('canvas');canvas.width=image.naturalWidth;canvas.height=image.naturalHeight;
@@ -1523,7 +1524,7 @@ function snapshot(page){return page.evaluate(async()=>{
      backup.meta.exportVersion=1;backup.meta.dbVersion=2;
      delete backup.meta.scope;delete backup.indexedDB.TimerSession;
     }
-    await page.evaluate(({key,legacy})=>localStorage.setItem(key,legacy),{key,legacy});
+    await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:legacy});
     await choose(page.getByRole('button',{name:'Import data',exact:true}),{
      name:'avatar-v'+version+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(backup))
     });
@@ -1552,17 +1553,11 @@ function snapshot(page){return page.evaluate(async()=>{
    },{width,height});
    const previous=await fixture(24,16);
    const previousRow={dataUrl:previous,thumbnail:previous,originalName:'Previous wallpaper',type:'custom'};
-   await page.evaluate(({prefix,previousRow,previous})=>{
-    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_previous:previousRow}));
-    localStorage.setItem(prefix+'lexible-active-custom-theme','custom_previous');
-    localStorage.setItem(prefix+'Theme','custom_previous');
-    localStorage.setItem(prefix+'Portrait',previous);
-   },{prefix,previousRow,previous});
-   const state=()=>page.evaluate(prefix=>({
-    library:JSON.parse(localStorage.getItem(prefix+'lexible-custom-themes')||'{}'),
-    active:localStorage.getItem(prefix+'lexible-active-custom-theme'),
-    theme:localStorage.getItem(prefix+'Theme'),avatar:localStorage.getItem(prefix+'Portrait')
-   }),prefix);
+   await seedSettingsFixture(page,prefix,{'lexible-custom-themes':JSON.stringify({custom_previous:previousRow}),'lexible-active-custom-theme':'custom_previous',Theme:'custom_previous',Portrait:previous});
+   const state=async()=>{
+    const stored=await logicalSettings(page);
+    return {library:JSON.parse(stored[prefix+'lexible-custom-themes']||'{}'),active:stored[prefix+'lexible-active-custom-theme']??null,theme:stored[prefix+'Theme']??null,avatar:stored[prefix+'Portrait']??null};
+   };
    await page.reload();await ready(page);
    const open=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=appearance]').click()};
    await open();
@@ -1621,13 +1616,13 @@ function snapshot(page){return page.evaluate(async()=>{
    }));
    await page.screenshot({path:path.join(evidence,engine+'-wallpaper-crop-'+locale+'-'+mode+'.png')});
    if(!zh){
-    await page.evaluate(prefix=>{
-     const set=Storage.prototype.setItem;
-     Storage.prototype.setItem=function(key,value){
-      if(key===prefix+'lexible-custom-themes'){Storage.prototype.setItem=set;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
-      return set.call(this,key,value);
+    await page.evaluate(()=>{
+     const add=IDBObjectStore.prototype.add;
+     IDBObjectStore.prototype.add=function(...args){
+      if(this.name==='ImageResource'){IDBObjectStore.prototype.add=add;throw new DOMException('Synthetic quota failure','QuotaExceededError')}
+      return add.apply(this,args);
      };
-    },prefix);
+    });
     await confirm.click();await dialog.getByText(/Could not save the background/).waitFor();
     assert.deepEqual(await snapshot(page),before);
    }
@@ -1657,7 +1652,7 @@ function snapshot(page){return page.evaluate(async()=>{
    assert(background.image.includes(row.dataUrl));assert.equal(background.size,'cover');
    await timer.locator('.legacy-timer-close').click();await timer.waitFor({state:'detached'});
    await open();await page.getByRole('button',{name:'Previous wallpaper',exact:true}).click();
-   await page.waitForFunction(prefix=>localStorage.getItem(prefix+'Theme')==='custom_previous',prefix);
+   await waitLogicalSetting(page,prefix+'Theme','custom_previous');
    if(!zh){
     const remaining=await snapshot(page);
     await select(retained,'over-budget.png');await preview.waitFor();
@@ -1683,11 +1678,11 @@ function snapshot(page){return page.evaluate(async()=>{
     await page.locator('[data-settings-tab=data]').click();
     const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
     const expected=Object.fromEntries(Object.entries(saved.library).map(([id,row])=>{
-     const {originalDataUrl,...portable}=row;
+     const {originalDataUrl,crop,...portable}=row;
      return [id,{...portable,type:'custom'}];
     }));
     assert.deepEqual(JSON.parse(backup.localStorage['lexible-custom-themes']),expected);
-    await page.evaluate(({prefix,previousRow})=>localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_previous:previousRow})),{prefix,previousRow});
+    await seedSettingsFixture(page,prefix,{'lexible-custom-themes':JSON.stringify({custom_previous:previousRow})});
     const [chooser]=await Promise.all([page.waitForEvent('filechooser'),page.getByRole('button',{name:'Import data',exact:true}).click()]);
     await chooser.setFiles({name:'wallpaper-backup.json',mimeType:'application/json',buffer});
     const restore=page.locator('.legacy-backup-restore');
@@ -1706,15 +1701,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const row=(label,value)=>measured.getByRole('row',{name:new RegExp('^'+label+' ')}).getByRole('cell',{name:value,exact:true}).waitFor();
    const image='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=';
    const imageBytes=Buffer.byteLength(image);
-   await page.evaluate(image=>{
-    const prefix='FocusTodoStandalone.data.';
-    localStorage.setItem(prefix+'Portrait',image);
-    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({
-     custom_preflight:{dataUrl:image,thumbnail:image},
-     __bing_daily__:{dataUrl:image}
-    }));
-    localStorage.setItem(prefix+'UnrelatedImage',image);
-   },image);
+   await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:image,'lexible-custom-themes':JSON.stringify({custom_preflight:{dataUrl:image,thumbnail:image},__bing_daily__:{dataUrl:image}}),UnrelatedImage:image});
    const search=page.getByRole('searchbox',{name:'Search settings'});
    const appearance=page.getByRole('button',{name:'Appearance',exact:true});
    const estimates=await page.evaluateHandle(()=>{
@@ -1744,7 +1731,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await open.click();
     await checks();
     await dialog.getByText(/Disk free space is unknown/).waitFor();
-    await dialog.getByText(/Save a backup from the old version before migration/).waitFor();
+    await dialog.getByText(/Save a backup from the old version and close old tabs/).waitFor();
     await dialog.getByRole('button',{name:'Close',exact:true}).click();
     await dialog.waitFor({state:'detached'});
     assert.deepEqual(await snapshot(page),before);
@@ -1785,10 +1772,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await verify('failed',async()=>{
     await row('Usage','Unknown');await dialog.getByRole('status').getByText(/Could not read the browser storage estimate/).waitFor();
    });
-   await page.evaluate(()=>{
-    localStorage.removeItem('FocusTodoStandalone.data.Portrait');
-    localStorage.setItem('FocusTodoStandalone.data.lexible-custom-themes','{');
-   });
+   await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:null,'lexible-custom-themes':'{'});
    await verify('partial',async()=>{
     await row('Avatar','0 B');await row('Wallpapers and thumbnails','Unknown');
     await row('Usage','700 B');await row('Quota','Unknown');await row('Estimated remaining','Unknown');
@@ -1808,14 +1792,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const ctx=c.getContext('2d');ctx.fillStyle='red';ctx.fillRect(0,0,4,3);
     return {original:c.toDataURL(),crop:c.toDataURL('image/jpeg'),thumb:c.toDataURL('image/webp')};
    });
-   await page.evaluate(({fixture,prefix})=>{
-    localStorage.setItem(prefix+'Portrait',fixture.original);
-    localStorage.setItem(prefix+'Theme','custom_test');
-    localStorage.setItem(prefix+'lexible-active-custom-theme','custom_test');
-    localStorage.setItem(prefix+'lexible-custom-themes',JSON.stringify({custom_test:{
-     dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original
-    }}));
-   },{fixture,prefix});
+   await seedSettingsFixture(page,prefix,{Portrait:fixture.original,Theme:'custom_test','lexible-active-custom-theme':'custom_test','lexible-custom-themes':JSON.stringify({custom_test:{dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original}})});
    await page.reload();await ready(page);await add(page,'Synthetic v3 task');
    await page.waitForFunction(key=>!!localStorage.getItem(key),prefix+'FocusTodo.forestState');
    const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
@@ -1920,7 +1897,7 @@ function snapshot(page){return page.evaluate(async()=>{
     await p.locator('.legacy-task-delete button.primary').click();
     await dialog.waitFor({state:'detached'});await p.reload();await ready(p);
     assert.equal((await store(p,'Task'))[0].name,'Synthetic v3 task');
-    const restored=await p.evaluate(prefix=>({portrait:localStorage.getItem(prefix+'Portrait'),themes:JSON.parse(localStorage.getItem(prefix+'lexible-custom-themes'))}),prefix);
+    const stored=await logicalSettings(p),restored={portrait:stored[prefix+'Portrait'],themes:JSON.parse(stored[prefix+'lexible-custom-themes'])};
     assert.equal(restored.portrait,fixture.original);
     assert.deepEqual(restored.themes.custom_test,{dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original});
     assert.deepEqual(fresh.external,[]);assert.deepEqual(fresh.errors,[]);
@@ -2172,12 +2149,12 @@ function snapshot(page){return page.evaluate(async()=>{
   });
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
-   await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')==='Ocean');
+   await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await waitLogicalSetting(page,'FocusTodoStandalone.data.Theme','Ocean');
    await page.getByRole('button',{name:'Profile',exact:true}).click();await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).fill('Review user');await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).press('Tab');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.cookie.NAME')===btoa('Review user'));
    const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
    assert.equal(backup.indexedDB.Task.length,1);assert.equal(backup.localStorage.WorkInterval,'1800');assert.equal(backup.localStorage.Theme,'Ocean');
    await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=data]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
-   await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')),'Ocean');
+   await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal((await logicalSettings(page))['FocusTodoStandalone.data.Theme'],'Ocean');
   });
   await run(browser,engine,'reminder read keys and latest-only update read behavior',async({page})=>{
    await page.clock.install({time:new Date('2026-11-01T09:59:00+08:00')});await add(page,'Reminder sample');await page.getByRole('button',{name:'Reminder sample',exact:true}).click();const field=page.locator('.workspace-details details').filter({has:page.locator('summary').getByText('Reminder',{exact:true})});await field.locator('summary').click();const picker=page.locator('.workspace-picker-surface:not(.is-closing) .legacy-date-picker.reminder');await picker.getByRole('button',{name:'2026-11-01',exact:true}).click();await picker.getByLabel('Hours',{exact:true}).fill('10');await picker.getByLabel('Minutes',{exact:true}).fill('0');await picker.getByRole('button',{name:'Confirm',exact:true}).click();await detailsSave(page);await page.locator('.legacy-detail-bottom button').first().click();await page.clock.fastForward(60001);

@@ -1,5 +1,5 @@
 /* Test-only paired runtime. Never attaches to an installed browser profile. */
-const {assert,fs,path,root,launch,contextFor}=require('./helpers.cjs');
+const {seedSettingsFixture,assert,fs,path,root,launch,contextFor}=require('./helpers.cjs');
 const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {execFileSync}=require('node:child_process');
@@ -33,7 +33,8 @@ async function paired({locale='zh-CN',dark=false,width=1280,height=900,deviceSca
 }
 async function copyFixture(pair){
  const backup=await pair.old.evaluate(()=>FocusLocalData.snapshot());
- await pair.new.evaluate(async backup=>{for(const [key,value]of Object.entries(backup.localStorage||{}))localStorage.setItem('FocusTodoStandalone.data.'+key,String(value));await new Promise((resolve,reject)=>{const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',3);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,names=Object.keys(backup.indexedDB).filter(name=>db.objectStoreNames.contains(name)),tx=db.transaction(names,'readwrite');for(const name of names){const store=tx.objectStore(name);store.clear();for(const row of backup.indexedDB[name])store.put(row)}tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}})},backup);
+ await seedSettingsFixture(pair.new,'FocusTodoStandalone.data.',Object.fromEntries(Object.entries(backup.localStorage||{}).map(([key,value])=>[key,String(value)])));
+ await pair.new.evaluate(async backup=>{await new Promise((resolve,reject)=>{const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,names=Object.keys(backup.indexedDB).filter(name=>db.objectStoreNames.contains(name)),tx=db.transaction(names,'readwrite');for(const name of names){const store=tx.objectStore(name);store.clear();for(const row of backup.indexedDB[name])store.put(row)}tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}})},backup);
  await pair.new.reload();await pair.new.getByTestId('app-shell').waitFor();await pair.new.evaluate(()=>document.fonts.ready);return backup;
 }
 async function metrics(page,selectors){return page.evaluate(async selectors=>{

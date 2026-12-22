@@ -271,7 +271,7 @@ async function checkFolder(pair, key, locale) {
         await view.getByText(name, { exact: true }).waitFor();
     }
     const stored = async (view, old, taskName=name) => view.evaluate(({ old, name }) => new Promise((resolve, reject) => {
-        const open = indexedDB.open(old ? 'PomodoroDB6' : 'FocusTodoStandalone.PomodoroDB6', 3);
+        const open = indexedDB.open(old ? 'PomodoroDB6' : 'FocusTodoStandalone.PomodoroDB6',old?3:4);
         open.onerror = () => reject(open.error);
         open.onsuccess = () => {
             const db = open.result;

@@ -8,7 +8,7 @@ const label=standalone?'standalone':'formal';
 const row=(id,at,extra={})=>({id,objType:'POMODORO',state:0,creationDate:at,endDate:at,interval:3600,pomodoroInterval:1500,taskId:'',subtaskId:'',isManual:true,sync:0,...extra});
 async function seed(page,rows,large=false){
     return page.evaluate(({dbName,rows,large})=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(dbName,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,tx=db.transaction(['Project','Task','Subtask','Pomodoro'],'readwrite');
             for(const [table,value]of rows)tx.objectStore(table).add(value);
             if(large)tx.objectStore('Task').add({id:'unrelated-large',name:'Synthetic oversized task',projectId:'id-task-tasks',state:-1,remark:'x'.repeat(33*1024*1024)});
@@ -18,7 +18,7 @@ async function seed(page,rows,large=false){
 }
 async function snapshot(page){
     return page.evaluate(dbName=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(dbName,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
             for(const name of names){const q=tx.objectStore(name).getAll();q.onsuccess=()=>{tables[name]=q.result.map(value=>value.id==='unrelated-large'?{...value,remark:value.remark.length}:value)}}
             tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>{db.close();reject(tx.error)};
@@ -101,7 +101,7 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(files);await preview();
     const peer=await target.context.newPage();await ready(peer,url);
     const rename=async(page,name)=>page.evaluate(({dbName,id,name})=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task'),get=store.get(id);
+        const r=indexedDB.open(dbName,4);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task'),get=store.get(id);
             get.onsuccess=()=>store.put({...get.result,name});tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};
     }),{dbName,id:refs[1][1].id,name});
     await rename(peer,'Identity changed after preview');const changed=await snapshot(q);

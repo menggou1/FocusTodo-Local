@@ -1,6 +1,6 @@
 /* Actual two-build storage-health entry. Isolated synthetic source, stage,
  * deterministic resource manifest, and restore into independent profile. */
-const {assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
 const {createHash}=require('node:crypto');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
@@ -15,12 +15,13 @@ async function ready(p,url){
     await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState');
 }
 async function original(p){
-    return p.evaluate(async dbName=>{
-        const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,3);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+    const result=await p.evaluate(async dbName=>{
+        const db=await new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,4);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
         const names=[...db.objectStoreNames],tx=db.transaction(names,'readonly');
         const rows=await Promise.all(names.map(name=>new Promise((resolve,reject)=>{const q=tx.objectStore(name).getAll();q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)})));db.close();
         return {settings:Object.fromEntries(Object.entries(localStorage).sort(([a],[b])=>a.localeCompare(b))),tables:Object.fromEntries(names.map((name,i)=>[name,rows[i]]))};
     },dbName);
+    return {...result,settings:await logicalSettings(p)};
 }
 async function stage(p){
     return p.evaluate(async name=>{
@@ -42,10 +43,10 @@ async function stageKeys(p){
     }),stageName);
 }
 async function setting(p,values){
-    await p.evaluate(({prefix,values})=>{for(const [key,value]of Object.entries(values)){if(value===null)localStorage.removeItem(prefix+key);else localStorage.setItem(prefix+key,value)}},{prefix,values});
+    await seedSettingsFixture(p,prefix,values);
 }
 async function version(p,value){
-    await p.evaluate(({dbName,value})=>new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,3);q.onsuccess=()=>{
+    await p.evaluate(({dbName,value})=>new Promise((resolve,reject)=>{const q=indexedDB.open(dbName,4);q.onsuccess=()=>{
         const db=q.result,tx=db.transaction('LocalMeta','readwrite');tx.objectStore('LocalMeta').put(value);
         tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
     };q.onerror=()=>reject(q.error)}),{dbName,value});
@@ -135,7 +136,15 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await status(/Sources or staging changed/,/来源或暂存已变化/).waitFor();assert.equal(await confirm.count(),0);
     assert.deepEqual(await stage(p),staged);await setting(other,{Portrait:avatar});await other.close();
     await check();await readyStatus();
-    const stable=await original(p);
+    let stable=await original(p);
+    async function acceptFixtureRoundTrip(){
+        const next=await original(p);
+        const prior=stable.tables.ImageSettings[0],current=next.tables.ImageSettings[0];
+        assert.equal(current.revision,prior.revision+2);
+        const expected={...stable,tables:{...stable.tables,ImageSettings:[{...prior,revision:current.revision}]}};
+        assert.deepEqual(next,expected);
+        stable=next;
+    }
     // Quota failures during the actual write and a corrupt readback roll back.
     await p.evaluate(()=>{const put=IDBObjectStore.prototype.put;IDBObjectStore.prototype.put=function(value,key){
         if(this.name==='snapshots'&&value?.importPlan){IDBObjectStore.prototype.put=put;throw new DOMException('Synthetic quota','QuotaExceededError')}return put.call(this,value,key)
@@ -163,7 +172,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await p.evaluate(()=>window.releaseManifestReadback());assert.deepEqual(await stage(p),staged);assert.deepEqual(await original(p),stable);
     await check();await readyStatus();await confirm.click();await saved();
     const copy=await stage(p),plan=copy.importPlan;
-    assert.equal(plan.clientVersion,'3.0.0');assert.equal(plan.schemaVersion,3);assert.match(plan.sourceDigest,/^[a-f0-9]{64}$/);
+    assert.equal(plan.clientVersion,'3.0.0');assert.equal(plan.schemaVersion,4);assert.match(plan.sourceDigest,/^[a-f0-9]{64}$/);
     assert.deepEqual({...copy,importPlan:undefined},{...staged,importPlan:undefined});
     assert.equal(plan.resources.length,3);assert.equal(plan.references.length,6);
     assert(plan.resources.every(r=>r.id==='sha256:'+r.digest&&copy.resources.some(row=>row.digest===r.digest&&hash(Buffer.from(row.blobBytes))===r.digest&&row.blobBytes.length===r.bytes)));
@@ -226,6 +235,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
         return add.call(this,value,key)
     }},{prefix,themes:JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Changed during rehearsal'}})});
     await rehearsal.click();await alert(/Image sources changed/,/图片来源已变化/).waitFor();assert.deepEqual(await stageKeys(p),keys);
+    await p.evaluate(prefix=>localStorage.removeItem(prefix+'lexible-custom-themes'),prefix);
     await setting(p,initial);await check();await saved();
     // Hold readback after real candidate writes; cancellation must abort them.
     await p.evaluate(()=>{const add=IDBObjectStore.prototype.add,read=Blob.prototype.arrayBuffer;IDBObjectStore.prototype.add=function(value,key){
@@ -245,6 +255,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await setting(p,{'lexible-custom-themes':JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Renamed source'}})});
     await check();await readyStatus();assert.deepEqual(await stage(p),copy);
     await setting(p,initial);await check();await saved();
+    await acceptFixtureRoundTrip();
     // A separately confirmed retained candidate lives inside the same staged
     // record, never in authoritative settings or a second database.
     const retain=prep.getByRole('button',{name:t('Confirm isolated candidate','确认保存隔离候选'),exact:true});
@@ -281,6 +292,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
         return put.call(this,value,key);
     }},{prefix,themes:JSON.stringify({...themes,custom_blue:{...themes.custom_blue,name:'Changed during candidate'}})});
     await retain.click();await alert(/Image sources changed/,/图片来源已变化/).waitFor();assert.deepEqual(await stage(p),copy);
+    await p.evaluate(prefix=>localStorage.removeItem(prefix+'lexible-custom-themes'),prefix);
     await setting(p,initial);await check();await saved();await retain.click();await verified();
     const retained=await stage(p),candidate=retained.candidateSnapshot;assert.deepEqual(candidate.plan,plan);
     assert.equal(candidate.resources.length,3);assert.equal(candidate.plan.references.length,6);
@@ -321,6 +333,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await revoke.click();await approveRevoke.click();await status(/candidate was revoked or was absent/,/隔离候选已撤销或原本不存在/).waitFor();
     assert.deepEqual(await stage(p),copy);
     await setting(peer,initial);await peer.close();await check();await saved();await noCandidate();
+    await acceptFixtureRoundTrip();
     await retain.click();await verified();
     // Unknown key is counted but never read or removed by diagnostic.
     await p.evaluate(name=>new Promise((resolve,reject)=>{const q=indexedDB.open(name,1);q.onsuccess=()=>{

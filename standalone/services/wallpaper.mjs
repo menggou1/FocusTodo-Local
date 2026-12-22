@@ -73,7 +73,7 @@ export function createWallpaperService({ themes, settings, network, image, parse
             const converted = crop ? await image(blob, { crop }) : await image(blob);
             const id = 'custom_' + randomUUID();
             const rows = read();
-            rows[id] = { ...converted, ...(originalDataUrl ? { originalDataUrl } : {}),
+            rows[id] = { ...converted, ...(originalDataUrl ? { originalDataUrl,crop:{x:crop.x,y:crop.y,width:crop.width,height:crop.height} } : {}),
                 name, originalName: name, createdAt: now(), type: 'custom' };
             await save({ themes: libraryJSON(rows), active: id, theme: id }, token); return id;
         },

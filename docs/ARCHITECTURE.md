@@ -23,7 +23,9 @@ FocusTodo 从 standalone/ 的完整 React / TypeScript 源码经 Vite 构建。s
 
 正式浏览器适配器明确选择 PomodoroDB6 和不带前缀的既有设置；隔离构建使用 FocusTodoStandalone.PomodoroDB6 与 FocusTodoStandalone.data.*，启动前核对 loopback 证明、数据库与设置隔离。正式构建不依赖候选证明接口或 indexedDB.databases，因此可以在 Pages 上运行。数据服务默认仍拒绝正式数据库，只有正式适配器提供匹配的显式能力才允许使用。
 
-数据库版本为 3。Project、Task、Subtask、Pomodoro、Schedule 保存业务数据；Group、GroupUser、Message 仅保留旧备份兼容；TimerSession 保存计时；LocalMeta 保存客户端协议、维护及恢复日志。Group 的主键为 groupId，Message 为 messageId，其余为 id。Group 索引包括 membersNum。锁库独立于业务数据库。数据库 schema、V3 备份容器和旧格式的 exportVersion 2、兼容偏好 Version='6.5' 分别维护；V3 容器版本不等同于内部旧格式快照的 exportVersion。
+数据库物理版本为 4，可从受支持的 1、2、3 版本升级。Project、Task、Subtask、Pomodoro、Schedule 保存业务数据；Group、GroupUser、Message 保留旧备份兼容；TimerSession 保存计时；LocalMeta 保存客户端协议、维护及恢复日志。Group 的主键为 groupId，Message 为 messageId，其余为 id。Group 索引包括 membersNum。锁库独立于业务数据库。ImageResource 存内容摘要标识、MIME、长度和二进制字节；ImageReference 存各头像、壁纸及预设的角色关系；ImageSettings 存图片设置、预设、资源引用和迁移状态。数据库 schema、V3 备份容器和旧格式的 exportVersion 2、兼容偏好 Version='6.5' 分别维护。V3 仍使用逻辑快照 schema 3 表示业务数据及可移植图片，恢复时重建物理资源表。
+
+资源迁移持现有维护锁，在数据库内写入资源图并在提交前逐字节校验读回，保存来源指纹。提交后仅移除仍匹配指纹的旧设置键；中断从已验证的复制状态继续，完成后由资源设置表作为读写来源。旧版显式打开 schema 3 失败，切换后发现旧图片设置键重新出现时停写并保留冲突值。其它仍使用 localStorage 的历史设置与无保护旧客户端并发边界继续按 BACKLOG 验证。预设通过稳定自定义主题 ID 引用图片，资源表保留独立预设角色；主题移除后若有预设引用仍保留图片。孤立资源经确认、事务内复核后清理，完整重置通过已有安全备份门禁删除正式资源；独立暂存不进入 V3。
 
 启动依次恢复导入/主题日志、身份和设置、计时及业务快照，再显示界面。维护锁、协议检查与原值校验覆盖并发写入。导入/清空先等待完整安全备份确认，再通过日志保持 IndexedDB 和设置的一致性；失败回滚，恢复未完成则停写。旧 JSON 和 Gzip 均验证格式、引用、容量及业务字段，未知兼容数据保留。
 

@@ -28,7 +28,7 @@ In an interactive HMR preview, type a key and press Enter: `h` shows help, `f` r
 
 Reuse the regular dev checkout. Inspect git worktree list, branch and status. Preserve existing changes; never force-switch, modify another worktree or force-push. Use Conventional Commits; release preparation may use `chore(release): prepare 2.0.0`. Do not rewrite published history.
 
-Tests must never access stable port 5500, daily profiles, real databases or private backups. Use ephemeral loopback ports, fresh browser contexts and generated data. Isolated builds verify server attestation and storage isolation. Production alone uses same-origin PomodoroDB6 v3 and existing keys. Back up and close old windows before upgrading.
+Tests must never access stable port 5500, daily profiles, real databases or private backups. Use ephemeral loopback ports, fresh browser contexts and generated data. Isolated builds verify server attestation and storage isolation. Production alone uses same-origin PomodoroDB6, upgrading supported historical schemas to physical schema 4. Back up and close old windows before upgrading.
 
 Historical tests read the existing archive/1.9.4 checkout or FOCUS_LEGACY_ROOT. tests/helpers/legacy-runtime.cjs verifies the fixed commit and unchanged runtime sources. CI checks out that immutable revision only in test jobs. Build, packaging and Pages do not read it.
 
@@ -52,7 +52,7 @@ Update Chinese and English strings together. public/i18n owns translations; buil
 
 ## Versioning
 
-release.json owns version, author, date, repository and updates. build:release synchronizes app-version.json and package/lock metadata. About reads the same source. Dates use Asia/Shanghai YYYY-MM-DD and change when an unpublished version is updated on another day. App/tags use independent three-part versions; 7.1.1 is provenance. Database schema v3, the V3 backup container, legacy snapshot exportVersion 2 and legacy Version='6.5' are maintained independently.
+release.json owns version, author, date, repository and updates. build:release synchronizes app-version.json and package/lock metadata. About reads the same source. Dates use Asia/Shanghai YYYY-MM-DD and change when an unpublished version is updated on another day. App/tags use independent three-part versions; 7.1.1 is provenance. Physical database schema 4, logical backup schema 3, the V3 backup container, legacy snapshot exportVersion 2 and legacy Version='6.5' are maintained independently.
 
 Keep every pushed tag permanently, including tags for failed, cancelled or unpublished candidates. Never move, delete, recreate or reuse a pushed tag. Preserve the historical record, archives, copyright and licenses. Never overwrite public assets.
 

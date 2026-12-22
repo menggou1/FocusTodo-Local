@@ -18,7 +18,7 @@ async function metadata(page, databaseName, entries) {
 
 async function exerciseStorageVersion(browser, origin, url, databaseName, mode) {
     const { storageClientVersion:version }=await import('../../standalone/services/storage-version.mjs');
-    const record=(id,appVersion,schemaVersion=3)=>({id,appVersion,schemaVersion,protocol:1,family:'FocusTodoStandalone'});
+    const record=(id,appVersion,schemaVersion=4)=>({id,appVersion,schemaVersion,protocol:1,family:'FocusTodoStandalone'});
     const key='storage-version';
     const shell=page=>page.getByTestId('app-shell');
     const blocked=page=>page.locator('#prototype-startup[data-state=error]');
@@ -89,7 +89,7 @@ async function exerciseStorageVersion(browser, origin, url, databaseName, mode) 
         await shell(page).or(blocked(page)).waitFor({timeout:22000});
         assert(await shell(page).isVisible(),await page.locator('#prototype-details').textContent());
         const catalog=await page.evaluate(()=>window.pendingCatalog);
-        assert(catalog.some(([name,version])=>name===databaseName&&version===3));
+        assert(catalog.some(([name,version])=>name===databaseName&&version===4));
         assert(catalog.some(([name,version])=>name===databaseName+'-maintenance-lock'&&version===1));
         assert.deepEqual(await marker(page),record(key,version));
     });

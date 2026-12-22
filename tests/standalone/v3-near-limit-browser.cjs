@@ -1,7 +1,7 @@
 /* Synthetic near-limit marker 3 export and actual restore. Allocation probe
  * records explicit large typed-array and TextEncoder allocations in the real
  * worker, not GC reachability, native Blob storage or whole-browser peak RSS. */
-const {assert,fs,path,root,evidence,launch,contextFor,readV3Archive}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,assert,fs,path,root,evidence,launch,contextFor,readV3Archive}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.argv.includes('--standalone'),measureOnly=process.argv.includes('--measure-only');
@@ -13,7 +13,7 @@ const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);a
 function t(zh,en,cn){return zh?cn:en}
 const photo=(p,name)=>p.screenshot({path:path.join(evidence,stage+'-'+label+'-'+name+'.png'),animations:'disabled'});
 async function seed(p){
-    return p.evaluate(async({dbName,prefix,count,remarkLength})=>{
+    const images=await p.evaluate(async({dbName,count,remarkLength})=>{
         function image(width,height,seed){
             const c=document.createElement('canvas');c.width=width;c.height=height;const ctx=c.getContext('2d'),data=ctx.createImageData(width,height);
             for(let i=0;i<data.data.length;i+=4){for(let j=0;j<3;j++){seed=(1664525*seed+1013904223)>>>0;data.data[i+j]=seed>>>24}data.data[i+3]=255}
@@ -22,8 +22,7 @@ async function seed(p){
         const images={Portrait:image(64,64,12),'lexible-custom-themes':JSON.stringify({custom_fixture:{
             dataUrl:image(320,180,4),thumbnail:image(80,45,5),originalDataUrl:image(640,360,6)
         }})};
-        for(const [key,value]of Object.entries(images))localStorage.setItem(prefix+key,value);
-        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,4);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
         await new Promise((resolve,reject)=>{
             const tx=db.transaction(['Task','Pomodoro'],'readwrite'),tasks=tx.objectStore('Task');
             for(let i=0;i<count;i++)tasks.put({id:'near-'+String(i).padStart(3,'0'),name:'Synthetic '+i+' 中文',projectId:'id-task-tasks',state:-1,remark:'x'.repeat(remarkLength-8)+'尾部'+String(i).padStart(6,'0')});
@@ -31,18 +30,21 @@ async function seed(p){
             tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
         });db.close();
         return images;
-    },{dbName,prefix,count,remarkLength});
+    },{dbName,count,remarkLength});
+    await seedSettingsFixture(p,prefix,images);
+    return images;
 }
 async function fingerprint(p,full=false){
-    return p.evaluate(async({dbName,prefix,full})=>{
-        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+    const settings=await logicalSettings(p);
+    return p.evaluate(async({dbName,prefix,full,settings})=>{
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(dbName,4);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
         const tables=full?[...db.objectStoreNames]:['Task','Pomodoro'],tx=db.transaction(tables,'readonly');
         const rows=await Promise.all(tables.map(table=>new Promise((resolve,reject)=>{const r=tx.objectStore(table).getAll();r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)})));db.close();
         const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
         return {rows:await Promise.all(rows.map(r=>hash(JSON.stringify(r)))),counts:rows.map(r=>r.length),
-            images:await Promise.all(['Portrait','lexible-custom-themes'].map(k=>hash(localStorage.getItem(prefix+k)||''))),
-            ...(full?{storage:await hash(JSON.stringify(Object.entries(localStorage).sort(([a],[b])=>a.localeCompare(b))))}:{})};
-    },{dbName,prefix,full});
+            images:await Promise.all(['Portrait','lexible-custom-themes'].map(k=>hash(settings[prefix+k]||''))),
+            ...(full?{storage:await hash(JSON.stringify(Object.entries(settings).sort(([a],[b])=>a.localeCompare(b))))}:{})};
+    },{dbName,prefix,full,settings});
 }
 const workerProbe=`
 const nearAlloc=[],nearPhases=[],nearStart=performance.now();

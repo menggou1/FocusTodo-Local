@@ -1,6 +1,6 @@
 const {forestUI}=require('./forest-ui.cjs');
 /* Use the exact released 2.2.1 archive, extracted and checksum-verified separately. */
-const {readV3Download,  assert, fs, path, evidence, launch, contextFor, downloadCompatibility } = require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,readV3Download,  assert, fs, path, evidence, launch, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 const archiveRoot = process.env.FOCUS_COMPAT_221_ROOT;
 const tables = ['Project','Task','Subtask','Schedule','Pomodoro','TimerSession','LocalMeta'];
@@ -15,9 +15,9 @@ const profile = async (page, legacy=false) => {
     await page.locator('[data-view=settings]').click();
     await page.locator(legacy?'[data-settings-tab=account]':'[data-settings-tab=data]').click();
 };
-const snapshot = (page, names = tables) => page.evaluate(async names => {
+const snapshot = async (page, names = tables) => ({...await page.evaluate(async names => {
     const db = await new Promise((resolve,reject)=>{
-        const open=indexedDB.open('PomodoroDB6',3);
+        const open=indexedDB.open('PomodoroDB6');
         open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error);
     });
     const tx=db.transaction(names);
@@ -28,7 +28,7 @@ const snapshot = (page, names = tables) => page.evaluate(async names => {
         })));
         return {settings:{...localStorage},rows:Object.fromEntries(rows)};
     } finally { db.close(); }
-},names);
+},names),settings:await logicalSettings(page)});
 async function verifyNarrowPreview(dialog) {
     assert(await dialog.evaluate(el=>el.getBoundingClientRect().width<=innerWidth&&el.scrollWidth<=el.clientWidth+1));
     const columns=await dialog.getByTestId('backup-compat-summary').locator('tr').first().evaluate(row=>{
@@ -63,7 +63,7 @@ async function open(browser, origin, options) {
     return result;
 }
 async function seed(page) {
-    return page.evaluate(async () => {
+    const fixture=await page.evaluate(async () => {
         function raster(w,h,color) {
             const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
             const ctx=canvas.getContext('2d');ctx.fillStyle=color;ctx.fillRect(0,0,w,h);
@@ -74,11 +74,10 @@ async function seed(page) {
             'lexible-active-custom-theme':'custom_compat','lexible-custom-themes':JSON.stringify({custom_compat:{
                 dataUrl:background,thumbnail:thumb,originalDataUrl:original,originalName:'Fixture image',type:'custom',futureFlag:'ignore'
             }}), ForestScene:'misty-cliffs',ForestStage:'3',NewTskOnTop:'false',RtnVol:'0',WNVol:'0',AvatarTimestamp:'123'};
-        for(const [key,value] of Object.entries(settings))localStorage.setItem(key,value);
-        localStorage.setItem('FocusTodo.settingPresets',JSON.stringify({version:1,items:[
+        settings['FocusTodo.settingPresets']=JSON.stringify({version:1,items:[
             {id:'compat-preset',name:'Current-version preset',categories:['sound'],values:{ringtoneVolume:0}},
-        ]}));
-        const db=await new Promise(resolve=>{const open=indexedDB.open('PomodoroDB6',3);open.onsuccess=()=>resolve(open.result)});
+        ]});
+        const db=await new Promise(resolve=>{const open=indexedDB.open('PomodoroDB6');open.onsuccess=()=>resolve(open.result)});
         const tx=db.transaction(['Project','Task','Subtask','Schedule','Pomodoro'],'readwrite');
         const now=Date.now(), common={state:0,creationDate:now,sync:1};
         for(const row of [
@@ -100,8 +99,10 @@ async function seed(page) {
             interval:60,pomodoroInterval:60,endDate:now-7*86400000,isManual:true});
         await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error)});
         db.close();
-        return {portrait,background,thumb,original};
+        return {portrait,background,thumb,original,settings};
     });
+    await seedSettingsFixture(page,'',fixture.settings);
+    return fixture;
 }
 function assertMapped(data, image) {
     const row=(table,id)=>data.rows[table].find(value=>value.id===id);

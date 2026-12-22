@@ -30,7 +30,7 @@ FocusTodo 是 React / TypeScript / Vite standalone 应用。开发需要 Node.js
 
 日常复用常用目录与长期分支 dev。开始检查 git worktree list、分支和状态，保护已有改动；不强制切换、强推或修改其他工作树。提交使用 Conventional Commits，例如 `fix(timer): preserve paused state`；发布准备可用 `chore(release): prepare 2.0.0`，不改写已发布历史。
 
-禁止开发测试访问稳定版 5500、日常 Profile、真实数据库或私人备份。使用随机 loopback 端口、临时浏览器上下文和合成数据。隔离构建校验服务证明与数据库/设置命名空间，不能关闭检查绕过保护。仅正式适配器接入同 origin 的 PomodoroDB6 v3 与既有设置键。升级前导出备份并关闭所有旧窗口，避免不同客户端同时写入。
+禁止开发测试访问稳定版 5500、日常 Profile、真实数据库或私人备份。使用随机 loopback 端口、临时浏览器上下文和合成数据。隔离构建校验服务证明与数据库/设置命名空间，不能关闭检查绕过保护。仅正式适配器接入同 origin 的 PomodoroDB6 并升级受支持的历史 schema，当前物理 schema 为 4。升级前导出备份并关闭所有旧窗口，避免不同客户端同时写入。
 
 旧版 UI 对照使用已有 archive/1.9.4 工作树。tests/helpers/legacy-runtime.cjs 只读解析归档或显式 FOCUS_LEGACY_ROOT，并核对固定提交与未修改的运行源。CI 在测试作业单独检出相同归档提交。正式构建、打包和 Pages 不读取归档。
 
@@ -58,7 +58,7 @@ FocusTodo 是 React / TypeScript / Vite standalone 应用。开发需要 Node.js
 
 ## 版本与日期
 
-release.json 是版本、作者、日期、仓库与更新条目的人工来源。build:release 同步 standalone/app-version.json、package.json 和锁文件；关于页读取同一份元信息。日期为 Asia/Shanghai 的 YYYY-MM-DD，跨日修改同步当前版本条目。应用和 Tag 使用独立三段式版本；7.1.1 是来源版本。数据库 schema v3、V3 备份容器、旧快照 exportVersion 2 和兼容偏好 Version='6.5' 独立维护。
+release.json 是版本、作者、日期、仓库与更新条目的人工来源。build:release 同步 standalone/app-version.json、package.json 和锁文件；关于页读取同一份元信息。日期为 Asia/Shanghai 的 YYYY-MM-DD，跨日修改同步当前版本条目。应用和 Tag 使用独立三段式版本；7.1.1 是来源版本。数据库物理 schema 4、逻辑备份 schema 3、V3 备份容器、旧快照 exportVersion 2 和兼容偏好 Version='6.5' 独立维护。
 
 Tag 一经推送即永久保留，包括失败、取消及未公开候选的 Tag。不得移动、删除、重建或复用。保留真实历史、归档、版权和许可证，不得覆盖已公开附件。
 

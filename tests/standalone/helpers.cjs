@@ -22,6 +22,92 @@ async function launch(engine) {
     return playwright[engine].launch({ headless: true, ...(engine==='chromium'?{args:['--mute-audio']}:{ }), ...(executablePath ? { executablePath } : {}) });
 }
 
+// Test-only projection of persisted settings. No application APIs are mocked;
+// reads traverse the actual formal image resource graph in the browser.
+async function logicalSettings(page) {
+    return page.evaluate(async()=>{
+        const values={...localStorage},infos=await indexedDB.databases();
+        const info=infos.find(row=>row.name==='FocusTodoStandalone.PomodoroDB6')??infos.find(row=>row.name==='PomodoroDB6');
+        if(!info||info.version<4)return values;
+        const prefix=info.name.startsWith('FocusTodoStandalone.')?'FocusTodoStandalone.data.':'';
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(info.name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        try{
+            const tx=db.transaction(['ImageSettings','ImageResource','ImageReference'],'readonly');
+            const request=r=>new Promise((resolve,reject)=>{r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+            const [state,resources,refs]=await Promise.all([request(tx.objectStore('ImageSettings').get('settings')),request(tx.objectStore('ImageResource').getAll()),request(tx.objectStore('ImageReference').getAll())]);
+            if(!state||state.phase!=='active')throw Error('Expected an active resource graph');
+            const byResource=new Map(resources.map(row=>[row.id,row]));
+            const asUrl=async ref=>{
+                const resource=byResource.get(ref?.resourceId);if(!resource)throw Error('Missing physical image resource');
+                const bytes=resource.bytes??new Uint8Array(await resource.blob.arrayBuffer());let binary='';
+                for(let offset=0;offset<bytes.length;offset+=32768)binary+=String.fromCharCode(...bytes.subarray(offset,offset+32768));
+                let payload=btoa(binary);
+                if(ref.format){
+                    payload=payload.slice(0,ref.format.length-ref.format.tail.length)+ref.format.tail;
+                    let offset=0,text='';for(const item of ref.format.spacing){text+=payload.slice(offset,item.offset)+item.text;offset=item.offset}
+                    payload=text+payload.slice(offset);
+                }
+                return ref.prefix+payload;
+            };
+            for(const key of ['Portrait','Theme','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.settingPresets']){
+                if(Object.hasOwn(values,prefix+key))throw Error('Unexpected legacy image setting: '+key);
+                const setting=state.settings[key];if(!setting)continue;
+                if(setting.kind==='raw')values[prefix+key]=setting.value;
+                else if(setting.kind==='image')values[prefix+key]=await asUrl(refs.find(ref=>ref.id===setting.reference));
+                else if(setting.kind==='library'){
+                    const library=structuredClone(setting.value);
+                    for(const ref of refs)if(['wallpaper','wallpaperOriginal','thumbnail'].includes(ref.kind))library[ref.owner][ref.field]=await asUrl(ref);
+                    values[prefix+key]=JSON.stringify(library);
+                }else throw Error('Unrecognized persisted image setting');
+            }
+            return values;
+        }finally{db.close()}
+    });
+}
+
+async function waitLogicalSetting(page,key,expected){
+    const deadline=Date.now()+12000;
+    let value;
+    do{
+        value=(await logicalSettings(page))[key]??null;
+        if(typeof expected==='function'?expected(value):value===expected)return value;
+        await new Promise(resolve=>setTimeout(resolve,50));
+    }while(Date.now()<deadline);
+    throw Error('Timed out waiting for persisted setting '+key);
+}
+
+async function seedSettingsFixture(page,prefix,fields){
+    const {encodeImageSettings,imageSettingKeys}=await import('../../standalone/services/image-resources.mjs');
+    const current=await logicalSettings(page),values={},ordinary={};
+    for(const key of imageSettingKeys)if(Object.hasOwn(current,prefix+key))values[key]=current[prefix+key];
+    for(const [key,value] of Object.entries(fields)){
+        if(imageSettingKeys.includes(key)){if(value===null)delete values[key];else values[key]=value}
+        else ordinary[key]=value;
+    }
+    const graph=await encodeImageSettings(values,require('node:crypto').webcrypto);
+    const resources=graph.resources.map(({bytes,...row})=>({...row,base64:Buffer.from(bytes).toString('base64')}));
+    await page.evaluate(async({prefix,ordinary,settings,references,resources})=>{
+        const name=prefix?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        try{
+            await new Promise((resolve,reject)=>{
+                const tx=db.transaction(['ImageSettings','ImageResource','ImageReference'],'readwrite'),meta=tx.objectStore('ImageSettings');
+                const current=meta.get('settings');current.onsuccess=()=>{
+                    const state=current.result;if(!state||state.phase!=='active'){tx.abort();return}
+                    if(JSON.stringify(state.settings)===JSON.stringify(settings)&&JSON.stringify(state.references)===JSON.stringify(references))return;
+                    const refs=tx.objectStore('ImageReference'),blobs=tx.objectStore('ImageResource');refs.clear();
+                    for(const ref of references)refs.put(ref);
+                    for(const row of resources){const {base64,...value}=row;blobs.put({...value,bytes:Uint8Array.from(atob(base64),char=>char.charCodeAt(0))})}
+                    meta.put({...state,settings,references,revision:state.revision+1});
+                };
+                tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error||Error('Fixture write aborted'));
+            });
+            for(const [key,value] of Object.entries(ordinary))if(value===null)localStorage.removeItem(prefix+key);else localStorage.setItem(prefix+key,value);
+            const channel=new BroadcastChannel(name+':services');channel.postMessage({type:'settings'});channel.close();
+        }finally{db.close()}
+    },{prefix,ordinary,settings:graph.settings,references:graph.references,resources});
+}
+
 async function contextFor(browser, origin, options = {}) {
     const { volumeTipFixture = false, ...browserOptions } = options;
     const context = await browser.newContext({
@@ -150,4 +236,4 @@ async function readV3Download(file) {
     return readV3Archive(fs.readFileSync(await file.path()));
 }
 
-module.exports = { readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+module.exports = { logicalSettings, waitLogicalSetting, seedSettingsFixture, readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

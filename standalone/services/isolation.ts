@@ -28,7 +28,7 @@ export async function verifyIsolation(signal: AbortSignal, scope: PersistenceSco
   // Version zero can describe a concurrent first creation. The following
   // checkDataVersion preflight opens it read-only and checks the committed schema.
   if (databases.some(database =>
-    (database.name === scope.databaseName && ![0, 1, 2, 3].includes(database.version ?? -1)) ||
+    (database.name === scope.databaseName && ![0, 1, 2, 3, 4].includes(database.version ?? -1)) ||
     (database.name === scope.databaseName + '-maintenance-lock' && ![0, 1].includes(database.version ?? -1)))) {
     throw new IsolationError('An existing preview database or maintenance database has an incompatible schema version.');
   }

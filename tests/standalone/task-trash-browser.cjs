@@ -27,7 +27,7 @@ async function confirmTrash(page,name,{detail=false}={}){
 }
 function read(page,table){
     return page.evaluate(table=>new Promise((resolve,reject)=>{
-        const open=indexedDB.open('PomodoroDB6',3);
+        const open=indexedDB.open('PomodoroDB6',4);
         open.onsuccess=()=>{
             const db=open.result, get=db.transaction(table).objectStore(table).getAll();
             get.onsuccess=()=>{db.close();resolve(get.result)};
@@ -38,7 +38,7 @@ function read(page,table){
 }
 async function seed(page){
     await page.evaluate(()=>new Promise((resolve,reject)=>{
-        const open=indexedDB.open('PomodoroDB6',3);
+        const open=indexedDB.open('PomodoroDB6',4);
         open.onsuccess=()=>{
             const db=open.result,tx=db.transaction(['Project','Task'],'readwrite');
             for(const [id,type,name,order] of [['original',1000,'Original list',10000],['destination',1000,'Destination',20000],['folder',2000,'Fixture folder',30000]]){
@@ -167,7 +167,7 @@ async function desktop(browser,origin,url){
 
         const blockedId=await create(page,'Scheduled fixture');
         await page.evaluate(id=>new Promise(resolve=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('Schedule','readwrite');
                 tx.objectStore('Schedule').put({id:'linked-slot',taskId:id,interval:60,endDate:Date.now()+300000,state:0});
@@ -189,7 +189,7 @@ async function desktop(browser,origin,url){
         const imported=(await read(target,'Task')).find(row=>row.id===id);
         assert(imported.trash.children.includes(group.id));
         await target.evaluate(()=>new Promise(resolve=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
                 const get=store.get('destination');get.onsuccess=()=>store.put({...get.result,state:-1});
                 tx.oncomplete=()=>{db.close();resolve()};
@@ -257,7 +257,7 @@ async function restorePicker(browser,origin,url,locale,colorScheme,width){
         await removeList(page,'Original list');
         await select(page,names.trash);
         await page.evaluate(name=>new Promise((resolve,reject)=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
                 for(let i=0;i<8;i++)store.put({id:'extra-'+i,type:1000,name:i===7?name:'Option '+i,order:30000+i,state:0,orderingRule:3,color:'4670F6',parentId:''});
@@ -339,7 +339,7 @@ async function restorePicker(browser,origin,url,locale,colorScheme,width){
             await confirmTrash(page,title);
             // Synthetic empty destination inventory, including the built-in Tasks list.
             await page.evaluate(()=>new Promise((resolve,reject)=>{
-                const open=indexedDB.open('PomodoroDB6',3);
+                const open=indexedDB.open('PomodoroDB6',4);
                 open.onsuccess=()=>{
                     const db=open.result,tx=db.transaction('Project','readwrite'),store=tx.objectStore('Project');
                     const all=store.getAll();
@@ -441,7 +441,7 @@ async function ordinaryDeletion(browser,origin,url){
         await select(page,'Tasks');
         const legacyId=await create(page,'Legacy linked task');
         await page.evaluate(id=>new Promise(resolve=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('Schedule','readwrite');
                 tx.objectStore('Schedule').put({id:'legacy-review-slot',taskId:id,interval:60,endDate:Date.now()+300000,state:0});
@@ -510,7 +510,7 @@ async function narrow(browser,origin,url,locale,colorScheme){
         await page.setViewportSize({width:1280,height:900});
         const repeated=await create(page,t('Repeating fixture','重复任务'));
         await page.evaluate(id=>new Promise(resolve=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task');
                 const get=store.get(id);get.onsuccess=()=>store.put({...get.result,rCycle:1,rId:'narrow-repeat'});
@@ -834,7 +834,7 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
     const shot=name=>page.screenshot({path:path.join(evidence,'trash-header-'+colorScheme+'-'+width+'-'+name+'.png'),animations:'disabled'});
     async function populate(count){
         await page.evaluate(({count,listName})=>new Promise((resolve,reject)=>{
-            const open=indexedDB.open('PomodoroDB6',3);
+            const open=indexedDB.open('PomodoroDB6',4);
             open.onerror=()=>reject(open.error);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction(['Project','Task'],'readwrite');

@@ -6,7 +6,7 @@ const standalone=process.argv.includes('--standalone'),name=standalone?'FocusTod
 const clock=new Date('2026-12-14T00:00:00Z'),prefix=standalone?'FocusTodoStandalone.data.':'';
 async function snapshot(p){
     return p.evaluate(name=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(name,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(name,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
             for(const table of names){const q=(window.originalGetAll||IDBObjectStore.prototype.getAll).call(tx.objectStore(table));q.onsuccess=()=>tables[table]=q.result}
             tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>reject(tx.error);

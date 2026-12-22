@@ -9,7 +9,7 @@ const label=standalone?'standalone':'formal';
 const row=(id,at,extra={})=>({id,objType:'POMODORO',state:0,creationDate:at,endDate:at,interval:3600,pomodoroInterval:1500,taskId:'',subtaskId:'',isManual:true,sync:0,...extra});
 async function seed(page,rows,large=false){
     return page.evaluate(({dbName,rows,large})=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(dbName,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,tx=db.transaction(['Project','Task','Subtask','Pomodoro'],'readwrite');
             for(const [table,value]of rows)tx.objectStore(table).add(value);
             if(large)tx.objectStore('Task').add({id:'unrelated-large',name:'Synthetic oversized task',projectId:'id-task-tasks',state:-1,remark:'x'.repeat(33*1024*1024)});
@@ -19,7 +19,7 @@ async function seed(page,rows,large=false){
 }
 async function snapshot(page){
     return page.evaluate(dbName=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(dbName,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
             for(const name of names){const q=tx.objectStore(name).getAll();q.onsuccess=()=>{tables[name]=q.result.map(value=>value.id==='unrelated-large'?{...value,remark:value.remark.length}:value)}}
             tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>{db.close();reject(tx.error)};
@@ -127,7 +127,7 @@ function broken(bytes){const p=JSON.parse(bytes.subarray(9,-32));p.parts=2;const
     await profile(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();await restore.click();
     await modal.getByRole('alert').getByText(/全部原始记录已存在/).waitFor();assert.deepEqual((await snapshot(q)).tables.Pomodoro,after.tables.Pomodoro);await close(modal,true);
     await q.evaluate(dbName=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(dbName,3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Pomodoro','readwrite'),store=tx.objectStore('Pomodoro'),get=store.get('rescue-boundary');
+        const r=indexedDB.open(dbName,4);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Pomodoro','readwrite'),store=tx.objectStore('Pomodoro'),get=store.get('rescue-boundary');
             get.onsuccess=()=>store.put({...get.result,interval:5400});tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};
     }),dbName);
     const edited=await snapshot(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();await restore.click();

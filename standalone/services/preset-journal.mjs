@@ -18,10 +18,10 @@ function readJournal(raw) {
     return log;
 }
 
-export function createPresetJournal(storage,fault=()=>{}) {
+export function createPresetJournal(storage,fault=()=>{},committedRead=key=>storage.getItem(key)) {
     const read=()=>readJournal(storage.getItem(presetJournalKey));
     const put=(key,value)=>value===null?storage.removeItem(key):storage.setItem(key,value);
-    function recover() {
+    async function recover(flush=async()=>{}) {
         const log=read();
         if (!log) return;
         const entries=Object.entries(log.before);
@@ -31,9 +31,10 @@ export function createPresetJournal(storage,fault=()=>{}) {
             return actual===value||actual===log.target[key];
         }),'Preset recovery conflicts with another writer','preset-recovery');
         for(const [key,value] of entries)if(storage.getItem(key)!==value)put(key,value);
+        await flush();
         storage.removeItem(presetJournalKey);
     }
-    function commit(before,target) {
+    async function commit(before,target,flush=async()=>{}) {
         invariant(storage.getItem(presetJournalKey)===null,'Preset recovery is pending','preset-recovery');
         const raw=JSON.stringify({version:1,before,target});
         readJournal(raw);
@@ -46,14 +47,15 @@ export function createPresetJournal(storage,fault=()=>{}) {
             }
             invariant(Object.entries(target).every(([key,value])=>storage.getItem(key)===value),
                 'Settings changed while applying','preset-stale');
+            await flush();
             storage.removeItem(presetJournalKey);
         } catch(error) {
-            try { recover(); } catch { throw Object.assign(Error('Preset recovery pending'),{code:'preset-recovery'}); }
+            try { await recover(flush); } catch { throw Object.assign(Error('Preset recovery pending'),{code:'preset-recovery'}); }
             throw error;
         }
     }
     return {recover,commit,committedSettings(){
         const before=read()?.before;
-        return key=>before&&owns(before,key)?before[key]:storage.getItem(key);
+        return key=>before&&owns(before,key)?before[key]:committedRead(key);
     }};
 }

@@ -1,5 +1,5 @@
 /* Built entries, synthetic browser profiles, no external image traffic. */
-const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {seedSettingsFixture,assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.env.FOCUS_IMAGE_INTEGRITY_STANDALONE==='1';
@@ -9,7 +9,7 @@ const databaseName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
 async function snapshot(page) {
     return page.evaluate(async ({databaseName,prefix})=>{
         const db=await new Promise((resolve,reject)=>{
-            const request=indexedDB.open(databaseName,3);
+            const request=indexedDB.open(databaseName,4);
             request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
         });
         const keys=Array.from(db.objectStoreNames);
@@ -68,11 +68,7 @@ async function snapshot(page) {
             });
             const portrait=retainAvatarSource(image.png,Buffer.from(image.other.split(',')[1],'base64'));
             const truncated='data:image/png;base64,'+Buffer.from(image.png.split(',')[1],'base64').subarray(0,33).toString('base64');
-            const seed=(settings)=>page.evaluate(({settings,prefix})=>{
-                const keys=['Portrait','Theme','lexible-custom-themes','lexible-active-custom-theme','FocusTodo.themeJournal','UnknownImage'];
-                for(const k of keys)localStorage.removeItem(prefix+k);
-                for(const [k,v] of Object.entries(settings))localStorage.setItem(prefix+k,v);
-            },{settings,prefix});
+            const seed=settings=>seedSettingsFixture(page,prefix,{Portrait:null,Theme:null,'lexible-custom-themes':null,'lexible-active-custom-theme':null,'FocusTodo.themeJournal':null,UnknownImage:null,...settings});
             const original={Portrait:image.png,Theme:'Sea','lexible-custom-themes':JSON.stringify({custom_older:{dataUrl:image.jpeg}})};
             const verifyTiledDialog=async width=>{
                 const tile=dialog.locator('header>.legacy-dialog-tile');
@@ -290,7 +286,7 @@ async function snapshot(page) {
             const oversizedPng=Buffer.from(image.png.split(',')[1],'base64');oversizedPng.writeUInt32BE(10000,16);
             const current={custom_shared:initial.custom_shared,custom_changed:{dataUrl:identB},
                 custom_new:{dataUrl:identA},custom_limited:{dataUrl:'data:image/png;base64,'+oversizedPng.toString('base64')}};
-            await other.evaluate(({key,value})=>localStorage.setItem(key,value),{key:prefix+imagesKey,value:JSON.stringify(current)});
+            await seedSettingsFixture(other,prefix,{[imagesKey]:JSON.stringify(current)});
             await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await setEstimate(null);
             const currentData=await snapshot(page);
@@ -331,7 +327,7 @@ async function snapshot(page) {
             });
             await again.click();
             await page.waitForFunction(probe=>probe.started,delay);
-            await other.evaluate(key=>localStorage.setItem(key,'Leaf'),prefix+'Theme');
+            await seedSettingsFixture(other,prefix,{Theme:'Leaf'});
             await stale.waitFor();assert.equal(await table.count(),0);assert.equal(await report.count(),0);
             await delay.evaluate(probe=>probe.restore());await delay.dispose();
             await again.click();

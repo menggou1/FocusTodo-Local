@@ -336,7 +336,7 @@ async function main() {
                         await run(browser, origin, url, engine + ': incompatible preview IndexedDB is protected', async ({ page }) => {
                             await page.goto(origin + '/__prototype/session.json');
                             await page.evaluate(() => new Promise((resolve, reject) => {
-                                const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 4);
+                                const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 5);
                                 request.onsuccess = () => { request.result.close(); resolve(); };
                                 request.onerror = () => reject(request.error);
                             }));

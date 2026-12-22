@@ -1,5 +1,5 @@
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
-const {assert,fs,path,downloadCompatibility,root,evidence,launch,contextFor}=require('./helpers.cjs');
+const {assert,fs,path,downloadCompatibility,logicalSettings,seedSettingsFixture,waitLogicalSetting,root,evidence,launch,contextFor}=require('./helpers.cjs');
 const version=require('../../release.json').localVersion;
 const prefix='FocusTodoStandalone.data.';
 const image=fs.readFileSync(path.join(root,'public/img/header-portrait.png'));
@@ -31,7 +31,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   async function avatar(selector){await p.waitForFunction(s=>{const e=document.querySelector(s);return e?.complete&&e.naturalWidth>0},selector);assert.match(await p.locator(selector).getAttribute('src'),/header-portrait/)}
   await avatar('.workspace-avatar');
   for(const value of ['', 'not-an-image','data:image/png;base64,AAAA']){
-   await p.evaluate(({prefix,value})=>localStorage.setItem(prefix+'Portrait',value),{prefix,value});await p.reload({waitUntil:'domcontentloaded'});await p.getByTestId('app-shell').waitFor();await avatar('.workspace-avatar');await open('account');await avatar('.domain-avatar');await close();await p.locator('[data-view=forest]').click();await avatar('.legacy-forest-user>img');await p.getByTestId('close-page').click();await p.getByTestId('forest-page').waitFor({state:'hidden'});
+   await seedSettingsFixture(p,prefix,{Portrait:value});await p.reload({waitUntil:'domcontentloaded'});await p.getByTestId('app-shell').waitFor();await avatar('.workspace-avatar');await open('account');await avatar('.domain-avatar');await close();await p.locator('[data-view=forest]').click();await avatar('.legacy-forest-user>img');await p.getByTestId('close-page').click();await p.getByTestId('forest-page').waitFor({state:'hidden'});
   }
   await open('account');const profileInput=p.locator('input[type=file][accept="image/png,image/jpeg,image/gif"]');
   const importButton=p.getByTestId('settings-page').getByRole('button',{name:'导入数据',exact:true});
@@ -52,7 +52,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   }
   const crop=p.getByRole('dialog',{name:'裁剪头像'});
   await profileInput.setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('invalid')});await crop.getByRole('alert').waitFor();await crop.getByRole('button',{name:'取消',exact:true}).click();await crop.waitFor({state:'detached'});assert.equal(await p.getByTestId('settings-page').isVisible(),true);
-  await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await crop.locator('footer button.primary').click();await crop.waitFor({state:'detached'});await p.waitForFunction(prefix=>localStorage.getItem(prefix+'Portrait')?.startsWith('data:image/png;base64,'),prefix);assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+  await profileInput.setInputFiles({name:'avatar.png',mimeType:'image/png',buffer:image});await crop.locator('footer button.primary').click();await crop.waitFor({state:'detached'});await waitLogicalSetting(p,prefix+'Portrait',value=>value?.startsWith('data:image/png;base64,'));assert.equal(await p.getByTestId('settings-page').isVisible(),true);
   await (await openImportChooser()).setFiles({name:'invalid.json',mimeType:'application/json',buffer:Buffer.from('{')});const restore=p.locator('.legacy-backup-restore');await restore.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();assert.equal(await p.getByTestId('settings-page').isVisible(),true);await restore.locator('footer button').first().click();await restore.waitFor({state:'hidden'});
   // Import a real export with an alternate avatar, one supported preference and an unknown key.
   const backup=JSON.parse(await downloadCompatibility(p));
@@ -116,7 +116,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   await open('account');
   assert.equal(await p.locator('.domain-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.locator('.workspace-avatar').getAttribute('src'),restoredAvatar);
-  assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'Portrait'),prefix),backup.localStorage.Portrait);
+  assert.equal((await logicalSettings(p))[prefix+'Portrait'],backup.localStorage.Portrait);
   assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AutoBreak'),prefix),'true');
   assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'AvatarImportSentinel'),prefix),null);
   await p.setViewportSize({width:1280,height:900});

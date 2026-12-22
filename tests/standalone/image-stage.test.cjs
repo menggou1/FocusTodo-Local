@@ -262,7 +262,7 @@ test('resource preparation requires the exact published storage version in the r
     await operation(guard=>{guard();entered++});
     assert.equal(entered,1);
     const name='FocusTodoStandalone.PomodoroDB6';
-    const db=await new Promise((resolve,reject)=>{const q=h.indexedDB.open(name,3);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+    const db=await new Promise((resolve,reject)=>{const q=h.indexedDB.open(name,4);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
     try{
         await new Promise((resolve,reject)=>{
             const tx=db.transaction('LocalMeta','readwrite');

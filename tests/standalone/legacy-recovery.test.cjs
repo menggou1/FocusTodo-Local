@@ -137,8 +137,13 @@ test('seeded numeric and missing-key probes preserve valid evidence and reject u
 
 test('defaults require a safety backup and rollback restores earlier settings and tasks', async t => {
     let denyBackup = true;
+    let failResource=false,failed=false;
     const safety = [];
-    const h = await createApplication({ application: { saveBackup: async data => {
+    const h = await createApplication({ application: { fault(point,detail){
+        if(failResource&&!failed&&point==='transaction-start'&&detail.mode==='readwrite'&&detail.stores.includes('ImageResource')){
+            failed=true;throw new Error('simulated quota');
+        }
+    },saveBackup: async data => {
         if (denyBackup) throw new Error('backup disk unavailable');
         assert.equal(new Uint8Array(await data.arrayBuffer())[9],3);
         const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
@@ -152,10 +157,7 @@ test('defaults require a safety backup and rollback restores earlier settings an
     await assert.rejects(h.app.backup.restoreImport('{}'), /disk unavailable/);
     assert.deepEqual((await h.app.backup.export({ format: 'json' })).data, before);
     denyBackup = false;
-    let failed = false;
-    h.physicalStorage.fault = (operation, key) => {
-        if (!failed && operation === 'set' && key.endsWith('.Portrait')) { failed = true; throw new Error('simulated quota'); }
-    };
+    failResource=true;
     await assert.rejects(h.app.backup.restoreImport('{}'), /simulated quota/);
     assert(failed);
     assert.deepEqual((await h.app.backup.export({ format: 'json' })).data, before);

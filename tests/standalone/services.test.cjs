@@ -53,7 +53,7 @@ test('candidate database schema/indexes, logical backup keys and unknown compati
     assert.equal(backup.localStorage['FocusTodoStandalone.language'], undefined);
     assert.equal(h.physicalStorage.getItem('WorkInterval'), 'legacy-sentinel');
     assert.deepEqual(backup.indexedDB.Group, [{ groupId: 'old-group', unknown: { future: true } }]);
-    const request = h.indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+    const request = h.indexedDB.open('FocusTodoStandalone.PomodoroDB6', 4);
     const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     try {
         assert.deepEqual([...db.objectStoreNames], [...h.data.ALL].sort());
@@ -361,7 +361,7 @@ test('theme journal differential preserves images, recovers interrupted metadata
 test('schema versionchange and disposed instances reject future writes without deleting data', async t => {
     const h = await createHarness(); t.after(h.dispose);
     await seed(h.data, 'Task', [{ id: 'keep' }]);
-    const request = h.indexedDB.open('FocusTodoStandalone.PomodoroDB6', 4);
+    const request = h.indexedDB.open('FocusTodoStandalone.PomodoroDB6', 5);
     const newer = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
     newer.close();
     assert(h.events.some(event => event.type === 'versionchange'));

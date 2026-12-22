@@ -1,7 +1,7 @@
 const {createHash}=require('node:crypto');
 const {v3ExportAcceptance}=require('./v3-export-browser.cjs');
 const {forestUI}=require('./forest-ui.cjs');
-const {readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
@@ -13,9 +13,9 @@ async function profile(page) {
     await page.locator('[data-settings-tab=data]').click();
 }
 async function read(page) {
-    return page.evaluate(async () => {
+    const result=await page.evaluate(async () => {
         const db = await new Promise((resolve, reject) => {
-            const request = indexedDB.open('PomodoroDB6', 3);
+            const request = indexedDB.open('PomodoroDB6',4);
             request.onsuccess = () => resolve(request.result);
             request.onerror = () => reject(request.error);
         });
@@ -30,6 +30,7 @@ async function read(page) {
             return { rows: Object.fromEntries(entries), settings: { ...localStorage } };
         } finally { db.close(); }
     });
+    return {...result,settings:await logicalSettings(page)};
 }
 
 
@@ -37,7 +38,7 @@ async function read(page) {
 // rather than transferring a 33 MiB row through the Playwright connection.
 async function oversizedTask(page, action) {
     return page.evaluate(action=>new Promise((resolve,reject)=>{
-        const request=indexedDB.open('PomodoroDB6',3);
+        const request=indexedDB.open('PomodoroDB6',4);
         request.onerror=()=>reject(request.error);
         request.onsuccess=()=>{
             const db=request.result,tx=db.transaction('Task',action==='read'?'readonly':'readwrite');
@@ -93,7 +94,7 @@ async function failNextSafety(page,kind) {
             await ready(page);
             await page.waitForFunction(() => !!localStorage.getItem('FocusTodo.forestState'));
         }
-        await sender.evaluate(async () => {
+        const sourceSettings=await sender.evaluate(async () => {
             function image(width, height, color) {
                 const canvas = document.createElement('canvas');
                 canvas.width = width; canvas.height = height;
@@ -102,20 +103,18 @@ async function failNextSafety(page,kind) {
                 ctx.fillRect(0, 0, width, height);
                 return canvas.toDataURL();
             }
-            localStorage.setItem('FocusTodo.settingPresets', JSON.stringify({ version: 1, items: [
+            const presets=JSON.stringify({ version: 1, items: [
                 { id: 'synthetic-v3-preset', name: 'Synthetic work preset', categories: ['timer', 'sound'],
                     values: { workInterval: 2400, autoBreakEnabled: false, ringtoneVolume: 0 } },
-            ] }));
-            localStorage.setItem('Portrait', image(4, 4, 'red'));
+            ] });
+            const portrait=image(4,4,'red');
             localStorage.setItem('WorkInterval','2100');
             localStorage.setItem('cookie.NAME', btoa('Restored V3 profile'));
-            localStorage.setItem('Theme', 'custom_synthetic');
-            localStorage.setItem('lexible-active-custom-theme', 'custom_synthetic');
-            localStorage.setItem('lexible-custom-themes', JSON.stringify({ custom_synthetic: {
+            const themes=JSON.stringify({ custom_synthetic: {
                 dataUrl: image(10, 7, 'blue'), thumbnail: image(3, 2, 'blue'), originalDataUrl: image(30, 20, 'cyan')
-            } }));
+            } });
             const db = await new Promise(resolve => {
-                const request = indexedDB.open('PomodoroDB6', 3);
+                const request = indexedDB.open('PomodoroDB6',4);
                 request.onsuccess = () => resolve(request.result);
             });
             const tx = db.transaction(['Task','Subtask','Pomodoro'],'readwrite');
@@ -131,13 +130,11 @@ async function failNextSafety(page,kind) {
             ledger.focus['id:v3-focus'] = 1;
             ledger.pending.push({ itemType: 0, id: 'v3-focus', date: now - 86400000, powerValue: 1 });
             localStorage.setItem('FocusTodo.forestState', JSON.stringify(ledger));
-            return image(9, 6, 'maroon');
-        }).then(async original => {
-            const {retainAvatarSource}=await import('../../standalone/services/avatar-source.mjs');
-            const portrait=await sender.evaluate(()=>localStorage.getItem('Portrait'));
-            const cropped=retainAvatarSource(portrait,Buffer.from(original.split(',')[1],'base64'));
-            await sender.evaluate(value=>localStorage.setItem('Portrait',value),cropped);
+            return {original:image(9,6,'maroon'),portrait,presets,themes};
         });
+        const {retainAvatarSource}=await import('../../standalone/services/avatar-source.mjs');
+        const cropped=retainAvatarSource(sourceSettings.portrait,Buffer.from(sourceSettings.original.split(',')[1],'base64'));
+        await seedSettingsFixture(sender,'',{Portrait:cropped,Theme:'custom_synthetic','lexible-active-custom-theme':'custom_synthetic','lexible-custom-themes':sourceSettings.themes,'FocusTodo.settingPresets':sourceSettings.presets});
         await sender.reload();
         await ready(sender);
         await sender.locator('[data-view=forest]').click();
@@ -175,19 +172,17 @@ async function failNextSafety(page,kind) {
         const oldArchive=legacyMarker2(payload);
         assert.equal(oldArchive[9],2);
 
-        await recipient.evaluate(()=>{
+        const recipientSettings=await recipient.evaluate(()=>{
             const canvas=document.createElement('canvas');
             canvas.width=5;canvas.height=5;const ctx=canvas.getContext('2d');
             ctx.fillStyle='green';ctx.fillRect(0,0,5,5);
             const png=canvas.toDataURL();
-            localStorage.setItem('Portrait',png);
             localStorage.setItem('WorkInterval','1800');
             localStorage.setItem('RtnVol','0');
             localStorage.setItem('NewTskOnTop','false');
-            localStorage.setItem('Theme','custom_recipient');
-            localStorage.setItem('lexible-active-custom-theme','custom_recipient');
-            localStorage.setItem('lexible-custom-themes',JSON.stringify({custom_recipient:{dataUrl:png,thumbnail:png,originalDataUrl:png}}));
+            return {Portrait:png,Theme:'custom_recipient','lexible-active-custom-theme':'custom_recipient','lexible-custom-themes':JSON.stringify({custom_recipient:{dataUrl:png,thumbnail:png,originalDataUrl:png}})};
         });
+        await seedSettingsFixture(recipient,'',recipientSettings);
         await recipient.reload();await ready(recipient);
         await recipient.locator('.workspace-add-task input').fill('Preserve until confirmation');
         await recipient.locator('.workspace-add-task input').press('Enter');
@@ -278,13 +273,13 @@ async function failNextSafety(page,kind) {
         await recipient.waitForFunction(() => !document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
         assert.deepEqual(await read(recipient), before);
         await recipient.evaluate(() => {
-            const setItem = Storage.prototype.setItem;
-            Storage.prototype.setItem = function(key,value) {
-                if (key === 'Theme' && value === 'custom_synthetic') {
-                    Storage.prototype.setItem = setItem;
+            const put = IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put = function(value,...args) {
+                if (this.name === 'ImageSettings' && value?.settings?.Theme?.value === 'custom_synthetic') {
+                    IDBObjectStore.prototype.put = put;
                     throw new DOMException('Synthetic quota failure','QuotaExceededError');
                 }
-                return setItem.call(this,key,value);
+                return put.call(this,value,...args);
             };
         });
         await confirmBackup(true);

@@ -8,7 +8,7 @@ const zone = 'America/New_York';
 
 async function seed(page, dayCount=days, daily=perDay) {
     await page.evaluate(({dayCount,daily})=>new Promise((resolve,reject)=>{
-        const request=indexedDB.open('PomodoroDB6',3);
+        const request=indexedDB.open('PomodoroDB6',4);
         request.onerror=()=>reject(request.error);
         request.onsuccess=()=>{
             const db=request.result;
@@ -148,7 +148,7 @@ async function boundaries(browser,url,zh) {
     try{
         await load(page);
         await page.evaluate(()=>new Promise((resolve,reject)=>{
-            const request=indexedDB.open('PomodoroDB6',3);
+            const request=indexedDB.open('PomodoroDB6',4);
             request.onsuccess=()=>{
                 const db=request.result,tx=db.transaction(['Project','Task','Pomodoro'],'readwrite');
                 tx.objectStore('Project').put({id:'dst-list',type:1000,state:0,order:1000,name:'DST fixture list',parentId:'',color:'4670F6'});

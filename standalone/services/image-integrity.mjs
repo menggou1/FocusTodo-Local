@@ -76,7 +76,7 @@ function dimensions(bytes, mime) {
 }
 
 // The cropped avatar stores its source in an optional foCA chunk in Portrait.
-function avatarOriginal(bytes) {
+export function avatarOriginal(bytes) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     let original = null;
     for (let offset = 8, chunks = 0; offset + 12 <= bytes.length; chunks++) {
@@ -99,7 +99,7 @@ function avatarOriginal(bytes) {
     return { state: 'unclassified' };
 }
 
-function parseImage(value) {
+export function parseImage(value) {
     if (typeof value !== 'string' || !value) return { state: 'damaged' };
     if (value.length > encodedLimit) return { state: 'unclassified' };
     if (!/^data:/i.test(value)) return { state: /^(?:[a-z][\w+.-]*:|\.?\.?\/)/i.test(value) ? 'unclassified' : 'damaged' };

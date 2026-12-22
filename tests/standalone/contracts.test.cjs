@@ -80,7 +80,7 @@ test('candidate ignores unrelated databases but rejects incompatible versions of
         { name: 'PomodoroDB6', version: 3 }, { name: 'AnotherApplication', version: 4 },
         { name, version: 3 }, { name: lock, version: 1 },
     ]) }).verifyIsolation(signal);
-    for (const database of [{ name, version: 4 }, { name: lock, version: 2 }]) {
+    for (const database of [{ name, version: 5 }, { name: lock, version: 2 }]) {
         await assert.rejects(isolated({ indexedDB: indexedDB([database]) }).verifyIsolation(signal), /incompatible schema version/);
     }
 });

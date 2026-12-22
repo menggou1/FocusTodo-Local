@@ -14,7 +14,7 @@ function task(id, name, order) {
 
 async function seed(page, tables) {
     await page.evaluate(tables => new Promise((resolve, reject) => {
-        const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 3);
+        const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
         request.onerror = () => reject(request.error);
         request.onsuccess = () => {
             const db = request.result;

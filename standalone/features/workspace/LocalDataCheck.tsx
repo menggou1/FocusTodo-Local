@@ -20,7 +20,7 @@ export function LocalDataCheck({close}:{close():void}){
       <table className="legacy-backup-analysis"><caption>{t('存储记录数（含软删除记录）','Stored rows (including soft-deleted rows)')}</caption>
         <tbody>{(Object.keys(labels) as (keyof typeof labels)[]).map(key=><tr key={key}><th scope="row">{labels[key]}</th><td>{snapshot.counts[key]}</td></tr>)}</tbody>
       </table></>:<p role="status">{t('正在读取本地记录…','Reading local records…')}</p>}
-    <p>{t('迁移就绪状态未知。此检查无法确认剩余容量、其他标签页或旧客户端的写入状态。','Migration readiness is unknown. Available capacity, other tabs and older client activity are unverified.')}</p>
+    <p>{t('此检查统计业务记录数。剩余容量、资源完整性与旧客户端活动需要单独核验。','This check counts business records. Available capacity, resource integrity and older client activity require separate verification.')}</p>
     <footer><button type="button" onClick={dismiss}>{text.close}</button></footer>
   </>}</Dialog>;
 }

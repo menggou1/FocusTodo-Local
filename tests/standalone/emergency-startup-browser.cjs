@@ -7,7 +7,7 @@ const date='2026-12-10',at=Date.parse(date+'T12:00:00+08:00'),clock=new Date('20
 const record={id:'startup-rescue-focus',objType:'POMODORO',state:0,creationDate:at,endDate:at,interval:3600,pomodoroInterval:1500,taskId:'',subtaskId:'',isManual:true,sync:0};
 async function seed(page,rows){
     await page.evaluate(({name,rows})=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(name,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(name,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,tx=db.transaction([...new Set(rows.map(r=>r[0]))],'readwrite');
             for(const [table,row] of rows)tx.objectStore(table).put(row);
             tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
@@ -16,7 +16,7 @@ async function seed(page,rows){
 }
 async function snapshot(p){
     return p.evaluate(name=>new Promise((resolve,reject)=>{
-        const r=indexedDB.open(name,3);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
+        const r=indexedDB.open(name,4);r.onerror=()=>reject(r.error);r.onsuccess=()=>{
             const db=r.result,names=[...db.objectStoreNames],tx=db.transaction(names,'readonly'),tables={};
             for(const table of names){const q=(window.originalGetAll||IDBObjectStore.prototype.getAll).call(tx.objectStore(table));q.onsuccess=()=>tables[table]=q.result}
             tx.oncomplete=()=>{db.close();resolve({tables,storage:{...localStorage}})};tx.onabort=()=>reject(tx.error);
