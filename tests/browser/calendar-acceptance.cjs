@@ -318,13 +318,22 @@ fs.mkdirSync(evidence, { recursive: true });
             const before = (await snapshot(page)).indexedDB.Project.find(row => row.id === 'id-task-schedule').order;
             await row.locator('.focus-project-handle').focus(); await page.keyboard.press('ArrowUp');
             await waitForData(page, async order => (await FocusLocalData.snapshot()).indexedDB.Project.find(row => row.id === 'id-task-schedule').order !== order, before);
-            await row.getByRole('checkbox').click({force:true});
+            // IndexedDB can commit before the reordered rows finish moving.
+            // Wait for their painted positions before clicking the switch.
+            await page.waitForFunction(() => {
+                const manager = document.querySelector('.focus-project-management');
+                return manager && manager.getAttribute('aria-busy') !== 'true' &&
+                    [...manager.querySelectorAll('[data-project-id]')].every(element =>
+                        element.getAnimations().every(animation => !animation.pending && animation.playState !== 'running'));
+            });
+            const visibility = row.getByRole('checkbox', { checked: true });
+            await visibility.click();
             await waitForData(page, async () => (await FocusLocalData.snapshot()).indexedDB.Project.find(row => row.id === 'id-task-schedule').state === 1);
             await page.reload(); await ready(page);
             assert.equal(await page.getByText('日程',{exact:true}).count(),0);
             await page.mouse.click(1255,25); await page.getByText('清单管理',{exact:true}).click();
             const hidden = page.locator('[data-project-id="id-task-schedule"]'); await hidden.waitFor();
-            await hidden.getByRole('checkbox').click({force:true});
+            await hidden.getByRole('checkbox', { checked: false }).click();
             await waitForData(page, async () => (await FocusLocalData.snapshot()).indexedDB.Project.find(row => row.id === 'id-task-schedule').state === 0);
             assert.notEqual((await snapshot(page)).indexedDB.Project.find(row => row.id === 'id-task-schedule').order,before);
         });
