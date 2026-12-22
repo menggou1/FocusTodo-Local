@@ -850,7 +850,20 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                                 maintenance.result!==undefined||journal.result!==undefined||
                                 localStorage.getItem('FocusTodo.themeJournal')!==null||localStorage.getItem(presetJournalKey)!==null)
                                 throw new ServiceError('conflict','Current protected data version or maintenance state changed');
-                            body(tx,value=>{lease.assert();done(value)},fail);
+                            const reviewedLedger=localStorage.getItem('FocusTodo.forestState');
+                            body(tx,value=>{
+                                // Queue the final ledger check after all fence writes,
+                                // while a foreign localStorage write can still abort them.
+                                const checked=meta.getKey('maintenance');
+                                checked.onsuccess=()=>{
+                                    try {
+                                        lease.assert();
+                                        if(checked.result!==undefined||localStorage.getItem('FocusTodo.forestState')!==reviewedLedger)
+                                            throw new ServiceError('conflict','Reward state changed during permanent deletion');
+                                        done(value);
+                                    } catch(error){fail(error)}
+                                };
+                            },fail);
                         }catch(error){fail(error)}
                     });
                 });

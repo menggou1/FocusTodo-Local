@@ -458,6 +458,29 @@ test('permanent batch validates the complete bounded selection, rechecks stale g
     await assert.rejects(fresh.confirm(),{code:'conflict'});
 });
 
+test('late reward changes from outside the maintenance lock abort all permanent fences',async t=>{
+    const ledgerKey='FocusTodo.forestState';
+    let incoming,changeDuringWrite=false;
+    const h=await openProtected({application:{fault(phase){
+        if(changeDuringWrite&&phase==='business-commit')h.storage.setItem(ledgerKey,incoming);
+    }}});
+    t.after(h.dispose);
+    const task=await add(h.app);
+    await h.app.business.command({type:'addSubtask',values:{taskId:task.id,name:'Retain on rollback'}});
+    await remove(h.app,task);
+    const review=await h.app.business.preparePermanentDeletion(task.id);
+    const before=await h.data.snapshotForInspection();
+    const ledger=JSON.parse(h.storage.getItem(ledgerKey));
+    ledger.pending.push({itemType:1,id:task.id,date:h.clock.value-86400000,powerValue:5});
+    incoming=JSON.stringify(ledger);
+    changeDuringWrite=true;
+    await assert.rejects(review.confirm(),{code:'conflict'});
+    const after=await h.data.snapshotForInspection();
+    assert.deepEqual(after.indexedDB,before.indexedDB);
+    assert.equal(after.localStorage[ledgerKey],incoming);
+    assert.equal((await h.app.business.preparePermanentDeletion(task.id)).reason,'pending-rewards');
+});
+
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
     const h=await openProtected();t.after(h.dispose);const {app,data}=h;
     const ids=[];

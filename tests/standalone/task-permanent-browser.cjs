@@ -104,6 +104,27 @@ async function layout(dialog){
     }});
     await purge();await confirm.waitFor({state:'detached'});await preview.getByRole('alert').getByText(t(/could not be confirmed/,/无法确认永久删除结果/)).waitFor();
     assert.deepEqual(await state(p),changed);
+    await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).waitFor();await arm();
+    const lateLedger=JSON.parse(changed.storage[walletKey]);
+    lateLedger.pending.push({itemType:1,id,date:clock.valueOf(),powerValue:5});
+    const foreignLedger=JSON.stringify(lateLedger);
+    await p.evaluate(({walletKey,foreignLedger})=>{
+        const native=IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put=function(value,...args){
+            const request=native.call(this,value,...args);
+            if(this.name==='Task'&&value?.trash?.version===2){
+                IDBObjectStore.prototype.put=native;
+                request.addEventListener('success',()=>localStorage.setItem(walletKey,foreignLedger),{once:true});
+            }
+            return request;
+        };
+    },{walletKey,foreignLedger});
+    await purge();await confirm.waitFor({state:'detached'});
+    await preview.getByRole('alert').getByText(t(/related data changed/,/相关资料已变化/)).waitFor();
+    assert.deepEqual(await state(p),{...changed,storage:{...changed.storage,[walletKey]:foreignLedger}});
+    await shot(p,'late-ledger-rollback');
+    await p.evaluate(({walletKey,value})=>localStorage.setItem(walletKey,value),{walletKey,value:changed.storage[walletKey]});
+    await p.keyboard.press('Escape');await preview.waitFor({state:'detached'});await open();
     await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).waitFor();await arm();await purge();
     await preview.waitFor({state:'detached'});await task(p,name).waitFor({state:'detached'});
     assert.equal(await p.getByTestId('trash-total').textContent(),'2');await shot(p,'after');
