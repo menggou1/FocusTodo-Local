@@ -38,7 +38,7 @@ async function fixtures() {
 
 async function openSettings(page,zh=false) {
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=account]').click();
+    await page.locator('[data-settings-tab=data]').click();
     const title=zh?'检查 V3 备份':'Inspect V3 backup';
     const launcher=page.getByRole('button',{name:title,exact:true});
     return {launcher,dialog:page.getByRole('dialog',{name:title})};
@@ -264,8 +264,8 @@ async function interaction(browser,origin,zh) {
         const stopped=()=>page.evaluate(()=>window.v3Race.terminated);
         const initial=await persistence(page);
         const exportName=t('Download full V3 backup','下载完整 V3 备份');
-        const exportLauncher=page.getByRole('button',{name:exportName,exact:true});
-        await exportLauncher.click();
+        const exportLauncher=page.getByTestId('data-export-menu');
+        await exportLauncher.click();await page.getByRole('button',{name:exportName,exact:true}).click();
         const exporter=page.getByRole('dialog',{name:exportName,exact:true});
         await exporter.evaluate(el=>Promise.all(el.getAnimations().map(animation=>animation.finished)));
         await assertTitleTile(exporter);

@@ -28,7 +28,8 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             }
             await profile(page);
             const title=t('Download full V3 backup','下载完整 V3 备份');
-            const launcher=page.getByRole('button',{name:title,exact:true});
+            const launcher=page.getByTestId('data-export-menu');
+            const open=async()=>{await launcher.click();await page.getByRole('button',{name:title,exact:true}).click()};
             const dialog=page.getByRole('dialog',{name:title,exact:true});
             const compression=dialog.getByRole('checkbox',{name:t('Compress records (smaller file)','压缩记录（文件更小）')});
             const submit=dialog.getByRole('button',{name:t('Download backup','下载备份'),exact:true});
@@ -51,7 +52,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             };
             const release=()=>page.evaluate(()=>window.v3ExportProbe.held.shift()());
             const initial=await read(page);
-            await launcher.click();
+            await open();
             assert.equal(await dialog.locator('.legacy-dialog-tile').count(),1);
             assert(await compression.isChecked());
             const initialFooter=await dialog.locator('footer').boundingBox();
@@ -90,7 +91,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             assert.equal(downloads,0);
             assert.deepEqual(await read(page),initial);
             assert(await launcher.evaluate(el=>document.activeElement===el));
-            await launcher.click();
+            await open();
 
             // Both a failed worker handoff and a failed browser download are retryable.
             await page.evaluate(()=>{window.v3ExportProbe.fail=true;window.v3ExportProbe.hold=false});

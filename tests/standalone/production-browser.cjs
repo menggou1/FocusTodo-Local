@@ -33,10 +33,10 @@ const release=require('../../release.json');
   await p.locator('.workspace-add-task input').fill('New React task');await p.locator('.workspace-add-task input').press('Enter');await p.getByText('New React task',{exact:true}).waitFor();assert.equal((await rows()).length,before.indexedDB.Task.length+1);
   await p.locator('[data-view=settings]').click();await p.getByRole('button',{name:'About',exact:true}).click();
   assert((await p.getByTestId('settings-page').innerText()).includes(release.localVersion));assert((await p.getByTestId('settings-page').innerText()).includes(release.date));
-  await p.getByRole('button',{name:'Profile',exact:true}).click();
+  await p.locator('[data-settings-tab=data]').click();
   const legacyKeysBeforeV3=await p.evaluate(()=>({...localStorage}));
   assert(Object.hasOwn(legacyKeysBeforeV3,'AvatarTimestamp'));
-  await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+  await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
   const v3=p.getByRole('dialog',{name:'Download full V3 backup',exact:true});
 
 
@@ -58,7 +58,7 @@ const release=require('../../release.json');
   await p.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).log.some(row=>row.kind==='collect'));
   assert.equal((await readLedger()).lifetime,ledger.lifetime+36);
   await p.getByTestId('close-page').click();await p.locator('.workspace-add-task input').fill('Post-export only');await p.locator('.workspace-add-task input').press('Enter');await p.getByText('Post-export only',{exact:true}).waitFor();
-  await p.locator('[data-view=settings]').click();await p.getByRole('button',{name:'Profile',exact:true}).click();
+  await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click();
   await p.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
   const restoring=p.getByRole('dialog',{name:'Inspect V3 backup'});
   const [chooser]=await Promise.all([p.waitForEvent('filechooser'),restoring.getByRole('button',{name:'Choose V3 file'}).click()]);

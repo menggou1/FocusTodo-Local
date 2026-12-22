@@ -11,9 +11,9 @@ const serve = async create => {
     await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
     return { server, origin: 'http://127.0.0.1:' + server.address().port };
 };
-const profile = async page => {
+const profile = async (page, legacy=false) => {
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=account]').click();
+    await page.locator(legacy?'[data-settings-tab=account]':'[data-settings-tab=data]').click();
 };
 const snapshot = (page, names = tables) => page.evaluate(async names => {
     const db = await new Promise((resolve,reject)=>{
@@ -152,7 +152,7 @@ function assertMapped(data, image) {
         const before=await snapshot(source.page);
         let downloads=0;
         source.page.on('download',()=>downloads++);
-        await source.page.getByTestId('backup-v2-compat').click();
+        await source.page.getByTestId('data-export-menu').click();await source.page.getByTestId('backup-v2-compat').click();
         const preview=source.page.locator('.legacy-backup-export');
         await preview.getByRole('row',{name:'Subtasks 1',exact:true}).waitFor();
         await verifyNarrowPreview(preview);
@@ -160,7 +160,7 @@ function assertMapped(data, image) {
         await preview.getByRole('button',{name:'Download lossy V2'}).scrollIntoViewIfNeeded();
         await source.page.screenshot({path:path.join(evidence,'compat-light-375-actions.png')});
         await source.page.keyboard.press('Escape');await preview.waitFor({state:'detached'});
-        assert(await source.page.getByTestId('backup-v2-compat').evaluate(el=>el===document.activeElement));
+        assert(await source.page.getByTestId('data-export-menu').evaluate(el=>el===document.activeElement));
         assert.equal(downloads,0);assert.deepEqual(await snapshot(source.page),before);
         const bytes=await downloadCompatibility(source.page);
         assert.equal(downloads,1);assert.deepEqual(await snapshot(source.page),before);
@@ -173,7 +173,7 @@ function assertMapped(data, image) {
         for(const key of ['TimerSession','Group','GroupUser','Message']) assert.deepEqual(exported.indexedDB[key],[]);
 
         const legacy=await open(browser,old.origin,{locale:'en'});
-        await profile(legacy.page);await importLegacy(legacy.page,bytes,2);
+        await profile(legacy.page,true);await importLegacy(legacy.page,bytes,2);
         await legacy.page.reload();await legacy.page.getByTestId('app-shell').waitFor();
         assertMapped(await snapshot(legacy.page),image);
         assert.equal((await snapshot(legacy.page)).settings.ForestScene,undefined);
@@ -184,7 +184,7 @@ function assertMapped(data, image) {
         await legacy.page.waitForFunction(()=>document.querySelector('.workspace-details')?.dataset.pending==='0');
         await legacy.page.reload();await legacy.page.getByTestId('app-shell').waitFor();
         assert((await snapshot(legacy.page)).rows.Task.some(row=>row.id==='compat-task'&&row.name==='Edited in published 2.2.1'));
-        await profile(legacy.page);
+        await profile(legacy.page,true);
         await legacy.page.getByRole('button',{name:'Export data',exact:true}).click();
         const oldExport=legacy.page.locator('.legacy-backup-export');
         await oldExport.locator('input[value=json]').check();
@@ -201,7 +201,7 @@ function assertMapped(data, image) {
         assert.equal(await forestUI(restored.page).stagePreference.inputValue(),'auto');
 
         const empty=await open(browser,current.origin,{locale:'zh-CN',colorScheme:'dark',viewport:{width:375,height:720}});
-        await profile(empty.page);await empty.page.getByTestId('backup-v2-compat').click();
+        await profile(empty.page);await empty.page.getByTestId('data-export-menu').click();await empty.page.getByTestId('backup-v2-compat').click();
         const dark=empty.page.locator('.legacy-backup-export');
         await dark.getByRole('row',{name:'任务 0',exact:true}).waitFor();
         await verifyNarrowPreview(dark);
@@ -209,14 +209,14 @@ function assertMapped(data, image) {
         await dark.getByRole('button',{name:'下载有损 V2'}).scrollIntoViewIfNeeded();
         await empty.page.screenshot({path:path.join(evidence,'compat-dark-375-actions.png')});
         await dark.getByRole('button',{name:'取消',exact:true}).click();await dark.waitFor({state:'detached'});
-        await empty.page.getByTestId('backup-v2-compat').click();
+        await empty.page.getByTestId('data-export-menu').click();await empty.page.getByTestId('backup-v2-compat').click();
         await dark.getByRole('row',{name:'任务 0',exact:true}).waitFor();
         const [emptyFile]=await Promise.all([empty.page.waitForEvent('download'),
             dark.getByRole('button',{name:'下载有损 V2'}).click()]);
         const emptyArchive=JSON.parse(fs.readFileSync(await emptyFile.path(),'utf8'));
         for(const table of ['Task','Subtask','Schedule','Pomodoro']) assert.deepEqual(emptyArchive.indexedDB[table],[]);
         const importedEmpty=await open(browser,old.origin,{locale:'en'});
-        await profile(importedEmpty.page);
+        await profile(importedEmpty.page,true);
         await importLegacy(importedEmpty.page,fs.readFileSync(await emptyFile.path()));
         await importedEmpty.page.reload();await importedEmpty.page.getByTestId('app-shell').waitFor();
         assert.deepEqual((await snapshot(importedEmpty.page)).rows.Task,[]);

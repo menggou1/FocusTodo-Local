@@ -1176,7 +1176,8 @@ function snapshot(page){return page.evaluate(async()=>{
    const compatibility=results.getByRole('button',{name:'Export legacy compatibility backup (V2, lossy)'});
    await compatibility.locator('mark').getByText('compatibility',{exact:true}).waitFor();
    await compatibility.click();
-   await page.getByRole('button',{name:'Export legacy compatibility backup (V2, lossy)',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
+   await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Export legacy compatibility backup (V2, lossy)',exact:true}).waitFor();assert.equal(await search.inputValue(),'');
+   await page.keyboard.press('Escape');await page.getByRole('dialog',{name:'Choose export format'}).waitFor({state:'detached'});
    await search.fill('<img onerror=alert(1)>');await results.getByText('No matching settings').waitFor();
    assert.equal(await results.locator('img').count(),0);
    // Firefox fill() commits its own composition. Model one ongoing IME session explicitly.
@@ -1204,12 +1205,85 @@ function snapshot(page){return page.evaluate(async()=>{
   await run(browser,engine,'settings search reaches each category in the Chinese interface',async({page})=>{
    await page.locator('[data-view=settings]').click();
    const search=page.getByRole('searchbox',{name:'搜索设置'}),results=page.getByRole('region',{name:'搜索结果'});
-   for(const [tab,query] of [['account','导入数据'],['general','Language'],['pomodoro','volume'],['projects','清单排序'],['appearance','Bing'],['about','第三方声明']]){
+   for(const [tab,query] of [['account','账号资料'],['data','导入数据'],['general','Language'],['pomodoro','volume'],['projects','清单排序'],['appearance','Bing'],['about','第三方声明']]){
     await search.fill(query);await results.locator('mark').first().waitFor();
     await results.getByRole('button').first().click();
     assert.equal(await page.getByTestId('settings-page').getAttribute('data-tab'),tab);assert.equal(await search.inputValue(),'');
    }
   },{locale:'zh-CN'});
+  for(const [locale,colorScheme,width] of [['en','light',1280],['zh-CN','dark',375]])await run(browser,engine,'unified data management '+locale,async({page})=>{
+   const zh=locale==='zh-CN',t=(en,cn)=>zh?cn:en;
+   await page.waitForFunction(()=>!!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'));
+   const settings=page.getByTestId('settings-page');
+   const openData=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()};
+   const importButton=settings.getByRole('button',{name:t('Import data','导入数据'),exact:true});
+   await add(page,'Unified backup fixture');await openData();
+   await page.locator('[data-settings-tab=account]').click();
+   assert.equal(await settings.getByRole('button',{name:t('Import data','导入数据'),exact:true}).count(),0);
+   await settings.locator('input[required]').waitFor();
+   await page.locator('[data-settings-tab=data]').click();
+   await page.screenshot({path:path.join(evidence,engine+'-data-management-'+locale+'.png')});
+   assert(await settings.locator('.legacy-settings-content').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+   await settings.getByTestId('data-rescue-menu').click();
+   const rescue=page.getByRole('dialog',{name:t('Emergency data rescue','应急数据救援')});
+   assert.equal(await rescue.locator('.data-management-choices button').count(),6);
+   await page.screenshot({path:path.join(evidence,engine+'-data-rescue-'+locale+'.png')});
+   await rescue.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();await rescue.waitFor({state:'detached'});
+   await settings.getByTestId('data-export-menu').click();
+   await page.screenshot({path:path.join(evidence,engine+'-data-export-menu-'+locale+'.png')});
+   await page.keyboard.press('Escape');await page.getByRole('dialog',{name:t('Choose export format','选择导出格式')}).waitFor({state:'detached'});
+   const legacy=JSON.parse(await downloadCompatibility(page));
+   const taskIds=legacy.indexedDB.Task.map(row=>row.id).sort();
+   const v1=structuredClone(legacy);v1.meta.exportVersion=1;v1.meta.dbVersion=2;delete v1.meta.scope;delete v1.indexedDB.TimerSession;
+   const v3Title=t('Download full V3 backup','下载完整 V3 备份');
+   async function exportV3(compress){
+    await settings.getByTestId('data-export-menu').click();await page.getByRole('button',{name:v3Title,exact:true}).click();
+    const dialog=page.getByRole('dialog',{name:v3Title,exact:true});
+    await dialog.getByRole('checkbox',{name:t('Compress records (smaller file)','压缩记录（文件更小）')}).setChecked(compress);
+    const [download]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
+    const bytes=fs.readFileSync(await download.path());assert.equal(bytes.subarray(0,8).toString(),'FTBACKUP');
+    assert.deepEqual((await readV3Archive(bytes)).indexedDB.Task.map(row=>row.id).sort(),taskIds);
+    await dialog.getByRole('button',{name:t('Close','关闭'),exact:true}).click();await dialog.waitFor({state:'detached'});
+    return bytes;
+   }
+   const compressed=await exportV3(true),raw=await exportV3(false);
+   page.on('filechooser',()=>{});
+   const choose=async bytes=>{
+    const [chooser]=await Promise.all([page.waitForEvent('filechooser'),importButton.click()]);
+    await chooser.setFiles({name:'neutral-extension.data',mimeType:'application/octet-stream',buffer:bytes});
+   };
+   const v3Dialog=page.getByRole('dialog',{name:t('Inspect V3 backup','检查 V3 备份'),exact:true});
+   const oldDialog=page.locator('.legacy-backup-restore');
+   const before=await snapshot(page);
+   const [cancelled]=await Promise.all([page.waitForEvent('filechooser'),importButton.click()]);
+   await cancelled.element().evaluate(el=>el.dispatchEvent(new Event('cancel',{bubbles:true})));
+   assert.deepEqual(await snapshot(page),before);
+   await choose(Buffer.from('{'));await oldDialog.locator('.legacy-backup-error').filter({hasText:/./}).waitFor();
+   assert.deepEqual(await snapshot(page),before);await page.keyboard.press('Escape');await oldDialog.waitFor({state:'detached'});
+   await choose(raw.subarray(0,18));await v3Dialog.getByRole('alert').waitFor();
+   assert.deepEqual(await snapshot(page),before);await page.keyboard.press('Escape');await v3Dialog.waitFor({state:'detached'});
+   for(const [format,bytes] of [['v1',Buffer.from(JSON.stringify(v1))],['v2-gzip',gzipSync(JSON.stringify(legacy))],['v3-compressed',compressed],['v3-raw',raw]]){
+    await add(page,'Only before restoring '+format);await openData();
+    const current=await snapshot(page),v3=format.startsWith('v3'),dialog=v3?v3Dialog:oldDialog;
+    await choose(bytes);
+    if(v3)await dialog.getByRole('region',{name:t('Backup summary','备份摘要')}).waitFor();
+    else await dialog.locator('.legacy-backup-analysis').waitFor();
+    assert.deepEqual(await snapshot(page),current);
+    await page.screenshot({path:path.join(evidence,engine+'-unified-import-'+format+'-'+locale+'.png')});
+    const replace=v3?dialog.getByRole('button',{name:t('Replace data and restore V3','替换数据并恢复 V3'),exact:true}):dialog.locator('footer button.primary');
+    const [cancelledSafety]=await Promise.all([page.waitForEvent('download'),replace.click()]);
+    assert.equal(fs.readFileSync(await cancelledSafety.path()).subarray(0,8).toString(),'FTBACKUP');
+    await page.locator('.legacy-task-delete button:not(.primary)').click();
+    await page.locator('.legacy-task-delete').waitFor({state:'detached'});
+    await page.waitForFunction(()=>!document.querySelector('dialog[open].legacy-backup-dialog footer button.primary')?.disabled);
+    assert.deepEqual(await snapshot(page),current);
+    const [safety]=await Promise.all([page.waitForEvent('download'),replace.click()]);
+    assert.equal(fs.readFileSync(await safety.path()).subarray(0,8).toString(),'FTBACKUP');
+    await page.locator('.legacy-task-delete button.primary').click();await dialog.waitFor({state:'detached'});
+    assert.deepEqual((await store(page,'Task')).map(row=>row.id).sort(),taskIds);
+   }
+   await page.reload();await ready(page);assert.deepEqual((await store(page,'Task')).map(row=>row.id).sort(),taskIds);
+  },{locale,colorScheme,viewport:{width,height:850}});
   for(const mode of ['light','dark'])await run(browser,engine,'readonly data check '+mode,async({page})=>{
    if(mode==='dark')await add(page,'Synthetic inspection task');
    await page.locator('[data-view=settings]').click();
@@ -1361,7 +1435,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.waitForFunction(rendered=>[...document.querySelectorAll('.workspace-avatar')].some(el=>el.src===rendered&&el.naturalWidth===64),rendered);
 
    if(!zh){
-    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
     const archive=await downloadCompatibility(page);
     assert.equal(JSON.parse(archive).localStorage.Portrait,rendered);
     await page.evaluate(({key,previous})=>localStorage.setItem(key,previous),{key,previous});
@@ -1606,7 +1680,7 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.deepEqual(Buffer.from(maxRow.originalDataUrl.split(',')[1],'base64'),small);
    }
    if(!zh){
-    await page.locator('[data-settings-tab=account]').click();
+    await page.locator('[data-settings-tab=data]').click();
     const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
     const expected=Object.fromEntries(Object.entries(saved.library).map(([id,row])=>{
      const {originalDataUrl,...portable}=row;
@@ -1744,12 +1818,12 @@ function snapshot(page){return page.evaluate(async()=>{
    },{fixture,prefix});
    await page.reload();await ready(page);await add(page,'Synthetic v3 task');
    await page.waitForFunction(key=>!!localStorage.getItem(key),prefix+'FocusTodo.forestState');
-   const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+   const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
    await openAccount(page);
    await page.setViewportSize({width:375,height:720});
    const before=await snapshot(page);
    const exportTitle='Download full V3 backup';
-   await page.getByRole('button',{name:exportTitle,exact:true}).click();
+   await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:exportTitle,exact:true}).click();
    const exporter=page.getByRole('dialog',{name:exportTitle,exact:true});
    assert.equal(await exporter.locator('input[type=password]').count(),0);
    const download=async()=>{
@@ -1772,7 +1846,7 @@ function snapshot(page){return page.evaluate(async()=>{
    // Hold a real finished file at the worker response boundary during close.
    await installV3ExportProbe(page);
    await page.evaluate(()=>{window.v3ExportProbe.hold=true});
-   await page.getByRole('button',{name:exportTitle,exact:true}).click();
+   await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:exportTitle,exact:true}).click();
    let closedDownloads=0;
    page.on('download',()=>closedDownloads++);
 
@@ -1856,10 +1930,10 @@ function snapshot(page){return page.evaluate(async()=>{
    await context.addInitScript(()=>{window.Worker=undefined;window.CompressionStream=undefined});
    await page.reload();await ready(page);
    await page.waitForFunction(()=>!!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'));
-   await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
+   await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
    const before=await snapshot(page);
    const title='Download full V3 backup';
-   await page.getByRole('button',{name:title,exact:true}).click();
+   await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:title,exact:true}).click();
    const dialog=page.getByRole('dialog',{name:title,exact:true});
    assert(await dialog.getByRole('checkbox',{name:'Compress records (smaller file)'}).isChecked());
    const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup'}).click()]);
@@ -1882,7 +1956,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const label=t('Download full V3 backup','下载完整 V3 备份');
     const openAccount=async p=>{
      await p.locator('[data-view=settings]').click();
-     await p.locator('[data-settings-tab=account]').click();
+     await p.locator('[data-settings-tab=data]').click();
     };
     const status=p=>p.locator('.legacy-backup-save-status');
     const none=t('No confirmation yet','还没有确认记录');
@@ -1897,7 +1971,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const dialog=page.getByRole('dialog',{name:label,exact:true});
     const generate=dialog.getByRole('button',{name:t('Download backup','下载备份'),exact:true});
     const confirm=dialog.getByRole('button',{name:t('I saved it','我已保存'),exact:true});
-    const open=()=>page.getByRole('button',{name:label,exact:true}).click();
+    const open=async()=>{await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:label,exact:true}).click()};
     const close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'detached'})};
     const download=async()=>{
      const [result]=await Promise.all([page.waitForEvent('download'),generate.click()]);
@@ -1976,7 +2050,7 @@ function snapshot(page){return page.evaluate(async()=>{
       const bounds=el.getBoundingClientRect(),content=el.closest('.legacy-settings-content');
       const clip=content.getBoundingClientRect();
       const search=content.parentElement.querySelector('input[type=search]').getBoundingClientRect();
-      return bounds.width>=140&&bounds.left>=clip.left&&bounds.right<=clip.right&&bounds.bottom<=clip.bottom&&search.right<=clip.left;
+      return bounds.width>=140&&bounds.left>=clip.left&&bounds.right<=clip.right&&bounds.top>=clip.top&&bounds.bottom<=clip.bottom&&(search.right<=clip.left||search.bottom<=clip.top);
      }));
      await page.screenshot({path:path.join(evidence,engine+'-v3-save-status-'+locale+'.png')});
 
@@ -2082,7 +2156,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Appearance',exact:true}).click();
    await page.getByTestId('prototype-theme').selectOption('dark');
    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
-   await page.getByRole('button',{name:'Profile',exact:true}).click();
+   await page.locator('[data-settings-tab=data]').click();
    await page.setViewportSize({width:375,height:720});
    const beforeDark=await snapshot(page);
    await open.click();
@@ -2102,7 +2176,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Profile',exact:true}).click();await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).fill('Review user');await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).press('Tab');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.cookie.NAME')===btoa('Review user'));
    const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
    assert.equal(backup.indexedDB.Task.length,1);assert.equal(backup.localStorage.WorkInterval,'1800');assert.equal(backup.localStorage.Theme,'Ocean');
-   await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.getByRole('button',{name:'Profile',exact:true}).click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
+   await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=data]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
    await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.Theme')),'Ocean');
   });
   await run(browser,engine,'reminder read keys and latest-only update read behavior',async({page})=>{
@@ -2112,7 +2186,7 @@ function snapshot(page){return page.evaluate(async()=>{
   });
   await run(browser,engine,'review demo imports through the product UI and secondary pages return to the original task',async({page})=>{
    await add(page,'Review return selection');await page.getByRole('button',{name:'Review return selection',exact:true}).click();await page.getByRole('button',{name:'Local profile',exact:true}).click();await page.locator('.workspace-profile-menu').getByRole('menuitem').first().click();await page.locator('.legacy-settings[data-tab=account] .legacy-account-row input[required]').waitFor();await page.keyboard.press('Escape');await page.getByLabel('Name',{exact:true}).waitFor();assert.equal(await page.getByLabel('Name',{exact:true}).inputValue(),'Review return selection');
-   await page.locator('[data-view="settings"]').click();await page.getByRole('button',{name:'Profile',exact:true}).click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles(path.join(root,'docs/acceptance/2.0.0-dr/demo.json'));const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});
+   await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=data]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles(path.join(root,'docs/acceptance/2.0.0-dr/demo.json'));const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});
    const focusRecords = await store(page,'Pomodoro');
    assert.equal((await store(page,'Task')).length,8);
    assert.equal(focusRecords.length,28);

@@ -33,7 +33,7 @@ async function download(page, button) {
 async function exportBackup(page, format, { profile }) {
     await profile(page);
     if (format === 'v3') {
-        await page.getByRole('button', { name: v3Export, exact: true }).click();
+        await page.getByTestId('data-export-menu').click();await page.getByRole('button', { name: v3Export, exact: true }).click();
         const dialog = page.getByRole('dialog', { name: v3Export, exact: true });
 
 

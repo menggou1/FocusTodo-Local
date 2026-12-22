@@ -39,7 +39,7 @@ async function snapshot(page) {
                 await page.getByRole('button', { name: 'Keep current task', exact: true }).waitFor();
                 await page.waitForFunction(() => !!localStorage.getItem('FocusTodo.forestState'));
                 await page.locator('[data-view=settings]').click();
-                await page.getByRole('button', { name: 'Profile', exact: true }).click();
+                await page.locator('[data-settings-tab=data]').click();
                 const modal = page.locator('.legacy-backup-restore');
                 const confirm = page.locator('.legacy-task-delete');
                 page.on('filechooser', () => {});

@@ -36,7 +36,7 @@ async function snapshot(page){
 }
 async function profile(page){
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=account]').click();
+    await page.locator('[data-settings-tab=data]').click();
 }
 async function ready(page,url){
     await page.clock.setFixedTime(clock);await page.goto(url);await page.getByTestId('app-shell').waitFor();
@@ -78,7 +78,7 @@ function reseal(bytes){
         // The unrelated 33 MiB row is never loaded by the emergency cursor.
         await seed(p,[],true);await profile(p);
         const before=await snapshot(p);
-        await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+        await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
         const normal=p.getByRole('dialog',{name:'Download full V3 backup'});
         let downloads=0;p.on('download',()=>downloads++);
         await normal.getByRole('button',{name:'Download backup',exact:true}).click();
@@ -88,7 +88,7 @@ function reseal(bytes){
         await close(p,normal,false);
         await p.getByTestId('settings-page').getByRole('searchbox').fill('Emergency list export');
         await p.getByRole('region',{name:'Search results'}).getByRole('button',{name:'Emergency list export',exact:true}).click();
-        await p.getByRole('button',{name:'Emergency list export',exact:true}).click();
+        await p.getByTestId('data-rescue-menu').click();await p.getByRole('button',{name:'Emergency list export',exact:true}).click();
         const exporter=p.getByRole('dialog',{name:'Emergency list export',exact:true});
         assert.equal(await exporter.locator('.legacy-dialog-tile').count(),1);
         const select=exporter.getByRole('combobox',{name:'Choose list',exact:true});
@@ -139,7 +139,7 @@ function reseal(bytes){
         await profile(q);
         const original=await snapshot(q);
         const entry=q.getByRole('button',{name:'恢复应急清单',exact:true}),modal=q.getByRole('dialog',{name:'恢复应急清单',exact:true});
-        await entry.click();
+        await q.getByTestId('data-rescue-menu').click();await entry.click();
         const choose=modal.getByRole('button',{name:'选择应急文件',exact:true}),restore=modal.getByRole('button',{name:'确认新增批次',exact:true});
         async function pick(buffer){
             const chooser=q.waitForEvent('filechooser');await choose.click();
@@ -152,7 +152,7 @@ function reseal(bytes){
         await layout(modal);await q.screenshot({path:path.join(evidence,(standalone?'standalone':'formal')+'-rescue-preview-375.png'),animations:'disabled'});
         assert.deepEqual(await snapshot(q),original);
         await q.keyboard.press('Escape');await modal.waitFor({state:'detached'});assert.deepEqual(await snapshot(q),original);
-        await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
+        await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
         await restore.click();const success=modal.getByRole('status').getByText(/已新增此批次/);await success.waitFor();
         assert(await success.evaluate(el=>{const r=el.getBoundingClientRect(),b=el.closest('.v3-backup-body').getBoundingClientRect();return r.top>=b.top-1&&r.bottom<=b.bottom+1}));
 
@@ -171,7 +171,7 @@ function reseal(bytes){
         await q.locator('.workspace-details .legacy-subtask-name').waitFor();
         assert((await q.locator('.workspace-details .legacy-subtask-name').evaluate(el=>el.value||el.textContent)).includes('Rescue child'));
         await q.setViewportSize({width:375,height:720});
-        await profile(q);await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
+        await profile(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
         await restore.click();await modal.getByRole('alert').getByText(/全部原始记录已存在/).waitFor();
         assert.deepEqual(await snapshot(q),after);
         await close(q,modal,true);
@@ -183,7 +183,7 @@ function reseal(bytes){
               tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};
         }),{dbName,id:records[1][1].id});
         const edited=await snapshot(q);
-        await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
+        await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await modal.getByRole('region',{name:'批次摘要'}).waitFor();
         await restore.click();await modal.getByRole('alert').getByText(/相同标识或关联冲突/).waitFor();
         await q.screenshot({path:path.join(evidence,(standalone?'standalone':'formal')+'-rescue-conflict-375.png'),animations:'disabled'});
         assert.deepEqual(await snapshot(q),edited);

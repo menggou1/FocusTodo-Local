@@ -4,12 +4,12 @@ import {Dialog,useWindowClose} from './Dialog';
 import {useWorkspace} from './Context';
 import type {V3BackupPreview,V3ExportPhase,V3InspectionPhase} from '../../services/core.mjs';
 
-export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';close():void;onRestored():void}) {
+export function V3BackupDialog({mode,initialFile,close,onRestored}:{mode:'export'|'inspect';initialFile?:File;close():void;onRestored():void}) {
   const {services,text,run,blocked}=useWorkspace();
   const backup=services.backupV3, exporting=mode==='export';
   const closing=useWindowClose(close);
   const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
-  const [file,setFile]=useState<File>(),[busy,setBusy]=useState(false);
+  const [file,setFile]=useState<File|undefined>(initialFile),[busy,setBusy]=useState(false);
   const [preview,setPreview]=useState<V3BackupPreview>();
   const [restoring,setRestoring]=useState(false);
   const [phase,setPhase]=useState<V3InspectionPhase|V3ExportPhase>();
@@ -33,6 +33,8 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     };
   },[]);
   useEffect(()=>{if(cancelled||download==='confirmed')submitButton.current?.focus()},[cancelled,download]);
+
+  useEffect(()=>{if(initialFile)void submit()},[initialFile]);
 
   function clearPreview() {
     retained.current?.discard();
@@ -173,7 +175,7 @@ export function V3BackupDialog({mode,close,onRestored}:{mode:'export'|'inspect';
     <form onSubmit={event=>{event.preventDefault();void submit()}}>
       <div className="v3-backup-scroll">
         <div className="v3-backup-body" data-local-scroll tabIndex={result ? 0 : undefined}>
-          <p>{exporting?t('下载完整的 .ftbackup 文件，可在「检查 V3 备份」中预览和恢复。','Download a complete .ftbackup file. Use Inspect V3 backup to preview or restore it.'):
+          <p>{exporting?t('下载完整的 .ftbackup 文件，可在「导入数据」中预览和恢复。','Download a complete .ftbackup file. Use Import data to preview or restore it.'):
             t('请选择完整的 V3 .ftbackup 文件进行只读检查。历史 V1 JSON 和 V2 Gzip 文件请使用「导入数据」。','Choose a complete V3 .ftbackup file for read-only inspection. Use Import data for historical V1 JSON and V2 Gzip files.')}</p>
           <p>{t('备份未加密，含本地数据和图片，请妥善保管。校验和可检测损坏，无法验证来源或防止故意改写。','This unencrypted backup contains local data and images. Keep it secure. The checksum detects corruption and provides no proof of origin or protection from deliberate changes.')}</p>
           {!backup.supported&&<p role="alert">{t('当前环境不可使用 Web Crypto。','Web Crypto is unavailable in this context.')}</p>}

@@ -66,9 +66,9 @@ CSV uses local calendar dates and elapsed seconds, with the time zone and UTC da
 
 ## Settings and backups
 
-General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account holds the local name/avatar and backup controls; it does not provide account sync. About links to the repository and this guide.
+General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account holds the local name and avatar. Data management contains backup and restore, read-only checks, storage health, emergency rescue and deletion. About links to the repository and this guide.
 
-![Account and backup controls](../guide-images/account.png)
+![Account settings in 2.2.1](../guide-images/account.png)
 
 ![About links](../guide-images/about.png)
 
@@ -78,21 +78,23 @@ Open Settings → Setting presets or find the page using settings search. Choose
 
 ### 3.x backups and rollback
 
-Download a full V3 .ftbackup under Settings → Account → Local data. The file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. Use “Inspect V3 backup” to preview or confirm restoration. The separate “Import data” button accepts V1 JSON and V2 Gzip. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
+Under Settings → Data management → Export data, choose “Download full V3 backup”. Select record compression in the next step and confirm after saving the file. The .ftbackup file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. “Import data” detects V1 JSON, V2 Gzip and V3 by content and previews the restore scope after validation. “Check historical backup” and “Inspect V3 backup” also offer read-only inspection. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
 
-To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)”, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
+To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)” from Export data, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
 
 The compatibility file is unencrypted. It can carry supported tasks, lists, subtasks, schedules, focus history, settings, the displayed avatar and wallpaper, and wallpapers' thumbnails. It omits the forest balance, ledger, shop, scene and stage, image originals used for cropping, and running sessions. The preview lists adjustments and omissions. 2.2.1 applies its own rules to imported focus history. Other 2.x versions are unverified.
 
 Keep your original complete pre-upgrade backup for rollback without conversion. The compatibility export cannot recover newer data it omitted.
 
+If ordinary backup fails, choose the category and operation under Data management → Emergency data rescue. Emergency files cover the displayed scope and cannot replace the complete safety backup required before replacement or deletion. Delete data is in the Danger zone.
+
 ### Check local images
 
-Open “Migration storage check · Local image integrity” under Settings → Account → Local data. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
+Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
 
 ### Try image staging
 
-In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Account → Local data and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
+In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Data management → Storage health and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
 
 The following instructions apply through 2.2.1.
 

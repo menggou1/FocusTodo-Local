@@ -94,8 +94,8 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     await timer.getByRole('button',{name:t('暂停','Pause'),exact:true}).click();await q.locator('[data-testid=timer-expanded][data-state=pause]').waitFor();
     await timer.getByRole('button',{name:close,exact:true}).click();
     if(zh)await q.setViewportSize({width:375,height:720});
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
-    const open=()=>q.getByRole('button',{name:title,exact:true}).click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    const open=async()=>{await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:title,exact:true}).click()};
     const dialog=q.getByRole('dialog',{name:title,exact:true}),load=async data=>dialog.locator('input[type=file]').setInputFiles({name:'source.ftrescue',mimeType:'application/octet-stream',buffer:data});
     const preview=async()=>{await load(bytes);await dialog.getByRole('region',{name:summary}).waitFor()};
     const dismiss=async()=>{await dialog.locator('footer').getByRole('button',{name:close,exact:true}).click();await dialog.waitFor({state:'detached'})};

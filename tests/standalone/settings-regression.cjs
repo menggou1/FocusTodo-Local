@@ -38,6 +38,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   // Keep Firefox chooser interception enabled between selections.
   p.on('filechooser',()=>{});
   async function openImportChooser(){
+   await open('data');
    const [chooser]=await Promise.all([p.waitForEvent('filechooser'),importButton.click()]);
    return chooser;
   }
@@ -46,6 +47,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   for(const cancel of [()=>cancelSelection(profileInput),async()=>cancelSelection((await openImportChooser()).element())]){
    await cancel();
    assert.equal(await p.getByTestId('settings-page').isVisible(),true);
+   await open('account');
    assert.equal(await name.inputValue(),'保留取消后的资料');
   }
   const crop=p.getByRole('dialog',{name:'裁剪头像'});
@@ -111,6 +113,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   const safety=p.locator('.legacy-task-delete');
   await safety.locator('button.primary').click();
   await restore.waitFor({state:'hidden'});
+  await open('account');
   assert.equal(await p.locator('.domain-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.locator('.workspace-avatar').getAttribute('src'),restoredAvatar);
   assert.equal(await p.evaluate(prefix=>localStorage.getItem(prefix+'Portrait'),prefix),backup.localStorage.Portrait);

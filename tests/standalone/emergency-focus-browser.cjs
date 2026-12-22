@@ -26,7 +26,7 @@ async function snapshot(page){
         };
     }),dbName);
 }
-const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(()=>Object.keys(localStorage).some(key=>key.endsWith('FocusTodo.forestState')))};
 const close=async(dialog,zh)=>{await dialog.getByRole('button',{name:zh?'关闭':'Close',exact:true}).last().click();await dialog.waitFor({state:'detached'})};
 async function layout(dialog){assert(await dialog.evaluate(el=>{const r=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1&&footer.bottom<=r.bottom+1}))}
@@ -54,13 +54,13 @@ function broken(bytes){const p=JSON.parse(bytes.subarray(9,-32));p.parts=2;const
     await p.reload();await p.getByTestId('app-shell').waitFor();
     await seed(p,[],true);await profile(p);const before=await snapshot(p);
     let downloads=0;p.on('download',()=>downloads++);
-    await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+    await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const normal=p.getByRole('dialog',{name:'Download full V3 backup'});
     await normal.getByRole('button',{name:'Download backup',exact:true}).click();
     await normal.getByRole('alert').getByText(/32 MiB/).waitFor();assert.equal(downloads,0);await close(normal,false);
     await p.getByTestId('settings-page').getByRole('searchbox').fill('Emergency focus history export');
     await p.getByRole('region',{name:'Search results'}).getByRole('button',{name:'Emergency focus history export',exact:true}).click();
-    await p.getByRole('button',{name:'Emergency focus history export',exact:true}).click();
+    await p.getByTestId('data-rescue-menu').click();await p.getByRole('button',{name:'Emergency focus history export',exact:true}).click();
     const exporter=p.getByRole('dialog',{name:'Emergency focus history export',exact:true});
     const first=exporter.getByLabel('Start date',{exact:true}),last=exporter.getByLabel('End date (inclusive)',{exact:true}),submit=exporter.getByRole('button',{name:'Download emergency batch',exact:true});
     await first.fill('2026-10-01');await last.fill(date);await submit.click();
@@ -94,7 +94,7 @@ function broken(bytes){const p=JSON.parse(bytes.subarray(9,-32));p.parts=2;const
 
     await profile(q);const original=await snapshot(q);
     const entry=q.getByRole('button',{name:'恢复应急专注历史',exact:true}),modal=q.getByRole('dialog',{name:'恢复应急专注历史',exact:true});
-    await entry.click();
+    await q.getByTestId('data-rescue-menu').click();await entry.click();
     const choose=modal.getByRole('button',{name:'选择应急文件',exact:true}),restore=modal.getByRole('button',{name:'确认新增批次',exact:true});
     async function pick(buffer){const chooser=q.waitForEvent('filechooser');await choose.click();await (await chooser).setFiles({name:'history.ftrescue',mimeType:'application/octet-stream',buffer})}
     const preview=()=>modal.getByRole('region',{name:'批次摘要'}).waitFor();
@@ -107,9 +107,9 @@ function broken(bytes){const p=JSON.parse(bytes.subarray(9,-32));p.parts=2;const
     await q.locator('[data-view=forest]').click();
     await q.waitForFunction(()=>{const key=Object.keys(localStorage).find(k=>k.endsWith('FocusTodo.forestState'));return JSON.parse(localStorage.getItem(key))?.achievements!==undefined});
     await q.getByTestId('close-page').click();await profile(q);const prior=await snapshot(q);
-    await entry.click();await pick(bytes);await preview();await layout(modal);await shot(q,'preview-375');
+    await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();await layout(modal);await shot(q,'preview-375');
     await q.keyboard.press('Escape');await modal.waitFor({state:'detached'});assert.deepEqual(await snapshot(q),prior);
-    await entry.click();await pick(bytes);await preview();
+    await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();
     // Abort the transaction after the first actual add; current rows stay unchanged.
     await q.evaluate(()=>{const old=IDBObjectStore.prototype.add;IDBObjectStore.prototype.add=function(value,...args){if(this.name==='Pomodoro'&&value.id==='history-timer:1'){IDBObjectStore.prototype.add=old;throw Error('Synthetic second add failure')}return old.call(this,value,...args)}});
     await restore.click();await modal.getByRole('alert').getByText(/无法读取文件或写入目标资料库/).waitFor();assert.deepEqual(await snapshot(q),prior);
@@ -124,17 +124,17 @@ function broken(bytes){const p=JSON.parse(bytes.subarray(9,-32));p.parts=2;const
     await q.locator('[data-view=reports]').click();await q.getByLabel('报表日期',{exact:true}).fill(date);
     await q.waitForFunction(()=>document.querySelector('[data-testid=report-total]')?.textContent==='60');
     await shot(q,'reports-375');await q.getByTestId('close-page').click();
-    await profile(q);await entry.click();await pick(bytes);await preview();await restore.click();
+    await profile(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();await restore.click();
     await modal.getByRole('alert').getByText(/全部原始记录已存在/).waitFor();assert.deepEqual((await snapshot(q)).tables.Pomodoro,after.tables.Pomodoro);await close(modal,true);
     await q.evaluate(dbName=>new Promise((resolve,reject)=>{
         const r=indexedDB.open(dbName,3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Pomodoro','readwrite'),store=tx.objectStore('Pomodoro'),get=store.get('rescue-boundary');
             get.onsuccess=()=>store.put({...get.result,interval:5400});tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)}};
     }),dbName);
-    const edited=await snapshot(q);await entry.click();await pick(bytes);await preview();await restore.click();
+    const edited=await snapshot(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(bytes);await preview();await restore.click();
     await modal.getByRole('alert').getByText(/相同标识或关联冲突/).waitFor();assert.deepEqual(await snapshot(q),edited);await shot(q,'conflict-375');await close(modal,true);
 
     // Full V3 keeps the flag; this is not a safety backup nor a lossy legacy export.
-    await q.getByRole('button',{name:'下载完整 V3 备份',exact:true}).click();
+    await q.getByTestId('data-export-menu').click();await q.getByRole('button',{name:'下载完整 V3 备份',exact:true}).click();
     const v3=q.getByRole('dialog',{name:'下载完整 V3 备份',exact:true});
     const [full]=await Promise.all([q.waitForEvent('download'),v3.getByRole('button',{name:'下载备份',exact:true}).click()]);
     const archive=await readV3Archive(fs.readFileSync(await full.path()));assert(archive.indexedDB.Pomodoro.every(r=>r.emergencyHistory===true));await close(v3,true);

@@ -25,7 +25,7 @@ async function snapshot(page){
         };
     }),dbName);
 }
-const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(()=>Object.keys(localStorage).some(key=>key.endsWith('FocusTodo.forestState')))};
 const close=async(dialog,zh)=>{await dialog.getByRole('button',{name:zh?'关闭':'Close',exact:true}).last().click();await dialog.waitFor({state:'detached'})};
 async function layout(dialog){assert(await dialog.evaluate(el=>{const r=el.getBoundingClientRect(),footer=el.querySelector('footer').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&el.scrollWidth<=el.clientWidth+1&&footer.bottom<=r.bottom+1}))}
@@ -53,7 +53,7 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     const p=source.page,q=target.page;await ready(p,url);await ready(q,url);
     await seed(p,[...refs,...records.map(value=>['Pomodoro',value])]);await p.reload();await p.getByTestId('app-shell').waitFor();
     await profile(p);const before=await snapshot(p);
-    await p.getByRole('button',{name:'Emergency focus history export',exact:true}).click();
+    await p.getByTestId('data-rescue-menu').click();await p.getByRole('button',{name:'Emergency focus history export',exact:true}).click();
     const exporter=p.getByRole('dialog',{name:'Emergency focus history export',exact:true}),files=[];
     for(const date of dates){
         await exporter.getByLabel('Start date',{exact:true}).fill(date);await exporter.getByLabel('End date (inclusive)',{exact:true}).fill(date);
@@ -69,7 +69,7 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     async function pick(selected){const chooser=q.waitForEvent('filechooser');await choose.click();const event=await chooser;assert(event.isMultiple());await event.setFiles(selected)}
     const preview=async()=>{await modal.getByRole('region',{name:t('Batch summary','批次摘要')}).waitFor();await restore.waitFor();assert(await restore.isEnabled());};
     const checkError=async(en,cn)=>{await modal.getByRole('alert').getByText(t(en,cn),{exact:false}).waitFor()};
-    await entry.click();
+    await q.getByTestId('data-rescue-menu').click();await entry.click();
     const original=await snapshot(q);
     await pick([files[0],files[0]]);await checkError('overlapping date ranges','日期区间重叠');assert(await primary.isDisabled());
     const bad=Buffer.from(files[1].buffer);bad[bad.length-1]^=1;
@@ -79,7 +79,7 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     await seed(q,refs);await q.reload();await q.getByTestId('app-shell').waitFor();
     await q.locator('[data-view=forest]').click();await q.waitForFunction(()=>{const key=Object.keys(localStorage).find(k=>k.endsWith('FocusTodo.forestState'));return JSON.parse(localStorage.getItem(key))?.achievements!==undefined});
     await q.getByTestId('close-page').click();await profile(q);const prior=await snapshot(q);
-    await entry.click();
+    await q.getByTestId('data-rescue-menu').click();await entry.click();
     // Cancel while the second file's checksum is in flight; no late summary
     // may replace the next explicit selection.
     await q.evaluate(()=>{const old=SubtleCrypto.prototype.digest;let count=0;SubtleCrypto.prototype.digest=function(...args){
@@ -98,7 +98,7 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     await shot(q,'preview-end');await modal.locator('.v3-backup-body').evaluate(el=>el.scrollTop=0);await shot(q,'preview-top');
     await q.keyboard.press('Escape');await modal.waitFor({state:'detached'});assert.deepEqual(await snapshot(q),prior);
     // Same-origin peer changes a referenced identity without altering selection.
-    await entry.click();await pick(files);await preview();
+    await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(files);await preview();
     const peer=await target.context.newPage();await ready(peer,url);
     const rename=async(page,name)=>page.evaluate(({dbName,id,name})=>new Promise((resolve,reject)=>{
         const r=indexedDB.open(dbName,3);r.onsuccess=()=>{const db=r.result,tx=db.transaction('Task','readwrite'),store=tx.objectStore('Task'),get=store.get(id);
@@ -119,9 +119,9 @@ const shot=(p,name)=>p.screenshot({path:path.join(evidence,label+'-multi-focus-r
     assert.deepEqual(after.tables.Task,prior.tables.Task);assert.deepEqual(after.tables.Subtask,prior.tables.Subtask);assert.equal(ledger(after),ledger(prior));
     await q.locator('[data-view=forest]').click();await q.getByTestId('forest-page').locator('.forest-capacity strong').waitFor();
     await q.getByTestId('close-page').click();assert.equal(ledger(await snapshot(q)),ledger(prior));
-    await profile(q);await entry.click();await pick(files);await checkError('All original records','全部原始记录已存在');assert(await primary.isDisabled());
+    await profile(q);await q.getByTestId('data-rescue-menu').click();await entry.click();await pick(files);await checkError('All original records','全部原始记录已存在');assert(await primary.isDisabled());
     assert.deepEqual((await snapshot(q)).tables.Pomodoro,after.tables.Pomodoro);await close(modal,zh);
-    await q.getByRole('button',{name:t('Download full V3 backup','下载完整 V3 备份'),exact:true}).click();
+    await q.getByTestId('data-export-menu').click();await q.getByRole('button',{name:t('Download full V3 backup','下载完整 V3 备份'),exact:true}).click();
     const v3=q.getByRole('dialog',{name:t('Download full V3 backup','下载完整 V3 备份'),exact:true});
     const [full]=await Promise.all([q.waitForEvent('download'),v3.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
     const fullBytes=fs.readFileSync(await full.path()),archive=await readV3Archive(fullBytes);

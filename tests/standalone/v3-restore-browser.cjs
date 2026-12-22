@@ -10,7 +10,7 @@ const title = 'Inspect V3 backup';
 const ready = page => page.getByTestId('app-shell').waitFor();
 async function profile(page) {
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=account]').click();
+    await page.locator('[data-settings-tab=data]').click();
 }
 async function read(page) {
     return page.evaluate(async () => {
@@ -158,7 +158,7 @@ async function failNextSafety(page,kind) {
         await sender.getByTestId('forest-page').waitFor({state:'detached'});
         await profile(sender);
         const expected = await read(sender);
-        await sender.getByRole('button', { name: 'Download full V3 backup', exact: true }).click();
+        await sender.getByTestId('data-export-menu').click();await sender.getByRole('button', { name: 'Download full V3 backup', exact: true }).click();
         const exporter = sender.getByRole('dialog', { name: 'Download full V3 backup', exact: true });
 
 
@@ -293,6 +293,7 @@ async function failNextSafety(page,kind) {
         assert.deepEqual(await read(recipient), before);
         await confirmBackup(true);
         await dialog.waitFor({state:'detached'});
+        await recipient.locator('[data-settings-tab=account]').click();
         assert.equal(await recipient.getByTestId('settings-page').getByLabel('Name',{exact:true}).inputValue(),'Restored V3 profile');
         await recipient.reload();
         await ready(recipient);

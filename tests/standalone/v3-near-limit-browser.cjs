@@ -8,7 +8,7 @@ const standalone=process.argv.includes('--standalone'),measureOnly=process.argv.
 const label=standalone?'standalone':'formal',stage=process.env.FOCUS_NEAR_STAGE||'candidate';
 const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'';
 const clock=new Date('2026-12-14T00:00:00Z'),MiB=1024*1024,count=305,remarkLength=104000;
-const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
+const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
 function t(zh,en,cn){return zh?cn:en}
 const photo=(p,name)=>p.screenshot({path:path.join(evidence,stage+'-'+label+'-'+name+'.png'),animations:'disabled'});
@@ -92,7 +92,7 @@ async function instrument(h){
     const p=source.page,q=target.page;await ready(p,url);const images=await seed(p);await profile(p);
     const before=await fingerprint(p),fullBefore=measureOnly?null:await fingerprint(p,true);await instrument(source);
     const title=tr('Download full V3 backup','下载完整 V3 备份'),dialog=p.getByRole('dialog',{name:title});
-    await p.getByRole('button',{name:title,exact:true}).click();
+    await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:title,exact:true}).click();
     const submit=dialog.getByRole('button',{name:tr('Download backup','下载备份'),exact:true}),check=dialog.getByRole('checkbox',{name:tr('Compress records (smaller file)','压缩记录（文件更小）')});
     const status=dialog.getByRole('status'),metrics=[],files={};
     let downloads=0;p.on('download',()=>downloads++);

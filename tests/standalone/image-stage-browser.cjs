@@ -83,7 +83,7 @@ async function readStage(page, exists) {
             },remaining);
             const title=t('Migration storage check · Local image integrity','迁移前空间预检 · 本地图片完整性');
             const open=async()=>{
-                const account=current.locator('[data-settings-tab=account]');
+                const account=current.locator('[data-settings-tab=data]');
                 if(!await account.isVisible())await current.locator('[data-view=settings]').click();
                 await account.click();
                 await current.getByRole('button',{name:title,exact:true}).click();
@@ -99,7 +99,7 @@ async function readStage(page, exists) {
             const clearing=p=>p.getByRole('dialog',{name:clearingName,exact:true});
             const clearButton=p=>clearing(p).getByRole('button',{name:t('Confirm clearing staged images','确认清除暂存'),exact:true});
             const openClear=async(p)=>{
-                const account=p.locator('[data-settings-tab=account]');
+                const account=p.locator('[data-settings-tab=data]');
                 if(!await account.isVisible())await p.locator('[data-view=settings]').click();
                 await account.click();
                 await p.getByRole('button',{name:clearingName,exact:true}).click();

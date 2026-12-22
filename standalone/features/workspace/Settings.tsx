@@ -47,7 +47,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const [clearingStage,setClearingStage]=useState(false);
   const [draft,setDraft]=useState(''),[query,setQuery]=useState('');
   const composing=useRef(false);
-  function openTab(key:string){composing.current=false;setDraft('');setQuery('');setTab(key);content.current?.scrollTo(0,0)}
+  function openTab(key:string){importGeneration.current++;composing.current=false;setDraft('');setQuery('');setTab(key);content.current?.scrollTo(0,0)}
   const content=useRef<HTMLDivElement>(null),themeRequest=useRef(0);
   const selectTheme=async(id:string,url:string)=>{const request=++themeRequest.current,current=services.themes.read();if((current.active||current.theme||'Leaf')===id)return;try{await prepareImage(url);if(request!==themeRequest.current||!mounted.current)return;if(classicThemes[id])await services.wallpaper.classic(id);else await services.wallpaper.select(id)}catch(error){report(error)}};
   useLayoutEffect(()=>{content.current?.scrollTo(0,0)},[tab]);
@@ -79,8 +79,8 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     return()=>{active=false};
   },[modal,services]);
   useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspectImport(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
-  const labels:Record<string,string>={account:legacy('usr_acct'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),presets:t(...presetLabel),about:legacy('abt')};
-  const navIcons:Record<string,string>={account:'account',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
+  const labels:Record<string,string>={account:legacy('usr_acct'),data:t('数据管理','Data management'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),presets:t(...presetLabel),about:legacy('abt')};
+  const navIcons:Record<string,string>={account:'account',data:'general',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
   const minuteOptions=useMemo(()=>Array.from({length:480},(_,i)=><option key={i+1} value={i+1} data-search-value={(i+1)*60}>{legacy('pomo_min',i+1)}</option>),[legacy,services.language.locale]);
   const duration=(key:'workInterval'|'shortBreakInterval'|'longBreakInterval',label:string,accessible:string)=><div className="domain-setting" key={key}><span>{label}</span><SettingsSelect aria-label={accessible} value={prefs[key]/60} disabled={busy||blocked} onChange={e=>{void change(key,Math.round(Number(e.target.value)*60))}}>{minuteOptions}{!Number.isInteger(prefs[key]/60)&&<option value={prefs[key]/60}>{legacy('pomo_min',prefs[key]/60)}</option>}</SettingsSelect></div>;
@@ -93,7 +93,40 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const [emergency,setEmergency]=useState<'export'|'restore'|null>(null),[emergencyFocus,setEmergencyFocus]=useState<'export'|'restore'|null>(null);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
-  const accountButtons=<><button type="button" className="danger" onClick={()=>openBackup('reset')}>{t('删除数据','Delete data')}</button><button type="button" onClick={()=>openBackup('restore')} aria-describedby="legacy-import-formats">{t('导入数据','Import data')}</button></>;
+  const [dataMenu,setDataMenu]=useState<'export'|'rescue'|null>(null);
+  const [v3File,setV3File]=useState<File>();
+  const [importError,setImportError]=useState('');
+  const importGeneration=useRef(0);
+  const chooseImport=async(picked:File)=>{
+    const generation=++importGeneration.current;
+    setImportError('');
+    try {
+      const header=new Uint8Array(await picked.slice(0,8).arrayBuffer());
+      if(generation!==importGeneration.current||!mounted.current)return;
+      if(new TextDecoder().decode(header)==='FTBACKUP'){
+        setV3File(picked);
+        setV3Backup('inspect');
+      }else{
+        setFile(picked);
+        setInspection(null);
+        setModal('restore');
+      }
+    }catch{
+      if(generation===importGeneration.current&&mounted.current)setImportError(t('无法读取所选文件。','Could not read the selected file.'));
+    }
+  };
+  const menus={
+    export:{title:t('选择导出格式','Choose export format'),items:[
+      {label:t('下载完整 V3 备份','Download full V3 backup'),action:()=>setV3Backup('export')},
+      {label:t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'),action:()=>openBackup('compat'),testId:'backup-v2-compat'}]},
+    rescue:{title:t('应急数据救援','Emergency data rescue'),items:[
+      {label:t(...emergencyExportLabel),action:()=>setEmergency('export')},
+      {label:t(...emergencyRestoreLabel),action:()=>setEmergency('restore')},
+      {label:t(...emergencyFocusExportLabel),action:()=>setEmergencyFocus('export')},
+      {label:t(...emergencyFocusRestoreLabel),action:()=>setEmergencyFocus('restore')},
+      {label:t(...emergencySettingsRestoreLabel),action:()=>setEmergencySettings('timer')},
+      {label:t(...emergencyAppearanceRestoreLabel),action:()=>setEmergencySettings('appearance')}]}
+  } satisfies Record<string,{title:string;items:{label:string;action():void;testId?:string}[]}>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
     aria-label={t('搜索设置','Search settings')} placeholder={t('搜索设置','Search settings')}
     onCompositionStart={()=>{composing.current=true}}
@@ -126,12 +159,26 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     <button type="button" disabled={busy||blocked} onClick={()=>avatarInput.current?.click()}>{legacy('usr_upload')}</button>
     <input ref={avatarInput} type="file" hidden accept="image/png,image/jpeg,image/gif" aria-label={legacy('usr_portrait')} disabled={busy||blocked} onChange={event=>{
       const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)setAvatarFile(file);
-    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label><div className="legacy-account-row"><span>{legacy('usr_acct_management')}</span><div className="legacy-account-backup-actions"><div className="legacy-account-actions">{accountButtons}</div><small id="legacy-import-formats">{t('导入 V1 JSON 或 V2 Gzip。V3 .ftbackup 请用「检查 V3 备份」。','Import V1 JSON or V2 Gzip. For V3 .ftbackup, use Inspect V3 backup.')}</small></div></div><div className="legacy-account-row local-check-entry"><span>{t('本地数据','Local data')}</span><div className="legacy-account-backup-actions"><div className="legacy-account-actions"><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('export')}>{t('下载完整 V3 备份','Download full V3 backup')}</button><button type="button" data-testid="backup-v2-compat" onClick={()=>openBackup('compat')}>{t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 备份','Inspect V3 backup')}</button><button type="button" onClick={()=>setEmergency('export')}>{t(...emergencyExportLabel)}</button><button type="button" onClick={()=>setEmergency('restore')}>{t(...emergencyRestoreLabel)}</button><button type="button" onClick={()=>setEmergencyFocus('export')}>{t(...emergencyFocusExportLabel)}</button><button type="button" onClick={()=>setEmergencyFocus('restore')}>{t(...emergencyFocusRestoreLabel)}</button><button type="button" onClick={()=>setEmergencySettings('timer')}>{t(...emergencySettingsRestoreLabel)}</button><button type="button" onClick={()=>setEmergencySettings('appearance')}>{t(...emergencyAppearanceRestoreLabel)}</button><button type="button" onClick={()=>setCheckingStorage(true)}>{t(...storageHealthLabel)}</button><button type="button" onClick={()=>setClearingStage(true)}>{t(...clearImageStageLabel)}</button></div>
+    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label></>}
+    {tab==='data'&&<><h2 className="workspace-sr">{labels.data}</h2>
+      <h3 className="legacy-settings-category">{t('备份与恢复','Backup and restore')}</h3>
+      <div className="legacy-account-row"><span>V1 JSON · V2 Gzip · V3</span><button type="button" onClick={()=>openBackup('restore')} disabled={busy||blocked}>{t('导入数据','Import data')}</button></div>
+      <div className="legacy-account-row"><span>{t('完整或兼容备份','Full or compatibility backup')}</span><button type="button" data-testid="data-export-menu" onClick={()=>setDataMenu('export')}>{t('导出数据','Export data')}</button></div>
+      <div className="legacy-account-row"><span>{t('只读备份检查','Read-only backup checks')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 备份','Inspect V3 backup')}</button></div></div>
+      {importError&&<p role="alert">{importError}</p>}
       <small role="status" className="legacy-backup-save-status">{t('最近确认保存','Last confirmed save')} · {
         confirmedSave===undefined?t('正在读取…','Reading…'):confirmedSave==='unavailable'?t('无法读取','Unavailable'):
         confirmedSave===null?t('还没有确认记录','No confirmation yet'):
         <>V{confirmedSave.version} · <time dateTime={new Date(confirmedSave.confirmedAt).toISOString()}>{new Intl.DateTimeFormat(services.language.locale,{dateStyle:'medium',timeStyle:'short'}).format(confirmedSave.confirmedAt)}</time></>
-      }</small></div></div></>}
+      }</small>
+      <hr/><h3 className="legacy-settings-category">{t('存储健康','Storage health')}</h3>
+      <div className="legacy-account-row"><span>{t('业务数据','Business data')}</span><button type="button" onClick={()=>setChecking(true)}>{t('数据检查','Data check')}</button></div>
+      <div className="legacy-account-row"><span>{t('图片资源与空间','Images and storage')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setCheckingStorage(true)}>{t(...storageHealthLabel)}</button><button type="button" onClick={()=>setClearingStage(true)}>{t(...clearImageStageLabel)}</button></div></div>
+      <hr/><h3 className="legacy-settings-category">{menus.rescue.title}</h3>
+      <div className="legacy-account-row"><span>{t('按数据类别救援','Rescue by data category')}</span><button type="button" data-testid="data-rescue-menu" onClick={()=>setDataMenu('rescue')}>{t('选择操作','Choose action')}</button></div>
+      <hr/><h3 className="legacy-settings-category">{t('危险操作','Danger zone')}</h3>
+      <div className="legacy-account-row"><span>{t('删除全部数据','Delete all data')}</span><button type="button" className="danger" onClick={()=>openBackup('reset')} disabled={busy||blocked}>{t('删除数据','Delete data')}</button></div>
+    </>}
     {tab==='about'&&<section className="legacy-about" aria-label={labels.about}>
       <div className="legacy-account-row">
         <span>{t('版本','Version')}</span>
@@ -184,13 +231,14 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     </>}
   </div>
   {notice&&<div className="legacy-settings-notice" role="status">{notice}</div>}
-  <input ref={importInput} type="file" hidden aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
+  <input ref={importInput} type="file" hidden aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked)void chooseImport(picked);e.target.value=''}}/>
   {tab==='account'&&avatarFile&&<AvatarCrop file={avatarFile} close={()=>setAvatarFile(null)}/>}
   {tab==='appearance'&&wallpaperFile&&<WallpaperCrop file={wallpaperFile} close={()=>setWallpaperFile(null)}/>}
   {checking&&<LocalDataCheck close={()=>setChecking(false)}/>}
   {clearingStage&&<ClearImageStage close={()=>setClearingStage(false)}/>}
   {checkingStorage&&<MigrationStorageCheck close={()=>setCheckingStorage(false)} openClearStage={()=>{setCheckingStorage(false);setClearingStage(true)}} openBackup={()=>{setCheckingStorage(false);setV3Backup('export')}}/>}
-  {v3Backup&&<V3BackupDialog mode={v3Backup} close={()=>setV3Backup(null)} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
+  {dataMenu&&<Dialog title={menus[dataMenu].title} close={()=>setDataMenu(null)} className="legacy-backup-dialog">{dismiss=><form onSubmit={event=>event.preventDefault()}><div className="v3-backup-scroll"><div className="data-management-choices" data-local-scroll>{menus[dataMenu].items.map(item=><button key={item.label} type="button" data-testid={'testId' in item?item.testId:undefined} onClick={()=>{setDataMenu(null);item.action()}}>{item.label}</button>)}</div></div><footer><button type="button" onClick={dismiss}>{text.cancel}</button></footer></form>}</Dialog>}
+  {v3Backup&&<V3BackupDialog mode={v3Backup} initialFile={v3File} close={()=>{setV3Backup(null);setV3File(undefined)}} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {emergency&&<EmergencyListDialog mode={emergency} projects={data.projects} close={()=>setEmergency(null)}/>}
   {emergencySettings&&<EmergencySettingsDialog appearance={emergencySettings==='appearance'} close={()=>setEmergencySettings(null)}/>}

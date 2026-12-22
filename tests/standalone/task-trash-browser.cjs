@@ -68,10 +68,10 @@ async function sidebarVisible(page,on){
     await page.getByTestId('close-page').click();
     await page.getByTestId('close-page').waitFor({state:'detached'});
 }
-async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()}
+async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()}
 async function archive(page){
     await profile(page);
-    await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+    await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
 
 

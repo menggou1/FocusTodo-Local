@@ -117,9 +117,9 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(await snapshot(q),emptyProtected);
     await q.getByRole('button',{name:'Close',exact:true}).click();
     await q.getByRole('link',{name:'Return to normal startup'}).click();await q.getByTestId('app-shell').waitFor();
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
     for(const [title,bytes] of [['Restore emergency list',listBytes],['Restore emergency focus history',focusBytes]]){
-        await q.getByRole('button',{name:title,exact:true}).click();
+        await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:title,exact:true}).click();
         const dialog=q.getByRole('dialog',{name:title,exact:true});
         await dialog.locator('input[type=file]').setInputFiles({name:'source.ftrescue',mimeType:'application/octet-stream',buffer:bytes});
         await dialog.getByRole('region',{name:'Batch summary'}).waitFor();
