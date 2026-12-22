@@ -33,6 +33,22 @@ export const unrecognizedBackupSetting = key => !settings.has(key) && !excluded.
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function fail(code) { throw Object.assign(new Error(code), { code }); }
 
+// Count the same UTF-8 JSON bytes as the logical-size guard without keeping
+// a second, full-size byte array alongside the record chunks.
+function checkLogicalSize(text, encoder, limit) {
+    const chunkLength = 16 * 1024;
+    const buffer = new Uint8Array(3 * Math.min(chunkLength, text.length));
+    let bytes = 0;
+    for (let start = 0; start < text.length;) {
+        let end = Math.min(start + chunkLength, text.length);
+        const last = text.charCodeAt(end - 1);
+        if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
+        bytes += encoder.encodeInto(text.slice(start, end), buffer).written;
+        if (bytes > limit) fail('v3-size');
+        start = end;
+    }
+}
+
 function imageBytes(value) {
     const parts = typeof value === 'string' && /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\s]+)$/i.exec(value);
     if (!parts) fail('v3-content');
@@ -178,7 +194,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
                     tables, checksum, maxBytes, allowed: key => settings.has(key), compression, signal,
                 });
                 signal?.throwIfAborted();
-                if (encoder.encode(JSON.stringify(payload)).length + header.length + checksumSize > maxBytes) fail('v3-size');
+                checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);
                 return inspectContent(payload, validate);
             }
             const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(header.length, end));
@@ -223,7 +239,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
                 localStorage: Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name))) };
             // Retain the existing logical-size guard in addition to the new
             // stored-file and decompressed-block budgets.
-            if (encoder.encode(JSON.stringify(payload)).length + header.length + checksumSize > maxBytes) fail('v3-size');
+            checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);
             if (phase) await phase('validating');
             signal?.throwIfAborted();
             inspectContent(payload, validate);

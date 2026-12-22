@@ -4,13 +4,33 @@
 const {logicalSettings,seedSettingsFixture,assert,fs,path,root,evidence,launch,contextFor,readV3Archive}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
+const {execFileSync}=require('node:child_process');
 const standalone=process.argv.includes('--standalone'),measureOnly=process.argv.includes('--measure-only');
 const label=standalone?'standalone':'formal',stage=process.env.FOCUS_NEAR_STAGE||'candidate';
 const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'';
 const clock=new Date('2026-12-14T00:00:00Z'),MiB=1024*1024,count=305,remarkLength=104000;
+const benchmark=process.env.FOCUS_NEAR_WINDOWS_PEAK==='1';
+const benchmarkCompression=process.env.FOCUS_NEAR_COMPRESSION;
+const customRoot=process.env.FOCUS_NEAR_APP_ROOT;
 const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
 function t(zh,en,cn){return zh?cn:en}
+async function processPeaks(browser){
+    const session=await browser.newBrowserCDPSession();
+    try{
+        const {processInfo}=await session.send('SystemInfo.getProcessInfo');
+        const ids=processInfo.map(({id})=>id).filter(Number.isSafeInteger);
+        const command='Get-Process -Id '+ids.join(',')+' -ErrorAction SilentlyContinue | '+
+            'Select-Object Id,PeakWorkingSet64 | ConvertTo-Json -Compress; exit 0';
+        const peaks=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8'}));
+        const result=[].concat(peaks).map(({Id,PeakWorkingSet64})=>({
+            type:processInfo.find(row=>row.id===Id).type,pid:Id,peakWorkingSetBytes:PeakWorkingSet64,
+        }));
+        assert(result.some(row=>row.type==='browser'&&row.peakWorkingSetBytes>0));
+        assert(result.some(row=>row.type==='renderer'&&row.peakWorkingSetBytes>0));
+        return result;
+    }finally{await session.detach()}
+}
 const photo=(p,name)=>p.screenshot({path:path.join(evidence,stage+'-'+label+'-'+name+'.png'),animations:'disabled'});
 async function seed(p){
     const images=await p.evaluate(async({dbName,count,remarkLength})=>{
@@ -84,7 +104,9 @@ async function instrument(h){
 }
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
- const server=standalone?createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({basePath:'/FocusTodo-Local/'});
+ assert(!benchmark||process.platform==='win32'&&measureOnly);
+ assert(!benchmarkCompression||measureOnly&&['plain','gzip'].includes(benchmarkCompression));
+ const server=standalone?createStandaloneServer({root:customRoot||path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({root:customRoot,basePath:'/FocusTodo-Local/'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
  const zh=standalone,tr=(en,cn)=>t(zh,en,cn);
@@ -93,6 +115,7 @@ async function instrument(h){
  try{
     const p=source.page,q=target.page;await ready(p,url);const images=await seed(p);await profile(p);
     const before=await fingerprint(p),fullBefore=measureOnly?null:await fingerprint(p,true);await instrument(source);
+    const preExportPeaks=benchmark?await processPeaks(browser):undefined;
     const title=tr('Download full V3 backup','下载完整 V3 备份'),dialog=p.getByRole('dialog',{name:title});
     await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:title,exact:true}).click();
     const submit=dialog.getByRole('button',{name:tr('Download backup','下载备份'),exact:true}),check=dialog.getByRole('checkbox',{name:tr('Compress records (smaller file)','压缩记录（文件更小）')});
@@ -108,12 +131,14 @@ async function instrument(h){
         await submit.click();await dialog.getByRole('alert').getByText(tr(/could not be completed/,/操作未完成/)).waitFor({timeout:60000});
         assert.equal(downloads,0);assert.deepEqual(await fingerprint(p,true),fullBefore);
     }
-    for(const compression of [false,true]){
+    const variants=benchmarkCompression?[benchmarkCompression==='gzip']:[false,true];
+    for(const compression of variants){
         await check.setChecked(compression);
         const start=performance.now();
         const [download]=await Promise.all([p.waitForEvent('download',{timeout:60000}),submit.click()]);
         const bytes=fs.readFileSync(await download.path()),ms=performance.now()-start;
         const job=await p.evaluate(()=>window.nearJobs.at(-1).metrics);assert(job,'real worker allocation probe');
+        const peakWorkingSets=benchmark?await processPeaks(browser):undefined;
         assert.equal(bytes[9],3);
         const fullAllocations=job.allocations.filter(a=>a.kind==='array'&&a.size>=bytes.length-42&&a.size<=bytes.length);
         if(stage!=='baseline')assert.deepEqual(fullAllocations.map(a=>a.size),[bytes.length-32],'one signed-envelope allocation, no full block-body intermediate');
@@ -125,12 +150,12 @@ async function instrument(h){
         assert.deepEqual(payload.indexedDB.Task.map(row=>row.remark),Array.from({length:count},(_,i)=>'x'.repeat(remarkLength-8)+'尾部'+String(i).padStart(6,'0')));
         for(const [key,value]of Object.entries(images))assert.equal(payload.localStorage[key],value,'original image bytes '+key);
         const logicalBytes=Buffer.byteLength(JSON.stringify(payload))+42;assert(logicalBytes>=30*MiB&&logicalBytes<=32*MiB);
-        metrics.push({compression,fileBytes:bytes.length,logicalBytes,elapsedMs:Math.round(ms),...job});
+        metrics.push({compression,fileBytes:bytes.length,logicalBytes,elapsedMs:Math.round(ms),preExportPeaks,peakWorkingSets,...job});
         files[compression?'gzip':'plain']=bytes;
         await status.getByText(tr(/Download started. Confirm the file was saved/,/已发起下载，请在浏览器中确认文件已保存/)).waitFor();
         await photo(p,compression?'gzip':'plain');
     }
-    if(measureOnly)assert.deepEqual(await fingerprint(p),before);else assert.deepEqual(await fingerprint(p,true),fullBefore);assert.equal(downloads,2);
+    if(measureOnly)assert.deepEqual(await fingerprint(p),before);else assert.deepEqual(await fingerprint(p,true),fullBefore);assert.equal(downloads,variants.length);
     fs.writeFileSync(path.join(evidence,stage+'-'+label+'-near-metrics.json'),JSON.stringify(metrics,null,2));
     console.log(label,stage,JSON.stringify(metrics));
     if(!measureOnly){
@@ -152,7 +177,7 @@ async function instrument(h){
         const after=await fingerprint(q);assert.deepEqual(after,before);await photo(q,'restored');
     }
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
-    console.log('PASS '+label+' '+stage+' near-limit legal image/record V3, two compression modes'+(measureOnly?' measurement-only run':', cancelled/failed download and retry, preview cancel, safety restore and refresh'));
+    console.log('PASS '+label+' '+stage+' near-limit legal image/record V3'+(measureOnly?' measurement-only run':', two compression modes, cancelled/failed download and retry, preview cancel, safety restore and refresh'));
  }catch(e){await photo(source.page,'failure').catch(()=>{});await photo(target.page,'target-failure').catch(()=>{});throw e}
  finally{await source.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

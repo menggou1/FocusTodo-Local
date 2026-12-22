@@ -44,6 +44,28 @@ test('V3 rejects unrecognized envelopes before checksumming and oversize files b
     }
 });
 
+test('V3 logical size stays exact at the UTF-8 limit across a surrogate pair', async t => {
+    const harness = await createHarness();
+    t.after(harness.dispose);
+    const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
+    const codec = createV3Backup({crypto:webcrypto,validate:harness.data.validate});
+    const snapshot=await harness.data.snapshotForInspection();
+    snapshot.indexedDB.Task=[{id:'size-fixture',remark:''}];
+    snapshot.localStorage={};
+    const payload={schema:snapshot.meta.dbVersion,created:snapshot.meta.exportDate,indexedDB:snapshot.indexedDB,localStorage:{}};
+    const prefix=JSON.stringify(payload).indexOf('"remark":""')+'"remark":"'.length;
+    const filler=codec.maxBytes-42-Buffer.byteLength(JSON.stringify(payload))-4;
+    const first=16384-prefix-1;
+    const row=snapshot.indexedDB.Task[0];
+    row.remark='x'.repeat(first)+'🌲'+'x'.repeat(filler-first);
+    assert.equal(Buffer.byteLength(JSON.stringify(payload))+42,codec.maxBytes);
+    const sizeAccepted=new Error('reached validation with exact limit');
+    const phase=name=>{if(name==='validating')throw sizeAccepted};
+    await assert.rejects(codec.encodeChunked(snapshot,false,undefined,phase),error=>error===sizeAccepted);
+    row.remark+='x';
+    await assert.rejects(codec.encodeChunked(snapshot,false,undefined,phase),{code:'v3-size'});
+});
+
 test('V3 checks structurally valid checksummed payloads and rejects unknown settings and broken references', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);
