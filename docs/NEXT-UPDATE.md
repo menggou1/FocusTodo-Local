@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 应急清单可携带任务及子任务关联的日程，最多 100 条并沿用 1 MiB 整批限制。同一条日程经两个索引命中时只导出一次，恢复保留原始 ID、关联和时间。Windows Chromium 正式及隔离构建实测启动失败 → 独立应急导出 → 正常资料库恢复 → 刷新 → V3 导出，全程核对精确记录，独立入口无全表读取或业务写入。单测覆盖缺失关联、重复、冲突及日程写入故障导致清单整批回滚。 Emergency list batches can preserve linked schedules through independent recovery and a full V3 export.
+
 - 2026-12-22 · 独立删除的专注记录保留正文和回收标记。已标记不重复结算阳光及专注成就的历史记录支持选中恢复和永久删除，保留原时间与关联、防止旧编辑写回终态；其它记录继续保留，待权威账本及奖励语义迁移。Windows 正式 Chromium、Firefox、WebKit 实际日程入口删除、选中恢复、正常记录阻挡、永久删除取消及确认、V3 下载和独立恢复后刷新通过；单测覆盖原关联缺失、整批回滚、重复恢复、旧编辑和账本一致性。正式构建及 standalone 200 项单测通过。 Focus trash preserves original records and supports verified, previously reward-excluded history; ordinary reward-bearing records remain gated. Full Trash coverage remains tracked in BACKLOG.
 
 - 2026-12-22 · 修复 2.2.0 历史备份恢复。版本化森林账本优先于旧镜像字段。无法确认逐条奖励时，有效历史仍进入报表，并保留不重复结算标记；计时快照独立校验。Windows Chromium 使用经发布校验和核对的 2.2.0 程序生成合成 Gzip，再从「设置 → 数据管理 → 导入数据」完成预览、安全备份下载和二次确认。两次恢复均得到相同的 1453 条记录、261,360 秒和一个空闲会话，报表显示 4356 分钟。原始附件仅作只读检查。 Legacy focus history remains reportable without reissuing rewards when individual settlement is uncertain. The published 2.2.0 exporter and current restore UI were exercised with synthetic data.

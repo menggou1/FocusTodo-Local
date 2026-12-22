@@ -270,6 +270,7 @@ jobs:
           node tests/standalone/settings-regression.cjs
           FOCUS_RESOURCE_PRODUCTION=1 node tests/standalone/resource-migration-browser.cjs
           node tests/standalone/emergency-avatar-browser.cjs
+          node tests/standalone/emergency-startup-browser.cjs
           node tests/standalone/schedule-trash-browser.cjs
           node tests/standalone/focus-trash-browser.cjs
         env:

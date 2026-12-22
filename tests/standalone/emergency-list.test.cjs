@@ -139,3 +139,45 @@ test('folder batches preserve the parent and exclude sibling lists, with exact-m
     await assert.rejects((await conflict.app.emergencyList.prepare(file)).restore(),{code:'rescue-conflict'});
     assert.deepEqual(await conflict.data.snapshotForInspection(),changed);
 });
+
+test('scheduled-list batches preserve task and subtask links and roll back the full graph on a schedule write failure',async t=>{
+    const source=await createApplication(),target=await createApplication();
+    t.after(source.dispose);t.after(target.dispose);
+    const {project,task,child}=await fixture(source);
+    const schedule=await source.app.business.command({type:'addSchedule',values:{taskId:task.id,subtaskId:child.id,
+        projectId:project.id,endDate:source.clock.value+3600000,interval:900}});
+    const outside=await source.app.business.command({type:'addSchedule',values:{endDate:source.clock.value+7200000,interval:900}});
+    const before=await source.data.snapshotForInspection();
+    const {file,summary}=await source.app.emergencyList.exportList(project.id);
+    const payload=JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(9,-32));
+    assert.equal(payload.kind,'scheduled-list');assert.equal(payload.folder,null);
+    assert.equal(summary.schedules,1);assert.deepEqual(payload.schedules,[schedule]);
+    assert(!JSON.stringify(payload).includes(outside.id));
+    assert.deepEqual(await source.data.snapshotForInspection(),before);
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>p.schedules[0].subtaskId='missing')),{code:'rescue-links'});
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>p.schedules[0].projectId='wrong-list')),{code:'rescue-links'});
+    await assert.rejects(target.app.emergencyList.prepare(await mutate(file,p=>p.counts.schedules=2)),{code:'rescue-incomplete'});
+    const preview=await target.app.emergencyList.prepare(file),prior=await target.data.snapshotForInspection();
+    const add=IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add=function(row,...args){
+        if(this.name==='Schedule')throw new Error('Synthetic schedule quota failure');
+        return add.call(this,row,...args);
+    };
+    try{await assert.rejects(preview.restore(),/schedule quota failure/)}
+    finally{IDBObjectStore.prototype.add=add;}
+    assert.deepEqual(await target.data.snapshotForInspection(),prior);
+    await seed(target.data,'Schedule',[{...outside,taskId:task.id}]);
+    const dangling=await target.data.snapshotForInspection();
+    await assert.rejects(preview.restore(),{code:'rescue-links'});
+    assert.deepEqual(await target.data.snapshotForInspection(),dangling);
+    await target.data.write(['Schedule'],tx=>tx.objectStore('Schedule').delete(outside.id));
+    await preview.restore();
+    const after=await target.data.snapshotForInspection();
+    assert.deepEqual(after.localStorage,prior.localStorage);
+    assert.deepEqual(after.indexedDB.Schedule,[schedule]);
+    for(const [table,row] of [['Project',project],['Task',task],['Subtask',child]])
+        assert.deepEqual(after.indexedDB[table].find(value=>value.id===row.id),row);
+    await assert.rejects(preview.restore(),{code:'rescue-duplicate'});
+    await seed(source.data,'Schedule',[{...schedule,state:-1}]);
+    await assert.rejects(source.app.emergencyList.exportList(project.id),{code:'rescue-links'});
+});

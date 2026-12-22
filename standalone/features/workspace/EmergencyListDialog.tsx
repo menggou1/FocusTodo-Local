@@ -49,7 +49,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
     'rescue-no-library':t('未发现已受保护的本地资料库。','No protected local data library was found.'),
     'rescue-scope':t('清单或记录不在本次支持范围内。未生成或写入部分数据，请尝试其他清单。','The list or a record is outside the supported scope. No partial batch was exported or written. Try another list.'),
     'rescue-empty':focus?t('该区间没有可恢复的专注记录。','This range has no recoverable focus records.'):t('该清单没有可恢复的任务。','This list has no recoverable tasks.'),
-    'rescue-size':focus?t('超过 1 MiB 或 200 条索引记录的应急批次上限，请缩短日期区间。','The batch exceeds 1 MiB or 200 indexed records. Choose a shorter date range.'):t('超过 1 MiB、50 个任务或 100 个子任务的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks or 100 subtasks.'),
+    'rescue-size':focus?t('超过 1 MiB 或 200 条索引记录的应急批次上限，请缩短日期区间。','The batch exceeds 1 MiB or 200 indexed records. Choose a shorter date range.'):t('超过 1 MiB、50 个任务、100 个子任务或 100 条关联日程的应急批次上限。','The emergency batch exceeds 1 MiB, 50 tasks, 100 subtasks or 100 linked schedules.'),
     'rescue-selection-size':t('一次最多选择 4 个文件，每档 1 MiB、200 条索引记录，合计最多 4 MiB、800 条。未处理整个选集。','Select at most 4 files, each up to 1 MiB and 200 indexed records, totaling at most 4 MiB and 800 rows. The whole selection was rejected.'),
     'rescue-selection-overlap':t('选中的文件日期区间重叠或具有相同记录标识。整个选集未处理；请选择不重叠的批次。','Selected files have overlapping date ranges or record IDs. The whole selection was rejected; choose non-overlapping batches.'),
     'rescue-range':t('日期区间无效或超过 31 个当地自然日。','Invalid range or more than 31 local calendar days.'),
@@ -62,7 +62,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
     'rescue-checksum':t('校验和不匹配，文件可能损坏。未写入数据。','Checksum mismatch. The file may be damaged. No data was written.'),
     'rescue-duplicate':t('此批次的全部原始记录已存在，未重复写入。','All original records in this batch already exist. Nothing was added twice.'),
     'rescue-conflict':t('目标存在相同标识或关联冲突，整批未写入。请在独立资料库恢复。','The destination contains conflicting IDs or references. Nothing was written. Restore in a separate data library.'),
-    'rescue-links':t('存在专注、日程或计时关联，当前应急范围不支持；整批未处理。','Focus, schedule or timer links are present and outside this emergency scope. The entire batch was rejected.'),
+    'rescue-links':t('存在专注、计时或不受支持的日程关联，整批未处理。','Focus, timer or unsupported schedule links are present. The entire batch was rejected.'),
     'rescue-unavailable':t('当前环境无法计算完整性校验。','Integrity checks are unavailable in this context.'),
     failed:exporting?t('操作未完成，未确认的下载不算保存。请检查数据维护状态或重试。','The operation did not complete. An unconfirmed download is not a saved file. Check data maintenance or retry.'):
       t('无法读取文件或写入目标资料库。请检查本地维护状态和存储容量后重试；不会部分添加。','Could not read the file or write to the destination library. Check local maintenance and storage availability, then retry. No partial batch is added.'),
@@ -111,7 +111,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
           <p className="legacy-meta">{t('当地时区','Local time zone')}：{Intl.DateTimeFormat().resolvedOptions().timeZone}</p>
         </div>}
         {focus?<><p>{t('独立 1/1 批次，最多 31 个当地自然日、200 条索引记录、1 MiB。按结束日期选择整条记录，不拆分跨午夜记录；已删除记录计数排除。其他区间、无有效结束日期索引的记录、任务正文、日程、设置和森林账本不包含。','Self-contained 1/1 batch: up to 31 local days, 200 indexed records and 1 MiB. Whole records are selected by end date, not split at midnight. Deleted rows are counted and excluded. Other dates, unindexed rows, task content, schedules, settings and forest accounts are excluded.')}</p>
-          <p>{t('恢复只新增原始标识；任务与子任务引用必须在目标库存在且身份一致。恢复的历史计入统计，但永久不再产生阳光或专注成就奖励；完整 V3 保留此标记，有损 V2 不包含这些记录。','Restore adds original IDs only. Referenced tasks and subtasks must already exist and match in the destination. Restored history counts in reports but never earns sunlight or focus achievement rewards. Full V3 preserves this flag; lossy V2 omits these records.')}</p></>:<p>{t('每个文件是独立的 1/1 批次，最多 50 个未完成普通任务、100 个未完成子任务，1 MiB。整批必须无标签、重复、提醒、回收站、专注、日程或计时关联；不含其他清单、历史、设置、图片和阳光。无法完整救出该清单则拒绝整批，不静默省略记录。','Each file is a self-contained 1/1 batch: at most 50 unfinished ordinary tasks, 100 unfinished subtasks, and 1 MiB. No tags, repetition, reminders, Trash, focus, schedule or timer links. Other lists, history, settings, images and sunlight are excluded. An unsupported list is rejected as a whole, not silently shortened.')}</p>}
+          <p>{t('恢复只新增原始标识；任务与子任务引用必须在目标库存在且身份一致。恢复的历史计入统计，但永久不再产生阳光或专注成就奖励；完整 V3 保留此标记，有损 V2 不包含这些记录。','Restore adds original IDs only. Referenced tasks and subtasks must already exist and match in the destination. Restored history counts in reports but never earns sunlight or focus achievement rewards. Full V3 preserves this flag; lossy V2 omits these records.')}</p></>:<p>{t('独立 1/1 批次，最多 50 个未完成普通任务、100 个未完成子任务、100 条关联日程，合计 1 MiB。支持该清单任务与子任务关联的有效日程。标签、重复、提醒、回收站、专注或计时关联仍会阻挡整批。','Self-contained 1/1 batch, up to 50 unfinished ordinary tasks, 100 unfinished subtasks and 100 linked schedules within 1 MiB. Supports valid schedules linked to the list’s tasks and subtasks. Tags, repetition, reminders, Trash, focus and timer links still block the entire batch.')}</p>}
         {!api.supported&&<p role="alert">{errors['rescue-unavailable']}</p>}
         {exporting?focus?null:<><div className="domain-setting"><span>{t('选择清单','Choose list')}</span><SettingsSelect fitDialog searchable={false} aria-label={t('选择清单','Choose list')} value={list} disabled={working} onChange={event=>{setList(event.target.value);setResult(undefined);setError('')}}>
           <option value="">{t('请选择','Select a list')}</option>{lists.map(row=>{
@@ -134,7 +134,7 @@ export function EmergencyBatchPanel({mode,projects,close,kind='list',listAccess,
             <p>{t('批次 1/1 · 专注记录','Batch 1/1 · Focus records')} {info.records} · {t('排除已删除','Deleted excluded')} {info.deleted}</p>
             <p>{t('任务引用','Task references')} {info.taskRefs} · {t('子任务引用','Subtask references')} {info.subtaskRefs}</p></>:
             <><p data-selectable>{info.name}</p>{info.folder&&<p data-selectable>{t('直属文件夹','Parent folder')} · {info.folder}</p>}
-              <p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}</p></>}
+              <p>{t('批次 1/1 · 清单','Batch 1/1 · List')} {info.lists} · {t('任务','Tasks')} {info.tasks} · {t('子任务','Subtasks')} {info.subtasks}{info.schedules!==undefined&&<> · {t('关联日程','Linked schedules')} {info.schedules}</>}</p></>}
           <p>{exporting?t('已生成 SHA-256 校验和（非认证）','SHA-256 checksum generated (not authentication)'):t('SHA-256 完整性校验通过（非认证）','SHA-256 integrity check passed (not authentication)')}</p>
         </section>}
         {result&&<p role="status">{t('已发起下载，请确认文件已保存。','Download started. Confirm the file was saved.')}</p>}

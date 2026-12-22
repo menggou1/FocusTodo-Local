@@ -52,13 +52,15 @@ const shot=(p,s)=>p.screenshot({path:path.join(evidence,label+'-startup-rescue-'
 async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{const r=el.getBoundingClientRect(),f=el.querySelector('footer').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth+1&&r.bottom<=innerHeight+1&&f.bottom<=r.bottom+1&&el.scrollWidth<=el.clientWidth+1}))}
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
- const h=await createApplication();let project,task,folder,nested,nestedTask;
+ const h=await createApplication();let project,task,folder,nested,nestedTask,nestedChild,schedule;
  try{
     project=await h.app.business.command({type:'addProject',values:{name:'Startup rescue synthetic list',type:1000}});
     task=await h.app.business.command({type:'addTask',values:{name:'Startup rescue synthetic task',projectId:project.id}});
     folder=await h.app.business.command({type:'addProject',values:{name:'Startup rescue synthetic folder',type:2000}});
     nested=await h.app.business.command({type:'addProject',values:{name:'Startup rescue nested list',type:1000,parentId:folder.id}});
     nestedTask=await h.app.business.command({type:'addTask',values:{name:'Startup rescue nested task',projectId:nested.id}});
+    nestedChild=await h.app.business.command({type:'addSubtask',values:{name:'Startup rescue scheduled child',taskId:nestedTask.id}});
+    schedule=await h.app.business.command({type:'addSchedule',values:{taskId:nestedTask.id,subtaskId:nestedChild.id,projectId:nested.id,endDate:at,interval:900}});
  }finally{h.dispose()}
  const server=standalone?createStandaloneServer({root:path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({basePath:'/FocusTodo-Local/'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -70,7 +72,7 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
  try{
     const p=source.page,q=target.page,empty=absent.page,t=(a,b)=>zh?a:b;
     await audit(source.context,true);await audit(target.context);await audit(absent.context);
-    await ready(p,url);await seed(p,[['Project',project],['Task',task],['Project',folder],['Project',nested],['Task',nestedTask],['Pomodoro',record]]);
+    await ready(p,url);await seed(p,[['Project',project],['Task',task],['Project',folder],['Project',nested],['Task',nestedTask],['Subtask',nestedChild],['Schedule',schedule],['Pomodoro',record]]);
     await p.evaluate(()=>sessionStorage.setItem('break-startup','yes'));
     await p.reload();await p.locator('#prototype-startup[data-state=error]').waitFor();
     assert.equal(await p.getByTestId('app-shell').count(),0);assert((await p.evaluate(()=>window.audit.getAll)).length>0);
@@ -91,11 +93,13 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     await listSelect.click();await p.getByRole('listbox').getByRole('option',{name:folder.name+' / '+nested.name,exact:true}).click();
     const [nestedFile]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:t('下载应急批次','Download emergency batch')}).click()]);
     const nestedBytes=fs.readFileSync(await nestedFile.path()),nestedPayload=JSON.parse(nestedBytes.subarray(9,-32));
-    assert.equal(nestedPayload.kind,'folder-list');
+    assert.equal(nestedPayload.kind,'scheduled-list');
     assert.deepEqual(nestedPayload.folder,folder);
     assert.deepEqual(nestedPayload.project,nested);
     assert.deepEqual(nestedPayload.tasks,[nestedTask]);
+    assert.deepEqual(nestedPayload.subtasks,[nestedChild]);assert.deepEqual(nestedPayload.schedules,[schedule]);
     await p.getByText(t('直属文件夹','Parent folder')+' · '+folder.name,{exact:true}).waitFor();await shot(p,'folder-list');
+    await p.getByText(t('关联日程','Linked schedules')+' 1',{exact:false}).waitFor();
     await p.getByRole('button',{name:t('关闭','Close'),exact:true}).click();
     await p.getByRole('button',{name:t('应急导出专注历史','Emergency focus history export'),exact:true}).click();
     await p.getByLabel(t('开始日期','Start date'),{exact:true}).fill(date);await p.getByLabel(t('结束日期（含当天）','End date (inclusive)'),{exact:true}).fill(date);
@@ -143,6 +147,8 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(restored.tables.Project.find(row=>row.id===folder.id),folder);
     assert.deepEqual(restored.tables.Project.find(row=>row.id===nested.id),nested);
     assert.deepEqual(restored.tables.Task.find(row=>row.id===nestedTask.id),nestedTask);
+    assert.deepEqual(restored.tables.Subtask.find(row=>row.id===nestedChild.id),nestedChild);
+    assert.deepEqual(restored.tables.Schedule,[schedule]);
     await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
     await q.getByTestId('data-export-menu').click();await q.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const v3=q.getByRole('dialog',{name:'Download full V3 backup'});
@@ -151,6 +157,8 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(portable.indexedDB.Project.find(row=>row.id===folder.id),folder);
     assert.deepEqual(portable.indexedDB.Project.find(row=>row.id===nested.id),nested);
     assert.deepEqual(portable.indexedDB.Task.find(row=>row.id===nestedTask.id),nestedTask);
+    assert.deepEqual(portable.indexedDB.Subtask.find(row=>row.id===nestedChild.id),nestedChild);
+    assert.deepEqual(portable.indexedDB.Schedule,[schedule]);
     await v3.getByRole('button',{name:'Close',exact:true}).click();
     // Mutate only the synthetic source via the test harness, then reload the reader.
     await seed(p,[['LocalMeta',{id:'maintenance',operationId:'synthetic pending'}]]);
@@ -161,7 +169,7 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     await p.reload();await p.getByRole('alert').getByText(t('资料由更高版本写入','Data was written by a newer version'),{exact:false}).waitFor();
     assert.deepEqual((await p.evaluate(()=>window.audit)).business,[]);assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);await shot(p,'blocked-newer');
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(absent.external,[]);
-    console.log('PASS '+label+' actual blocked startup, readonly root/folder list and focus downloads, no getAll or writes, fresh database absent and protected empty, maintenance and higher version blocked, pointer/keyboard, cancelled digest, independent restore/reload, folder links retained in V3, viewport and themes');
+    console.log('PASS '+label+' actual blocked startup, readonly root/folder list and focus downloads, no getAll or writes, fresh database absent and protected empty, maintenance and higher version blocked, pointer/keyboard, cancelled digest, independent restore/reload, folder and schedule links retained in V3, viewport and themes');
  }catch(e){await shot(source.page,'failure').catch(()=>{});throw e}
  finally{await source.context.close();await target.context.close();await absent.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});
