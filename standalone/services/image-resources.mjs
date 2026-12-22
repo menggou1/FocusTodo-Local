@@ -193,6 +193,47 @@ async function hydrate(state,references,rows,crypto){
     return values;
 }
 
+// Capture only avatar rows. An unreadable wallpaper must not prevent rescue
+// of an independently verified portrait.
+export function capturePortraitGraph(tx,legacy,done,abort){
+    if(!tx.objectStoreNames.contains('ImageSettings')){
+        done({legacy});return;
+    }
+    const request=tx.objectStore('ImageSettings').get(imageSettingsId);
+    request.onsuccess=()=>{
+        try{
+            const state=request.result;
+            if(!state||state.phase!=='active'||legacy!==null||!Array.isArray(state.references))throw fail('Avatar migration state cannot be verified');
+            const ids=['display','original'].map(field=>JSON.stringify(['Portrait',field]));
+            const expected=state.references.filter(ref=>ref.owner==='Portrait'||ids.includes(ref.id));
+            const queries=ids.map(id=>tx.objectStore('ImageReference').get(id));
+            queries.at(-1).onsuccess=()=>{
+                try{
+                    const references=queries.map(query=>query.result).filter(Boolean);
+                    const resources=[...new Set(references.map(ref=>ref.resourceId))];
+                    const subset={...state,settings:Object.hasOwn(state.settings,'Portrait')?{Portrait:state.settings.Portrait}:{},references:expected};
+                    const finish=rows=>done({state:subset,references,rows});
+                    if(!resources.length){finish([]);return}
+                    const reads=resources.map(id=>tx.objectStore('ImageResource').get(id));
+                    reads.at(-1).onsuccess=()=>finish(reads.map(query=>query.result));
+                }catch(error){abort(error)}
+            };
+        }catch(error){abort(error)}
+    };
+}
+export async function recoverPortraitGraph(snapshot,crypto){
+    if(Object.hasOwn(snapshot,'legacy'))return snapshot.legacy;
+    if(snapshot.rows.some(row=>!row||row.byteLength>3*1024*1024))throw fail('Avatar resource exceeds rescue scope');
+    const values=await hydrate(snapshot.state,snapshot.references,snapshot.rows,crypto);
+    const portrait=values.Portrait??null;
+    if(portrait&&snapshot.state.settings.Portrait?.kind==='image'){
+        const parsed=parseImage(portrait);
+        const original=parsed.mime==='image/png'?avatarOriginal(parsed.bytes):null;
+        if(original?.bytes&&!snapshot.references.some(ref=>ref.kind==='avatarOriginal'))throw fail('Missing avatar original reference');
+    }
+    return portrait;
+}
+
 // Keep the actual IndexedDB transaction active during Blob reads and SHA-256.
 function keepActive(tx,work,done,abort){
     let pending=true;

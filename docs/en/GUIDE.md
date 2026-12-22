@@ -94,6 +94,8 @@ If ordinary backup fails, choose the category and operation under Data managemen
 
 If the workspace fails to start, use “Read-only emergency export” on the startup screen to save a timer behavior batch. It contains stored switches for auto-start focus, auto-start breaks, disabling breaks and countdown. In a separate working library, choose “Restore emergency timer behavior”, review the values and confirm. The next new session uses the restored switches.
 
+The startup rescue screen also offers “Emergency avatar export”. The batch preserves a verifiable avatar and any embedded original, including when unrelated wallpaper data is damaged. Choose “Restore emergency avatar” in a separate working library to preview and confirm restoration.
+
 An emergency list batch can include one eligible custom list and its parent folder. Restore creates a missing parent folder or reuses an existing folder that matches the backup. The preview shows the scope of the batch, including the selected list and supported tasks and subtasks.
 
 ### Check local images

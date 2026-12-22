@@ -34,6 +34,8 @@
 
 - 2026-12-22 · 回收站永久删除在提交 ID 防护标记前重新核对阳光账本。通过正式 Chromium 模拟防护写入成功回调中出现的外部账本变化，验证整笔删除回滚并保留外部账本，重新核对后可继续操作。 Permanent deletion rechecks the reward ledger before committing the ID fences. A concurrent ledger change caused the browser transaction to roll back without overwriting the changed ledger.
 
+- 2026-12-22 · 头像应急救援新增独立批次，定向读取正式资源图中的头像及内嵌原图。Chromium 使用损坏壁纸的隔离库触发启动失败，实际下载并恢复头像，验证启动救援无业务写入或全表读取、坏校验拒绝、配额故障回滚、刷新和 V3 导出保留原字节。 Avatar rescue reads and verifies the individual portrait resources even when unrelated wallpaper data is damaged.
+
 - 2026-12-22 · 账号设置只保留昵称与头像，新增独立数据管理页。统一导入按文件头区分 V3 和历史 JSON/Gzip；V3 直接启动原校验流程，复用预览、覆盖前安全备份下载和保存确认。统一导出选择完整 V3 或有损 V2，保留各自原压缩与兼容说明。只读备份检查、确认保存时间、存储健康、暂存、应急救援和危险操作集中于新页。更新中英搜索、指南及浏览器测试操作路径，保留数据和确认断言。Data management now provides content-detected import, export format selection, storage checks, emergency rescue and explicit deletion. See the [English guide](en/GUIDE.md#3x-backups-and-rollback).
 
 - 2026-12-22 · 数据管理自测：正式与 standalone 构建、项目检查、基础单测 91 通过／1 跳过、standalone 单测 191 通过。Windows 上 Chromium、Firefox、WebKit 实际文件选择、V1/V2 Gzip/V3 压缩及非压缩导入、错误与截断文件、取消、确认覆盖前安全文件、恢复后任务 ID 及刷新核对；亲看宽屏英文浅色和窄屏中文深色截图。WebKit 英文首次复验在取消前置备份确认后的再次下载等待超时，补足第一次真实下载及确认弹窗关闭断言后，定向 WebKit 中英文复验通过，首次失败记录保留。正式 V3 工作者取消、失败回滚、下载确认、近历史兼容及森林往返专项通过。本轮数据管理改造仍依赖既有 schema 3，正式资源迁移另行验证。

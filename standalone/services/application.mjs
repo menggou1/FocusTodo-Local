@@ -250,7 +250,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             return backup;
         } finally { if (!data.maintenance && !halted) audio?.resume(); }
     }
-    const emergencySettingsFor=kind=>createEmergencySettingsService({kind,crypto:backupCrypto,now,storage,journal:presetJournal,
+    const emergencySettingsFor=kind=>createEmergencySettingsService({kind,crypto:backupCrypto,now,storage,journal:presetJournal,decodeImage:decodeStoredImage,
         protect:body=>data.themeStorageOperation(body,{inspect:true,resourcePreparation:true}),
         onApplied:()=>{try{settings.refresh();data.changed('settings')}catch(error){report(error)}}});
 
@@ -335,6 +335,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         emergencySettings:emergencySettingsFor('timer-defaults'),
         emergencyAppearance:emergencySettingsFor('appearance-display'),
         emergencyTimerBehavior:emergencySettingsFor('timer-behavior'),
+        emergencyAvatar:emergencySettingsFor('profile-avatar'),
         emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
         emergencyFocus: createEmergencyFocusService({data,crypto:backupCrypto,now,keyRange}),
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,

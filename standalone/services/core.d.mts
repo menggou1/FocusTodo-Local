@@ -53,8 +53,8 @@ export interface V3BackupSummary {
 }
 export type V3ChunkedExport = {file: Blob; compressed: boolean; fallback: boolean};
 export type EmergencySettingField='workInterval'|'shortBreakInterval'|'longBreakInterval'|'longBreakPomodoros'|'isDarkMode'|
-    'autoWorkEnabled'|'autoBreakEnabled'|'banBreakEnabled'|'isCountdown';
-export type EmergencySettingValue=number|boolean;
+    'autoWorkEnabled'|'autoBreakEnabled'|'banBreakEnabled'|'isCountdown'|'portrait';
+export type EmergencySettingValue=number|boolean|string;
 export type EmergencySettingsSummary={created:string;values:Partial<Record<EmergencySettingField,EmergencySettingValue>>;missing:EmergencySettingField[]};
 export type EmergencySettingsExport={supported:boolean;exportSettings(signal?:AbortSignal):Promise<{file:Blob;summary:EmergencySettingsSummary}>};
 export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
@@ -290,6 +290,7 @@ export interface CoreServices {
     };
     readonly emergencyAppearance:CoreServices['emergencySettings'];
     readonly emergencyTimerBehavior:CoreServices['emergencySettings'];
+    readonly emergencyAvatar:CoreServices['emergencySettings'];
     readonly emergencyFocus: {
         readonly supported:boolean; readonly maxBytes:number;
         exportRange(first:string,last:string,signal?:AbortSignal):Promise<{file:Blob;summary:EmergencyFocusSummary}>;

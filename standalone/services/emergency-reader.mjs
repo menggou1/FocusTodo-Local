@@ -8,7 +8,7 @@ import {ServiceError} from './errors.mjs';
 import {createEmergencyListService} from './emergency-list.mjs';
 import {createEmergencyFocusService} from './emergency-focus.mjs';
 import {createEmergencySettingsService} from './emergency-settings.mjs';
-import {imageResourceStores} from './image-resources.mjs';
+import {imageResourceStores,capturePortraitGraph,recoverPortraitGraph} from './image-resources.mjs';
 
 const allStores=[...backupBaseTables,'TimerSession','LocalMeta'];
 const fail=code=>new ServiceError(code,code);
@@ -34,7 +34,7 @@ function openExact(factory,name,version,signal){
     });
 }
 
-export function createEmergencyReader({indexedDB,storage,databaseName,storagePrefix,storageVersion,crypto,now=Date.now,waitMs=2500}){
+export function createEmergencyReader({indexedDB,storage,databaseName,storagePrefix,storageVersion,crypto,decodeImage,now=Date.now,waitMs=2500}){
     if(!((databaseName==='PomodoroDB6'&&storagePrefix==='')||
         (databaseName==='FocusTodoStandalone.PomodoroDB6'&&storagePrefix==='FocusTodoStandalone.data.')))throw versionError('unsupported');
     const lockName=databaseName+'-maintenance-lock';
@@ -140,6 +140,13 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
         read(signal,(_tx,done)=>done(capture(key=>storage.getItem(storagePrefix+key))))});
     return Object.freeze({
         settings:settingsFor('timer-defaults'),appearance:settingsFor('appearance-display'),behavior:settingsFor('timer-behavior'),
+        avatar:createEmergencySettingsService({kind:'profile-avatar',crypto,now,decodeImage,
+            async readSource(signal,capture){
+                const graph=await read(signal,(tx,done,failTx)=>capturePortraitGraph(tx,storage.getItem(storagePrefix+'Portrait'),done,failTx));
+                const portrait=await recoverPortraitGraph(graph,crypto);
+                signal.throwIfAborted();
+                return capture(()=>portrait);
+            }}),
         discover:signal=>read(signal,(tx,done,failTx)=>{
             const req=tx.objectStore('Project').index('parentId').openCursor();
             const projects=[],folders=new Map();let scanned=0;

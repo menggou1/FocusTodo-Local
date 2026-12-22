@@ -5,7 +5,7 @@ import { SettingsResults } from './SettingsSearch';
 import { LocalDataCheck } from './LocalDataCheck';
 import { MigrationStorageCheck, storageHealthLabel } from './MigrationStorageCheck';
 import { HistoricalBackupCheck } from './HistoricalBackupCheck';
-import {EmergencySettingsDialog,emergencySettingsRestoreLabel,emergencyAppearanceRestoreLabel,emergencyBehaviorRestoreLabel} from './EmergencySettingsDialog';
+import {EmergencySettingsDialog,emergencySettingsRestoreLabel,emergencyAppearanceRestoreLabel,emergencyBehaviorRestoreLabel,emergencyAvatarRestoreLabel} from './EmergencySettingsDialog';
 import { EmergencyListDialog, emergencyExportLabel, emergencyRestoreLabel, emergencyFocusExportLabel, emergencyFocusRestoreLabel } from './EmergencyListDialog';
 import { V3BackupDialog } from './V3BackupDialog';
 import { Avatar } from './Avatar';
@@ -89,7 +89,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
-  const [emergencySettings,setEmergencySettings]=useState<'timer'|'appearance'|'behavior'|null>(null);
+  const [emergencySettings,setEmergencySettings]=useState<'timer'|'appearance'|'behavior'|'avatar'|null>(null);
   const [emergency,setEmergency]=useState<'export'|'restore'|null>(null),[emergencyFocus,setEmergencyFocus]=useState<'export'|'restore'|null>(null);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
@@ -126,6 +126,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       {label:t(...emergencyFocusRestoreLabel),action:()=>setEmergencyFocus('restore')},
       {label:t(...emergencySettingsRestoreLabel),action:()=>setEmergencySettings('timer')},
       {label:t(...emergencyBehaviorRestoreLabel),action:()=>setEmergencySettings('behavior')},
+      {label:t(...emergencyAvatarRestoreLabel),action:()=>setEmergencySettings('avatar')},
       {label:t(...emergencyAppearanceRestoreLabel),action:()=>setEmergencySettings('appearance')}]}
   } satisfies Record<string,{title:string;items:{label:string;action():void;testId?:string}[]}>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
