@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 独立删除的专注记录保留正文和回收标记。已标记不重复结算阳光及专注成就的历史记录支持选中恢复和永久删除，保留原时间与关联、防止旧编辑写回终态；其它记录继续保留，待权威账本及奖励语义迁移。Windows 正式 Chromium、Firefox、WebKit 实际日程入口删除、选中恢复、正常记录阻挡、永久删除取消及确认、V3 下载和独立恢复后刷新通过；单测覆盖原关联缺失、整批回滚、重复恢复、旧编辑和账本一致性。正式构建及 standalone 200 项单测通过。 Focus trash preserves original records and supports verified, previously reward-excluded history; ordinary reward-bearing records remain gated. Full Trash coverage remains tracked in BACKLOG.
+
 - 2026-12-22 · 修复 2.2.0 历史备份恢复。版本化森林账本优先于旧镜像字段。无法确认逐条奖励时，有效历史仍进入报表，并保留不重复结算标记；计时快照独立校验。Windows Chromium 使用经发布校验和核对的 2.2.0 程序生成合成 Gzip，再从「设置 → 数据管理 → 导入数据」完成预览、安全备份下载和二次确认。两次恢复均得到相同的 1453 条记录、261,360 秒和一个空闲会话，报表显示 4356 分钟。原始附件仅作只读检查。 Legacy focus history remains reportable without reissuing rewards when individual settlement is uncertain. The published 2.2.0 exporter and current restore UI were exercised with synthetic data.
 
 - 2026-12-22 · 上述 2.2.0 大样本在 Windows WebKit 首次等待整笔事务时超过 12 秒。原生事务探针记录写入仍在推进。恢复将有界的写入批次放在同一个 IndexedDB 事务中并展示进度，WebKit 后续通过两次覆盖及报表核对；第 258 条记录模拟配额失败的测试确认已发出的批次一起回滚。 Long restores show write progress while all batches remain in one atomic transaction.

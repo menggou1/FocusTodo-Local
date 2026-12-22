@@ -1,0 +1,57 @@
+const record=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const date=value=>Number.isFinite(value)&&Math.abs(value)<=8.64e15;
+const id=value=>typeof value==='string'&&value.length>0&&value.length<=160;
+const interval=value=>Number.isFinite(value)&&value>0&&value<=28800;
+
+export function isFocusFence(row){
+    const marker=row?.focusTrash;
+    return id(row?.id)&&row.state===-1&&record(marker)&&marker.version===2&&marker.permanent===true&&
+        Object.keys(marker).length===2&&Object.keys(row).length===3;
+}
+
+export function isRecycledFocus(row){
+    const marker=row?.focusTrash;
+    return id(row?.id)&&row.state===-1&&record(marker)&&Object.keys(marker).length===3&&marker.version===1&&
+        date(marker.deletedAt)&&[0,1,null].includes(marker.previousState)&&date(row.endDate)&&row.endDate>0&&
+        interval(row.interval)&&interval(row.pomodoroInterval)&&date(row.endDate-row.interval*1000);
+}
+
+// A restored record must retain its original links, including when those
+// links temporarily refer to a deleted parent. Require parents first.
+export function focusParentsAvailable(row,values){
+    const task=row.taskId&&values.tasks.find(item=>item.id===row.taskId&&[0,1].includes(item.state)&&!Object.hasOwn(item,'trash'));
+    if(row.taskId&&!task)return false;
+    if(row.subtaskId&&(!task||!values.subtasks.some(item=>item.id===row.subtaskId&&item.taskId===task.id&&item.state===0&&!Object.hasOwn(item,'trashGroup'))))return false;
+    if(row.projectId&&!values.projects.some(item=>item.id===row.projectId&&[0,1].includes(item.state)&&[1000,7005].includes(item.type)))return false;
+    return true;
+}
+
+export function readFocusTrashLedger(raw){
+    try{
+        if(typeof raw!=='string'||raw.length>4*1024*1024)return null;
+        const state=JSON.parse(raw);
+        const amount=n=>Number.isSafeInteger(n)&&n>=0&&n<=480;
+        if(state?.version!==2||!record(state.focus)||!record(state.fields)||!Array.isArray(state.pending)||
+            Object.entries(state.focus).some(([key,value])=>!key.startsWith('id:')||key.length<4||!amount(value))||
+            state.pending.some(row=>!record(row)||![0,1,2,3].includes(row.itemType)||typeof row.id!=='string'||
+                !amount(row.powerValue)||row.itemType===0&&state.focus['id:'+row.id]!==row.powerValue))return null;
+        return state;
+    }catch{return null}
+}
+
+const fields=new Set(['id','objType','creationDate','state','taskId','subtaskId','projectId','interval','pomodoroInterval',
+    'isManual','sync','startDate','endDate','sessionId','blockId','emergencyHistory','focusTrash']);
+
+export function focusTrashReason(row,values,ledger,purge){
+    if(!isRecycledFocus(row))return 'invalid';
+    // Until the forest ledger is transactionally owned by the database, only
+    // records with an existing durable reward/achievement exclusion may be
+    // restored or erased. Other records retain their complete trash body.
+    if(row.emergencyHistory!==true||!ledger)return 'ledger';
+    if(!purge)return focusParentsAvailable(row,values)?null:'parents';
+    if(ledger.pending.some(item=>item.itemType===0&&item.id===row.id))return 'pending';
+    if(values.sessions.some(session=>session.sessionId&&(row.sessionId===session.sessionId||row.id.startsWith(session.sessionId+':'))))return 'timer';
+    if(!Object.keys(row).every(key=>fields.has(key)&&(key==='focusTrash'||row[key]==null||
+        ['string','boolean'].includes(typeof row[key])||Number.isFinite(row[key]))))return 'unknown';
+    return null;
+}

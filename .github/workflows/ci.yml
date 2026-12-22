@@ -271,6 +271,7 @@ jobs:
           FOCUS_RESOURCE_PRODUCTION=1 node tests/standalone/resource-migration-browser.cjs
           node tests/standalone/emergency-avatar-browser.cjs
           node tests/standalone/schedule-trash-browser.cjs
+          node tests/standalone/focus-trash-browser.cjs
         env:
           FOCUS_TEST_BUNDLED_BROWSER: '1'
           FOCUS_STANDALONE_ENGINES: chromium
@@ -293,6 +294,7 @@ jobs:
           node tests/standalone/settings-regression.cjs
           for engine in firefox webkit; do
             FOCUS_RESOURCE_PRODUCTION=1 FOCUS_RESOURCE_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/resource-$engine" node tests/standalone/resource-migration-browser.cjs
+            FOCUS_FOCUS_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/focus-trash-$engine" node tests/standalone/focus-trash-browser.cjs
           done
         env:
           HOME: /root

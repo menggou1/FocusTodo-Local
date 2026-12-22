@@ -1,5 +1,6 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
 import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
+import {isRecycledFocus} from '../domain/focus-trash.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { sameLegacyValue } from './legacy-json-keys.mjs';
@@ -76,7 +77,8 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         (has(meta, 'scope') && !['full', 'without-wallpapers'].includes(meta.scope))) fail('format');
 
     if((Array.isArray(indexedDB.Task)&&indexedDB.Task.some(row=>row?.trash?.version===2))||
-        (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2)))
+        (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2))||
+        (Array.isArray(indexedDB.Pomodoro)&&indexedDB.Pomodoro.some(row=>row?.focusTrash?.version===2)))
         throw new Error(translate('永久删除标记需要完整 V3 备份。','Permanent deletion markers require a complete V3 backup.'));
     const knownTables = Object.keys(indexedDB).filter(key => tables.includes(key));
     if (!knownTables.length && !(meta.app === 'FocusTodo' && [1, 2].includes(meta.exportVersion))) fail('format');
@@ -277,6 +279,11 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         if (!seconds(row.pomodoroInterval)) {
             const planned = tasks.has(row.taskId) ? plannedByTask.get(row.taskId) : undefined;
             set(row, 'pomodoroInterval', planned ?? configured, planned === undefined ? undefined : at(tasks.get(row.taskId), 'pomodoroInterval'));
+        }
+        if(Object.hasOwn(row,'focusTrash')&&!isRecycledFocus(row)){
+            delete row.focusTrash;
+            repairs.removedInvalid++;
+            detail('invalidField',at(row,'focusTrash'));
         }
         return true;
     });

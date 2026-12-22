@@ -20,6 +20,8 @@ The resource migration runs under the maintenance lock, commits a byte-verified 
 
 New resource rows store their payload as a Uint8Array because Blob persistence failed in Windows WebKit. Reads also accept verified Blob rows from early development candidates. MIME, byte length, digest and reference roles remain verified. Independent staging retains its own Blob contract. Build metadata names the physical schema and portable snapshot schema separately as 4 and 3.
 
+Independently deleted schedules and focus records retain a v1 trash marker on the original business row. Full V3 preserves the body, markers and minimal v2 permanent ID fences. Focus restoration and permanent removal currently require an existing durable emergency-history reward and achievement exclusion. Other focus records retain their bodies pending transactional ownership of the forest ledger and related reward semantics. Permanent removal requires explicit confirmation, a protected transaction and no pending associated reward.
+
 Startup recovers import/theme journals before preferences, timer and business snapshots. Maintenance ownership, protocol checks and expected fields protect concurrent writes. Restore/reset wait for a complete safety-backup confirmation, preserve DB/settings consistency through journals and fail closed when recovery cannot complete. Legacy JSON/Gzip validate format, references, capacity and fields while preserving unknown compatible data.
 
 The service timer is the single persisted truth: eligible focus segments require 25 seconds; gaps over five minutes require review. Native PiP portals reuse commands/session, not another DB writer. Automatic background audio requires Web Locks ownership; without it, explicit audition/effects remain available.

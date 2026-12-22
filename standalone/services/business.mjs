@@ -6,6 +6,7 @@ import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
 import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
 import {isRecycledSchedule,isScheduleFence,scheduleRestoreAvailable,schedulePurgeAvailable} from '../domain/schedule-trash.mjs';
+import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason} from '../domain/focus-trash.mjs';
 
 const tables = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro', 'TimerSession'];
 const names = ['projects', 'tasks', 'subtasks', 'schedules', 'records', 'sessions'];
@@ -212,7 +213,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
-        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules'].includes(request.type)?data.writePermanentTrash:data.write;
+        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords'].includes(request.type)?data.writePermanentTrash:data.write;
         const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
@@ -491,14 +492,43 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             case 'addRecord': case 'updateRecord': case 'removeRecord': {
                 invariant(!Object.hasOwn(input.values||{},'emergencyHistory')&&!Object.hasOwn(input.changes||{},'emergencyHistory'),
                     'Emergency history reward exclusion cannot be edited');
+                invariant(!Object.hasOwn(input.values||{},'focusTrash')&&!Object.hasOwn(input.changes||{},'focusTrash'),'Reserved focus trash marker');
                 const row = input.type === 'addRecord' ? { id: randomUUID(), objType: 'POMODORO', creationDate: now(), state: 0,
                     endDate: now(), isManual: true, subtaskId: '', taskId: '', sync: 0, ...input.values } : find('records', input.id);
                 check(row);
+                invariant(!Object.hasOwn(row,'focusTrash'),'Reserved focus trash marker');
                 const next = { ...row, ...(input.type === 'removeRecord' ? { state: -1 } : input.changes || {}) };
                 invariant(visibleRecord({ ...next, state: 0 }) && next.interval <= 28800 && next.pomodoroInterval > 0 && next.pomodoroInterval <= 28800, 'Invalid focus record');
+                if(input.type==='removeRecord'){
+                    invariant(row.state===undefined||[0,1].includes(row.state),'Unsupported focus state');
+                    next.focusTrash={version:1,deletedAt:now(),previousState:row.state??null};
+                    invariant(isRecycledFocus(next),'Invalid focus trash marker');
+                }
                 if (input.type !== 'removeRecord') assertOutsideTrash(next);
                 if (input.type === 'addRecord') tx.objectStore('Pomodoro').add(next); else update('Pomodoro', row, next);
                 return next;
+            }
+            case 'restoreFocusRecords': case 'purgeFocusRecords': {
+                const purge=input.type==='purgeFocusRecords',selection=input.rows;
+                invariant(Array.isArray(selection)&&selection.length>0&&selection.length<=2000&&new Set(selection.map(row=>row.id)).size===selection.length,'Invalid focus selection','conflict');
+                const ledger=readFocusTrashLedger(readPurgeLedger?.());
+                const rows=selection.map(expected=>{
+                    const row=values.records.find(item=>item.id===expected.id);
+                    invariant(isRecycledFocus(row)&&sameValue(row,expected),'Focus trash changed','conflict');
+                    invariant(!focusTrashReason(row,values,ledger,purge),'Focus trash operation unavailable','trash-unavailable');
+                    return row;
+                });
+                return rows.map(row=>{
+                    if(purge){
+                        const fence={id:row.id,state:-1,focusTrash:{version:2,permanent:true}};
+                        invariant(isFocusFence(fence),'Invalid focus fence');
+                        return put('Pomodoro',fence);
+                    }
+                    const {focusTrash,...restored}=row;
+                    if(focusTrash.previousState===null)delete restored.state;
+                    else restored.state=focusTrash.previousState;
+                    return put('Pomodoro',restored);
+                });
             }
             default: invariant(false, 'Unknown business command');
             }}; return batch ? batch.map(apply) : apply(input);

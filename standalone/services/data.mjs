@@ -797,6 +797,9 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     writeOutsideTrash(tx,record,()=>{
                         const store=tx.objectStore('Pomodoro'),previous=store.get(record.id);
                         previous.onsuccess=()=>{
+                            if(Object.hasOwn(record,'focusTrash')||previous.result&&Object.hasOwn(previous.result,'focusTrash')){
+                                fail(new ServiceError('conflict','Cannot overwrite a focus record in Trash'));return;
+                            }
                             const next=previous.result?.emergencyHistory===true?{...record,emergencyHistory:true}:record;
                             if(Object.hasOwn(next,'emergencyHistory')&&next.emergencyHistory!==true){fail(new Error('Invalid emergency history flag'));return}
                             store.put(next);done(next);

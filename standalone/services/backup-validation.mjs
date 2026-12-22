@@ -1,5 +1,6 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
 import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
+import {isRecycledFocus,isFocusFence} from '../domain/focus-trash.mjs';
 import { parsePresets, presetKey, validatePresetThemes, themeLibraryKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
@@ -38,9 +39,11 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
             }
             if (name === 'Pomodoro' && Object.hasOwn(record,'emergencyHistory') && record.emergencyHistory!==true)
                 throw new ServiceError('validation',translate('备份包含无效的应急历史标记。'));
+            if(name==='Pomodoro'&&Object.hasOwn(record,'focusTrash')&&!isRecycledFocus(record)&&!isFocusFence(record))
+                throw new ServiceError('validation',translate('无效专注回收标记。','Invalid focus trash marker.'));
             if(name==='Schedule'&&Object.hasOwn(record,'scheduleTrash')&&!isRecycledSchedule(record)&&!isScheduleFence(record))
                 throw new ServiceError('validation',translate('无效日程回收标记。'));
-            if (name === 'Pomodoro' && (!validDate(record.endDate) || !validDate(record.endDate - record.interval * 1000) || !Number.isFinite(record.interval) ||
+            if (name === 'Pomodoro' && !isFocusFence(record) && (!validDate(record.endDate) || !validDate(record.endDate - record.interval * 1000) || !Number.isFinite(record.interval) ||
                 record.interval <= 0 || record.interval > 28800 || !Number.isFinite(record.pomodoroInterval) || record.pomodoroInterval <= 0 || record.pomodoroInterval > 28800)) {
                 throw new Error(translate('专注记录包含无效时长或日期：') + record[key]);
             }

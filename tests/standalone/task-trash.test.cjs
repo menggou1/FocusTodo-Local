@@ -523,6 +523,56 @@ test('schedule recycle groups retain time, block missing parents, and preserve p
     assert.deepEqual(await rows(target.data,'Schedule'),fences);
 });
 
+test('focus trash preserves history and only opens operations for durable reward exclusions',async t=>{
+    let failCommit=false;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){if(failCommit&&phase==='business-commit')transaction.abort()}}});
+    const target=await openProtected();t.after(h.dispose);t.after(target.dispose);
+    const {app,data,storage}=h,task=await add(app);
+    const historical={id:'historical-focus',state:0,taskId:task.id,subtaskId:'',endDate:h.clock.value-86400000,
+        interval:900,pomodoroInterval:1500,sync:0,emergencyHistory:true};
+    const normal={...historical,id:'normal-focus'};delete normal.emergencyHistory;
+    await seed(data,'Pomodoro',[historical,normal]);await app.business.refresh();
+    await app.forest.rewards();const ledger=storage.getItem('FocusTodo.forestState');
+    const before=app.business.report(historical.endDate-1800000,h.clock.value+1);
+    assert.equal(before.time,1800);
+    for(const row of [historical,normal])await app.business.command({type:'removeRecord',id:row.id});
+    const trashed=await rows(data,'Pomodoro'),one=trashed.find(row=>row.id===historical.id);
+    assert.deepEqual(one,{...historical,state:-1,focusTrash:{version:1,deletedAt:h.clock.value,previousState:0}});
+    assert.equal(app.business.report(historical.endDate-1800000,h.clock.value+1).time,0);
+    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:trashed}),{code:'trash-unavailable'});
+    await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:trashed}),{code:'trash-unavailable'});
+    await assert.rejects(data.putPomodoro(historical),{code:'conflict'});
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Pomodoro'),trashed);
+    await seed(data,'Task',[{...task,state:-1}]);
+    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:[one]}),{code:'trash-unavailable'});
+    await seed(data,'Task',[task]);
+    failCommit=true;await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:[one]}));failCommit=false;
+    assert.deepEqual(await rows(data,'Pomodoro'),trashed);
+    await app.business.command({type:'restoreFocusRecords',rows:[one]});
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),historical);
+    assert.equal(app.business.report(historical.endDate-1800000,h.clock.value+1).time,900);
+    await app.forest.rewards();assert.equal(storage.getItem('FocusTodo.forestState'),ledger);
+    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:[one]}),{code:'conflict'});
+    await app.business.command({type:'removeRecord',id:historical.id});
+    const again=(await rows(data,'Pomodoro')).find(row=>row.id===historical.id);
+    const pending=JSON.parse(ledger);pending.focus['id:'+historical.id]=15;
+    pending.pending.push({itemType:0,id:historical.id,date:historical.endDate,powerValue:15});
+    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:[again]}),{code:'trash-unavailable'});
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),again);
+    storage.setItem('FocusTodo.forestState',ledger);
+    failCommit=true;await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:[again]}));failCommit=false;
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),again);
+    await app.business.command({type:'purgeFocusRecords',rows:[again]});
+    const fence={id:historical.id,state:-1,focusTrash:{version:2,permanent:true}};
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),fence);
+    await assert.rejects(data.putPomodoro(historical),{code:'conflict'});
+    assert.equal(storage.getItem('FocusTodo.forestState'),ledger);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Pomodoro'),await rows(data,'Pomodoro'));
+});
+
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
     const h=await openProtected();t.after(h.dispose);const {app,data}=h;
     const ids=[];
