@@ -2,7 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DialogTile} from '../features/workspace/Dialog';
 import {EmergencyBatchPanel,emergencyExportLabel,emergencyFocusExportLabel} from '../features/workspace/EmergencyListDialog';
-import {EmergencySettingsPanel,emergencySettingsExportLabel,emergencyAppearanceExportLabel} from '../features/workspace/EmergencySettingsDialog';
+import {EmergencySettingsPanel,emergencySettingsExportLabel,emergencyAppearanceExportLabel,emergencyBehaviorExportLabel} from '../features/workspace/EmergencySettingsDialog';
 import {createEmergencyReader} from '../services/emergency-reader.mjs';
 import {storageClientVersion} from '../services/storage-version.mjs';
 import {dataDatabaseName,dataStoragePrefix} from '../services/scoped-storage.mjs';
@@ -26,7 +26,7 @@ function explanation(error:unknown){
 function Rescue(){
   const reader=useRef<ReturnType<typeof createEmergencyReader>|null>(null), job=useRef<AbortController|null>(null);
   const [status,setStatus]=useState<'checking'|'ready'|'stopped'>('checking'),[error,setError]=useState('');
-  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'settings'|'appearance'|null>(null);
+  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'timer'|'appearance'|'behavior'|null>(null);
   const choices=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{boot.finishRescue()},[]);
   async function check(){
@@ -52,8 +52,10 @@ function Rescue(){
     document.addEventListener('keydown',escape);
     return()=>document.removeEventListener('keydown',escape);
   },[kind]);
+  const dataKind=kind==='list'||kind==='focus';
+  const settingsSources=reader.current&&{timer:reader.current.settings,appearance:reader.current.appearance,behavior:reader.current.behavior};
   return <main className="rescue-startup" data-testid="startup-rescue">
-    {(kind==='settings'||kind==='appearance')&&reader.current?<EmergencySettingsPanel appearance={kind==='appearance'} source={kind==='appearance'?reader.current.appearance:reader.current.settings} locale={locale} close={()=>setKind(null)}/>:kind&&kind!=='settings'&&kind!=='appearance'&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
+    {kind&&!dataKind&&settingsSources?<EmergencySettingsPanel scope={kind} source={settingsSources[kind]} locale={locale} close={()=>setKind(null)}/>:dataKind&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
       close={()=>setKind(null)} listAccess={reader.current.list} focusAccess={reader.current.focus}
       locale={locale} text={{cancel:t('取消','Cancel'),close:t('关闭','Close')}}/>:
     <section className="workspace-dialog legacy-backup-dialog v3-backup-dialog rescue-card" aria-labelledby="rescue-heading">
@@ -68,7 +70,8 @@ function Rescue(){
           <div className="rescue-choices">
             <button ref={choices} type="button" disabled={!projects.length} onClick={()=>setKind('list')}>{t(...emergencyExportLabel)}</button>
             <button type="button" onClick={()=>setKind('focus')}>{t(...emergencyFocusExportLabel)}</button>
-            <button type="button" onClick={()=>setKind('settings')}>{t(...emergencySettingsExportLabel)}</button>
+            <button type="button" onClick={()=>setKind('timer')}>{t(...emergencySettingsExportLabel)}</button>
+            <button type="button" onClick={()=>setKind('behavior')}>{t(...emergencyBehaviorExportLabel)}</button>
             <button type="button" onClick={()=>setKind('appearance')}>{t(...emergencyAppearanceExportLabel)}</button>
           </div></>}
         {status==='stopped'&&<p role="alert" className="legacy-backup-error">{error}</p>}

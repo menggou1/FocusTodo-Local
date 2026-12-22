@@ -139,7 +139,7 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
     const settingsFor=kind=>createEmergencySettingsService({kind,crypto,now,readSource:(signal,capture)=>
         read(signal,(_tx,done)=>done(capture(key=>storage.getItem(storagePrefix+key))))});
     return Object.freeze({
-        settings:settingsFor('timer-defaults'),appearance:settingsFor('appearance-display'),
+        settings:settingsFor('timer-defaults'),appearance:settingsFor('appearance-display'),behavior:settingsFor('timer-behavior'),
         discover:signal=>read(signal,(tx,done,failTx)=>{
             const req=tx.objectStore('Project').index('parentId').openCursor('');
             const projects=[];let scanned=0;

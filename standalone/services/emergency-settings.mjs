@@ -6,6 +6,7 @@ import {immutable,sameValue,ServiceError} from './errors.mjs';
 const header=new Uint8Array([70,84,82,69,83,67,85,69,1]);
 const scopes=Object.freeze({
     'timer-defaults':Object.freeze(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros']),
+    'timer-behavior':Object.freeze(['autoWorkEnabled','autoBreakEnabled','banBreakEnabled','isCountdown']),
     // DarkMode already participates in the preset recovery journal. Do not
     // add sidebar width (not journaled), wallpaper IDs or preset references.
     'appearance-display':Object.freeze(['isDarkMode']),
@@ -16,13 +17,14 @@ const fail=code=>{throw new ServiceError(code,code)};
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const exact=(value,keys)=>object(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const key=field=>preferenceDefinitions[field][0];
+const isBoolean=field=>field==='isDarkMode'||typeof preferenceDefinitions[field][1]==='boolean';
 function checked(field,value){
-    if(field==='isDarkMode'&&typeof value!=='boolean')fail('rescue-settings-value');
+    if(isBoolean(field)&&typeof value!=='boolean')fail('rescue-settings-value');
     try{return validatePreferenceValue(field,value)}catch{fail('rescue-settings-value')}
 }
 function readScalar(field,raw){
     if(raw===null)return null;
-    if(field==='isDarkMode'){
+    if(isBoolean(field)){
         if(raw!=='true'&&raw!=='false')fail('rescue-settings-value');
         return checked(field,raw==='true');
     }

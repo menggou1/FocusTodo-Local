@@ -126,8 +126,56 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     assert.deepEqual(after.tables,stale.tables);for(const key of ['WorkInterval','ShortBreakInterval','LongBreakPomodoros']){delete after.storage[prefix+key];delete stale.storage[prefix+key]}assert.deepEqual(after.storage,stale.storage);
     await dismiss();await q.reload();await q.getByTestId('app-shell').waitFor();
     const reloaded=await snapshot(q);assert.equal(reloaded.storage[prefix+'WorkInterval'],'1800');assert.deepEqual(reloaded.tables.TimerSession,original.tables.TimerSession);
+
+    const behaviorExport=t('应急导出计时行为设置','Emergency timer behavior export');
+    const behaviorTitle=t('恢复应急计时行为设置','Restore emergency timer behavior');
+    await set(p,{AutoWork:'true',AutoBreak:null,BanBreak:'true',Countdown:'false'});
+    await p.reload();
+    const behaviorSource=await snapshot(p);
+    await p.getByRole('button',{name:behaviorExport,exact:true}).click();
+    const [behaviorFile]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:download,exact:true}).click()]);
+    const behaviorBytes=fs.readFileSync(await behaviorFile.path());
+    const behaviorPayload=JSON.parse(behaviorBytes.subarray(9,-32));
+    assert.equal(behaviorPayload.kind,'timer-behavior');
+    assert.deepEqual(behaviorPayload.values,{autoWorkEnabled:true,banBreakEnabled:true,isCountdown:false});
+    assert.deepEqual(behaviorPayload.missing,['autoBreakEnabled']);
+    assert.deepEqual(await snapshot(p),behaviorSource);
+    assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);
+    assert.equal(await p.getByTestId('app-shell').count(),0);
+    await shot(p,'behavior-download');
+
+    await set(q,{AutoWork:'false',AutoBreak:'true',BanBreak:'false',Countdown:'true'});
+    const behaviorBefore=await snapshot(q);
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:behaviorTitle,exact:true}).click();
+    const behavior=q.getByRole('dialog',{name:behaviorTitle,exact:true});
+    const chooseBehavior=data=>behavior.locator('input[type=file]').setInputFiles({name:'behavior.ftrescue',mimeType:'application/octet-stream',buffer:data});
+    await chooseBehavior(bytes);
+    await behavior.getByRole('alert').getByText(t('格式不符、重复键','Wrong format, duplicate keys'),{exact:false}).waitFor();
+    assert(await behavior.getByRole('button',{name:apply,exact:true}).isDisabled());
+    const showBehavior=async()=>{await chooseBehavior(behaviorBytes);await behavior.getByRole('region',{name:summary}).waitFor()};
+    await showBehavior();
+    await behavior.getByRole('row',{name:t(/自动开始专注.*关闭.*开启/,/Auto-start focus.*Off.*On/)}).waitFor();
+    await behavior.getByRole('row',{name:t(/自动开始休息.*缺失/,/Auto-start breaks.*Missing/)}).waitFor();
+    await shot(q,'behavior-preview');
+    assert.deepEqual(await snapshot(q),behaviorBefore);
+    await q.evaluate(prefix=>{const native=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){
+        if(key===prefix+'BanBreak'){Storage.prototype.setItem=native;throw new DOMException('Synthetic quota','QuotaExceededError')}
+        return native.call(this,key,value)
+    }},prefix);
+    await behavior.getByRole('button',{name:apply,exact:true}).click();
+    await behavior.getByRole('alert').getByText(t('操作未完成','Operation did not complete'),{exact:false}).waitFor();
+    assert.deepEqual(await snapshot(q),behaviorBefore);
+    await showBehavior();await behavior.getByRole('button',{name:apply,exact:true}).click();
+    await behavior.getByRole('status').getByText(t('已恢复预览中的计时行为设置','Previewed timer behavior restored'),{exact:false}).waitFor();
+    const behaviorAfter=await snapshot(q);
+    assert.deepEqual(behaviorAfter,{...behaviorBefore,storage:{...behaviorBefore.storage,
+        [prefix+'AutoWork']:'true',[prefix+'BanBreak']:'true',[prefix+'Countdown']:'false'}});
+    await behavior.locator('footer').getByRole('button',{name:close,exact:true}).click();
+    await q.reload();await q.getByTestId('app-shell').waitFor();
+    assert.deepEqual(await snapshot(q),behaviorAfter);
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
-    console.log('PASS '+label+' real startup fallback timer settings rescue, digest cancel, strict dirty data/file, preview/cancel, stale confirmation, journal rollback, paused session unchanged, reload and layout');
+    console.log('PASS '+label+' real startup fallback timer defaults and behavior rescue, separate scopes, digest cancel, strict dirty data/file, preview/cancel, stale confirmation, journal rollback, paused session unchanged, reload and layout');
  }catch(e){await shot(source.page,'source-failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
  finally{await source.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

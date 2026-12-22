@@ -92,6 +92,8 @@ Keep your original complete pre-upgrade backup for rollback without conversion. 
 
 If ordinary backup fails, choose the category and operation under Data management → Emergency data rescue. Emergency files cover the displayed scope and cannot replace the complete safety backup required before replacement or deletion. Delete data is in the Danger zone.
 
+If the workspace fails to start, use “Read-only emergency export” on the startup screen to save a timer behavior batch. It contains stored switches for auto-start focus, auto-start breaks, disabling breaks and countdown. In a separate working library, choose “Restore emergency timer behavior”, review the values and confirm. The next new session uses the restored switches.
+
 ### Check local images
 
 Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.

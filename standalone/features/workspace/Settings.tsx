@@ -5,7 +5,7 @@ import { SettingsResults } from './SettingsSearch';
 import { LocalDataCheck } from './LocalDataCheck';
 import { MigrationStorageCheck, storageHealthLabel } from './MigrationStorageCheck';
 import { HistoricalBackupCheck } from './HistoricalBackupCheck';
-import {EmergencySettingsDialog,emergencySettingsRestoreLabel,emergencyAppearanceRestoreLabel} from './EmergencySettingsDialog';
+import {EmergencySettingsDialog,emergencySettingsRestoreLabel,emergencyAppearanceRestoreLabel,emergencyBehaviorRestoreLabel} from './EmergencySettingsDialog';
 import { EmergencyListDialog, emergencyExportLabel, emergencyRestoreLabel, emergencyFocusExportLabel, emergencyFocusRestoreLabel } from './EmergencyListDialog';
 import { V3BackupDialog } from './V3BackupDialog';
 import { Avatar } from './Avatar';
@@ -89,7 +89,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const saveName=async()=>{if(name===profile.name)return;if(await run(()=>services.settings.saveProfile('name',name)))return;setName(profile.name)};
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
-  const [emergencySettings,setEmergencySettings]=useState<'timer'|'appearance'|null>(null);
+  const [emergencySettings,setEmergencySettings]=useState<'timer'|'appearance'|'behavior'|null>(null);
   const [emergency,setEmergency]=useState<'export'|'restore'|null>(null),[emergencyFocus,setEmergencyFocus]=useState<'export'|'restore'|null>(null);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
@@ -125,6 +125,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       {label:t(...emergencyFocusExportLabel),action:()=>setEmergencyFocus('export')},
       {label:t(...emergencyFocusRestoreLabel),action:()=>setEmergencyFocus('restore')},
       {label:t(...emergencySettingsRestoreLabel),action:()=>setEmergencySettings('timer')},
+      {label:t(...emergencyBehaviorRestoreLabel),action:()=>setEmergencySettings('behavior')},
       {label:t(...emergencyAppearanceRestoreLabel),action:()=>setEmergencySettings('appearance')}]}
   } satisfies Record<string,{title:string;items:{label:string;action():void;testId?:string}[]}>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
@@ -241,7 +242,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {v3Backup&&<V3BackupDialog mode={v3Backup} initialFile={v3File} close={()=>{setV3Backup(null);setV3File(undefined)}} onRestored={()=>{setVersion(v=>v+1);setAvatarFile(null);setName(services.settings.profile().name)}}/>}
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {emergency&&<EmergencyListDialog mode={emergency} projects={data.projects} close={()=>setEmergency(null)}/>}
-  {emergencySettings&&<EmergencySettingsDialog appearance={emergencySettings==='appearance'} close={()=>setEmergencySettings(null)}/>}
+  {emergencySettings&&<EmergencySettingsDialog scope={emergencySettings} close={()=>setEmergencySettings(null)}/>}
   {emergencyFocus&&<EmergencyListDialog kind="focus" mode={emergencyFocus} projects={data.projects} close={()=>setEmergencyFocus(null)}/>}
   {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+(modal==='compat'?'export':modal)} title={modal==='compat'?t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'):modal==='restore'?lt('导入数据备份'):t('重置应用数据','Reset app data')} close={()=>setModal(null)}>{dismiss=>{
   const scrollable=modal==='restore'||modal==='compat';
