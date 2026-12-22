@@ -22,6 +22,8 @@
 
 - 2026-12-22 · 修复 2.2.0 历史备份恢复。版本化森林账本优先于旧镜像字段。无法确认逐条奖励时，有效历史仍进入报表，并保留不重复结算标记；计时快照独立校验。Windows Chromium 使用经发布校验和核对的 2.2.0 程序生成合成 Gzip，再从「设置 → 数据管理 → 导入数据」完成预览、安全备份下载和二次确认。两次恢复均得到相同的 1453 条记录、261,360 秒和一个空闲会话，报表显示 4356 分钟。原始附件仅作只读检查。 Legacy focus history remains reportable without reissuing rewards when individual settlement is uncertain. The published 2.2.0 exporter and current restore UI were exercised with synthetic data.
 
+- 2026-12-22 · 上述 2.2.0 大样本在 Windows WebKit 首次等待整笔事务时超过 12 秒。原生事务探针记录写入仍在推进。恢复将有界的写入批次放在同一个 IndexedDB 事务中并展示进度，WebKit 后续通过两次覆盖及报表核对；第 258 条记录模拟配额失败的测试确认已发出的批次一起回滚。 Long restores show write progress while all batches remain in one atomic transaction.
+
 - 2026-12-22 · 持久化代码已接入物理 schema 4 的正式图片表。Windows Chromium、Firefox、WebKit 在隔离测试库完成 schema 3 升级、去重、正常设置写入、预设、V3 恢复、配额与中断恢复和旧连接阻塞。WebKit 首次失败为原生 IndexedDB 无法写入 Blob，正式表改存二进制字节并保留摘要与读回校验。正式 Chromium 的图片完整性和候选资源准备专项通过。 Physical schema 4 provides the authoritative image resource graph while V3 retains its portable format. See the [English architecture](en/ARCHITECTURE.md).
 
 - 2026-12-22 · V3 编解码的逻辑体积校验改用有界 UTF-8 缓冲，原 32 MiB 规则及容器布局未改。Windows 同一 Chromium、同一合成近上限夹具，压缩和非压缩各交替跑修改前后各三次。非压缩下载墙钟中位数 2143 → 2000 ms，gzip 1829 → 1870 ms。OS 记录的最大渲染进程峰值工作集的中位数，非压缩 1336 → 1345 MiB，gzip 1383 → 1383 MiB，未观察到稳定峰值下降。UTF-8 探针确认移除一次约 31.6 MiB 的整包字节分配。 The V3 logical-size check uses a bounded UTF-8 buffer and retains the same limit and layout. Repeated Windows process measurements found no stable reduction in peak renderer working set.
