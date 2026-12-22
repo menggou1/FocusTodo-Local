@@ -1,0 +1,101 @@
+const {assert,fs,path,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {createAppServer}=require('../../scripts/app-server.cjs');
+const clock=Date.parse('2026-12-22T08:00:00+08:00');
+
+async function data(page,seed){
+    return page.evaluate(async seed=>{
+        const db=await new Promise((resolve,reject)=>{const q=indexedDB.open('PomodoroDB6',4);q.onsuccess=()=>resolve(q.result);q.onerror=()=>reject(q.error)});
+        const tables=['Task','Subtask','Pomodoro','Schedule'];
+        try{
+            if(seed)await new Promise((resolve,reject)=>{
+                const tx=db.transaction(tables,'readwrite');
+                for(const [name,rows] of Object.entries(seed))for(const row of rows)tx.objectStore(name).add(row);
+                tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+            });
+            const tx=db.transaction(tables,'readonly');
+            return Object.fromEntries(await Promise.all(tables.map(name=>new Promise((resolve,reject)=>{
+                const q=tx.objectStore(name).getAll();q.onsuccess=()=>resolve([name,q.result]);q.onerror=()=>reject(q.error);
+            }))));
+        }finally{db.close()}
+    },seed);
+}
+
+async function open(browser,origin){
+    const {page}=await contextFor(browser,origin,{locale:'en'});
+    await page.clock.setFixedTime(clock);
+    await page.goto(origin);await page.getByTestId('app-shell').waitFor();
+    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')||'{}').version===2);
+    return page;
+}
+
+async function main(){
+    fs.mkdirSync(evidence,{recursive:true});const server=createAppServer();await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+    const origin='http://127.0.0.1:'+server.address().port,browser=await launch(process.env.FOCUS_SUBTASK_TRASH_ENGINE||'chromium');
+    try{
+        const page=await open(browser,origin);
+        const parent={id:'subtask-parent',objType:'TASK',name:'Trash parent',state:0,hasSubtask:true,isExpanded:true,
+            projectId:'id-task-tasks',deadline:clock+3600000,creationDate:clock,order:0,isFinished:false,sync:0};
+        const [linked,ordinary]=['a-linked','b-ordinary'].map((id,i)=>({id,objType:'SUBTASK',name:i?'Ordinary child':'Linked child',state:0,taskId:parent.id,
+            creationDate:clock,isFinished:false,finishedDate:0,order:(i+1)*10000,estimatedPomoNum:0,sync:0}));
+        const focus={id:'focus-with-child',objType:'POMODORO',state:0,taskId:parent.id,subtaskId:linked.id,endDate:clock-3600000,
+            interval:900,pomodoroInterval:1500,emergencyHistory:true,sync:0};
+        const schedule={id:'schedule-with-child',objType:'SCHEDULE',state:0,taskId:parent.id,subtaskId:linked.id,
+            endDate:clock+3600000,interval:900,isAllDay:false,sync:0};
+        await data(page,{Task:[parent],Subtask:[linked,ordinary],Pomodoro:[focus],Schedule:[schedule]});
+        await page.reload();await page.getByTestId('app-shell').waitFor();
+        const ledger=await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState'));
+        const section=page.getByRole('region',{name:'Deleted subtasks'});
+        async function recycle(items){
+            await page.getByRole('button',{name:'Tasks',exact:true}).click();
+            await page.getByRole('button',{name:parent.name,exact:true}).click();
+            for(const child of items){
+                await page.getByLabel('Delete subtask: '+child.name,{exact:true}).click();
+                const dialog=page.locator('dialog.legacy-task-delete[open]');
+                await dialog.getByText('The subtask will move to Trash, where you can restore it to its original task. Existing focus records and schedules will stay linked.').waitFor();
+                await dialog.locator('button.primary').click();await dialog.waitFor({state:'detached'});
+                await page.getByLabel('Delete subtask: '+child.name,{exact:true}).waitFor({state:'detached'});
+            }
+            await page.getByRole('button',{name:'Trash',exact:true}).click();await section.waitFor();
+        }
+        await recycle([linked,ordinary]);
+        const before=await data(page);
+        assert.deepEqual(before.Subtask,[linked,ordinary].map(row=>({...row,state:-1,subtaskTrash:{version:1,deletedAt:clock,previousState:0}})));
+        assert.deepEqual(before.Pomodoro,[focus]);assert.deepEqual(before.Schedule,[schedule]);
+        assert.equal(before.Task.find(row=>row.id===parent.id).hasSubtask,false);
+        assert.equal(await page.getByTestId('trash-total').textContent(),'2');
+        await section.getByRole('button',{name:'Select all subtasks'}).click();
+        assert(await section.getByRole('button',{name:'Permanently delete selected subtasks'}).isDisabled());
+        await page.screenshot({path:path.join(evidence,'subtask-trash-selection.png')});
+        await section.getByRole('button',{name:'Restore selected subtasks'}).click();
+        await page.getByRole('dialog',{name:'Restore subtasks'}).getByRole('button',{name:'Restore subtasks'}).click();
+        await section.waitFor({state:'detached'});
+        const recovered=await data(page);assert.deepEqual(recovered.Subtask,[linked,ordinary]);
+        assert.equal(recovered.Task.find(row=>row.id===parent.id).hasSubtask,true);
+        await recycle([ordinary]);await section.getByRole('checkbox',{name:ordinary.name}).check();
+        await section.getByRole('button',{name:'Permanently delete selected subtasks'}).click();
+        const confirm=page.getByRole('dialog',{name:'Permanently delete subtasks'});
+        await page.screenshot({path:path.join(evidence,'subtask-trash-purge-confirm.png')});
+        await confirm.getByRole('button',{name:'Cancel'}).click();await confirm.waitFor({state:'detached'});
+        assert.deepEqual((await data(page)).Subtask,[linked,before.Subtask[1]]);
+        await section.getByRole('button',{name:'Permanently delete selected subtasks'}).click();
+        await confirm.getByRole('button',{name:'Permanently delete subtasks'}).click();await section.waitFor({state:'detached'});
+        const fence={id:ordinary.id,taskId:parent.id,state:-1,subtaskTrash:{version:2,permanent:true}};
+        const current=await data(page);
+        assert.deepEqual(current.Subtask,[linked,fence]);assert.deepEqual(current.Pomodoro,[focus]);assert.deepEqual(current.Schedule,[schedule]);
+        assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
+        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+        await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
+        const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
+        const archive=await readV3Download(file);
+        for(const [table,rows] of Object.entries(current))assert.deepEqual(archive.indexedDB[table],rows);
+        const target=await open(browser,origin);await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        const [picker]=await Promise.all([target.waitForEvent('filechooser'),target.getByRole('button',{name:'Import data',exact:true}).click()]);
+        await picker.setFiles({name:'subtask-trash.ftbackup',mimeType:'application/octet-stream',buffer:fs.readFileSync(await file.path())});
+        const restore=target.getByRole('dialog',{name:'Inspect V3 backup'});await restore.getByRole('region',{name:'Backup summary'}).waitFor();
+        const [safety]=await Promise.all([target.waitForEvent('download'),restore.getByRole('button',{name:'Replace data and restore V3'}).click()]);
+        await readV3Download(safety);await target.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
+        await target.reload();await target.getByTestId('app-shell').waitFor();assert.deepEqual(await data(target),current);
+        console.log('PASS actual subtask delete, linked history and schedules preserved, batch restore, parent flags, purge cancel/confirm, ID fence, untouched rewards, and V3 restore/reload.');
+    }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
+}
+main().catch(error=>{console.error(error);process.exitCode=1;});

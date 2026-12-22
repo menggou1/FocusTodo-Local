@@ -58,9 +58,9 @@ async function check(locale,dark){
   const a=(await metrics(o,{root:'[class*=ConfirmDialog-root]'})).root,b=(await metrics(n,{root:'.legacy-task-delete'})).root;
   for(const field of ['x','y','width','height'])assert(Math.abs(a[field]-b[field])<=1,field+': '+a[field]+'/'+b[field]);for(const field of ['font','background','borderRadius'])assert.equal(a[field],b[field]);
   const content=n.locator('dialog.legacy-task-delete[open] .legacy-delete-content');
-  assert.equal(await content.locator('.task-delete-legacy-warning').count(),0,'subtask confirmation is the unchanged warning-free path');
+  assert.equal(await content.locator('.task-delete-legacy-warning').count(),0,'subtask confirmation uses the restorable path');
   assert.equal(await content.locator('strong').innerText(),await o.locator('[class*=ConfirmDialog-title]').innerText());
-  assert.equal(await content.locator('p').innerText(),await o.locator('[class*=ConfirmDialog-detail] p').innerText());
+  assert.equal(await content.locator('p').innerText(),zh?'子任务会移入回收站，已记录的专注和日程仍会保留。':'The subtask will move to Trash, where you can restore it to its original task. Existing focus records and schedules will stay linked.');
   await o.locator('[class*=ConfirmDialog-cancel]').click();await n.locator('.legacy-task-delete footer button:first-child').click();await n.locator('.legacy-task-delete').waitFor({state:'hidden'});assert.equal((await rows(n,'Subtask')).filter(row=>row.state===0).length,1);
   await n.getByLabel((zh?'删除子任务':'Delete subtask')+': Inspector child',{exact:true}).click();await n.locator('.legacy-task-delete .primary').click();await n.locator('.legacy-task-delete').waitFor({state:'hidden'});assert.equal((await rows(n,'Subtask')).filter(row=>row.state===0).length,0);assert.equal((await rows(n,'Task')).find(row=>row.name==='Inspector sample').hasSubtask,false);
   const deleteTask = n.locator('.legacy-detail-bottom').getByRole('button',{name:zh?'删除':'Delete',exact:true});

@@ -1,6 +1,7 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
 import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
 import {isRecycledFocus,isFocusFence} from '../domain/focus-trash.mjs';
+import {isRecycledSubtask,isSubtaskFence} from '../domain/subtask-trash.mjs';
 import { parsePresets, presetKey, validatePresetThemes, themeLibraryKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
@@ -43,6 +44,8 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
                 throw new ServiceError('validation',translate('无效专注回收标记。','Invalid focus trash marker.'));
             if(name==='Schedule'&&Object.hasOwn(record,'scheduleTrash')&&!isRecycledSchedule(record)&&!isScheduleFence(record))
                 throw new ServiceError('validation',translate('无效日程回收标记。'));
+            if(name==='Subtask'&&Object.hasOwn(record,'subtaskTrash')&&!isRecycledSubtask(record)&&!isSubtaskFence(record))
+                throw new ServiceError('validation',translate('无效子任务回收标记。','Invalid subtask trash marker.'));
             if (name === 'Pomodoro' && !isFocusFence(record) && (!validDate(record.endDate) || !validDate(record.endDate - record.interval * 1000) || !Number.isFinite(record.interval) ||
                 record.interval <= 0 || record.interval > 28800 || !Number.isFinite(record.pomodoroInterval) || record.pomodoroInterval <= 0 || record.pomodoroInterval > 28800)) {
                 throw new Error(translate('专注记录包含无效时长或日期：') + record[key]);
@@ -102,6 +105,9 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     const invalidTrash = inspectTrashGroups({ tasks: data.indexedDB.Task, subtasks: data.indexedDB.Subtask,
         schedules: data.indexedDB.Schedule, records: data.indexedDB.Pomodoro, sessions });
     if (invalidTrash.invalidTasks.size || invalidTrash.invalidChildren.length) throw new ServiceError('validation', translate('备份包含无效的任务回收组。'));
+    const subtaskFences=new Set(data.indexedDB.Subtask.filter(isSubtaskFence).map(row=>row.id));
+    if(subtaskFences.size&&[data.indexedDB.Pomodoro,data.indexedDB.Schedule,sessions].some(rows=>rows.some(row=>subtaskFences.has(row.subtaskId))))
+        throw new ServiceError('validation',translate('备份中有记录指向已永久删除的子任务。','Backup contains links to a permanently removed subtask.'));
     data.indexedDB.TimerSession = sessions;
     data.localStorage.Version = '6.5';
     data.localStorage.ExpiredDate = '0';

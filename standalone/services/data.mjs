@@ -780,7 +780,9 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         for (const [table,key,marker] of references) {
             const request=tx.objectStore(table).get(record[key]);
             request.onsuccess=()=>{
-                if (request.result && Object.hasOwn(request.result,marker) && (record.state!==-1||isPermanentTrashMarker(request.result[marker]))) {
+                const parent=request.result;
+                if (parent&&(table==='Subtask'&&isPermanentTrashMarker(parent.subtaskTrash)||
+                    Object.hasOwn(parent,marker)&&(record.state!==-1||isPermanentTrashMarker(parent[marker])))) {
                     fail(new ServiceError('trash-unavailable','Cannot add a reference to a task in Trash'));
                 } else if (!--pending) write();
             };

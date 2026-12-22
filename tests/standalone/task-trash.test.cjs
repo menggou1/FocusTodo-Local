@@ -573,6 +573,52 @@ test('focus trash preserves history and only opens operations for durable reward
     assert.deepEqual(await rows(target.data,'Pomodoro'),await rows(data,'Pomodoro'));
 });
 
+test('independent subtask restore retains active linked records and safe erasure preserves an ID fence',async t=>{
+    let failCommit=false;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){if(failCommit&&phase==='business-commit')transaction.abort()}}});
+    const target=await openProtected();t.after(h.dispose);t.after(target.dispose);
+    const {app,data,storage}=h,parent=await add(app,{hasSubtask:true,isExpanded:true});
+    const linked=await app.business.command({type:'addSubtask',values:{name:'Linked child',taskId:parent.id,order:5}});
+    const clean=await app.business.command({type:'addSubtask',values:{name:'Unlinked child',taskId:parent.id,order:10}});
+    const focus=await app.business.command({type:'addRecord',values:{taskId:parent.id,subtaskId:linked.id,interval:60,pomodoroInterval:1500}});
+    const schedule=await app.business.command({type:'addSchedule',values:{taskId:parent.id,subtaskId:linked.id,endDate:h.clock.value+3600000,interval:900}});
+    await app.forest.rewards();const rewardState=storage.getItem('FocusTodo.forestState');
+    await app.business.command({type:'batch',commands:[{type:'removeSubtask',id:linked.id},{type:'removeSubtask',id:clean.id},
+        {type:'updateTask',id:parent.id,changes:{hasSubtask:false,isExpanded:false}}]});
+    const trashRows=await rows(data,'Subtask');
+    const linkedTrash=trashRows.find(row=>row.id===linked.id),cleanTrash=trashRows.find(row=>row.id===clean.id);
+    assert.deepEqual(linkedTrash,{...linked,state:-1,subtaskTrash:{version:1,deletedAt:h.clock.value,previousState:0}});
+    await assert.rejects(app.business.command({type:'purgeSubtasks',rows:trashRows}),{code:'trash-unavailable'});
+    const currentParent=(await rows(data,'Task')).find(row=>row.id===parent.id);
+    await seed(data,'Task',[{...currentParent,state:-1}]);
+    await assert.rejects(app.business.command({type:'restoreSubtasks',rows:trashRows}),{code:'trash-unavailable'});
+    await seed(data,'Task',[currentParent]);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Subtask'),trashRows);
+    failCommit=true;await assert.rejects(app.business.command({type:'restoreSubtasks',rows:trashRows}));failCommit=false;
+    assert.deepEqual(await rows(data,'Subtask'),trashRows);
+    assert.deepEqual((await rows(data,'Task')).find(row=>row.id===parent.id),currentParent);
+    await app.business.command({type:'restoreSubtasks',rows:[linkedTrash]});
+    assert.deepEqual((await rows(data,'Subtask')).find(row=>row.id===linked.id),linked);
+    assert.equal((await rows(data,'Task')).find(row=>row.id===parent.id).hasSubtask,true);
+    await assert.rejects(app.business.command({type:'restoreSubtasks',rows:[linkedTrash]}),{code:'conflict'});
+    const pending=JSON.parse(rewardState);pending.pending.push({itemType:1,id:clean.id,date:h.clock.value,powerValue:5});
+    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    await assert.rejects(app.business.command({type:'purgeSubtasks',rows:[cleanTrash]}),{code:'trash-unavailable'});
+    storage.setItem('FocusTodo.forestState',rewardState);
+    failCommit=true;await assert.rejects(app.business.command({type:'purgeSubtasks',rows:[cleanTrash]}));failCommit=false;
+    assert.deepEqual((await rows(data,'Subtask')).find(row=>row.id===clean.id),cleanTrash);
+    await app.business.command({type:'purgeSubtasks',rows:[cleanTrash]});
+    const fence={id:clean.id,taskId:parent.id,state:-1,subtaskTrash:{version:2,permanent:true}};
+    assert.deepEqual((await rows(data,'Subtask')).find(row=>row.id===clean.id),fence);
+    await assert.rejects(data.putPomodoro({...focus,id:'stale-focus',subtaskId:clean.id}),{code:'trash-unavailable'});
+    await assert.rejects(data.putSchedule({...schedule,id:'stale-schedule',subtaskId:clean.id}),{code:'trash-unavailable'});
+    assert.deepEqual(await rows(data,'Pomodoro'),[focus]);assert.deepEqual(await rows(data,'Schedule'),[schedule]);
+    assert.equal(storage.getItem('FocusTodo.forestState'),rewardState);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Subtask'),await rows(data,'Subtask'));
+});
+
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
     const h=await openProtected();t.after(h.dispose);const {app,data}=h;
     const ids=[];

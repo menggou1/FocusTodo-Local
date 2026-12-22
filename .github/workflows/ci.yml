@@ -273,6 +273,7 @@ jobs:
           node tests/standalone/emergency-startup-browser.cjs
           node tests/standalone/schedule-trash-browser.cjs
           node tests/standalone/focus-trash-browser.cjs
+          node tests/standalone/subtask-trash-browser.cjs
         env:
           FOCUS_TEST_BUNDLED_BROWSER: '1'
           FOCUS_STANDALONE_ENGINES: chromium
@@ -296,6 +297,7 @@ jobs:
           for engine in firefox webkit; do
             FOCUS_RESOURCE_PRODUCTION=1 FOCUS_RESOURCE_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/resource-$engine" node tests/standalone/resource-migration-browser.cjs
             FOCUS_FOCUS_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/focus-trash-$engine" node tests/standalone/focus-trash-browser.cjs
+            FOCUS_SUBTASK_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/subtask-trash-$engine" node tests/standalone/subtask-trash-browser.cjs
           done
         env:
           HOME: /root

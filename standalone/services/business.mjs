@@ -7,6 +7,7 @@ import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
 import {isRecycledSchedule,isScheduleFence,scheduleRestoreAvailable,schedulePurgeAvailable} from '../domain/schedule-trash.mjs';
 import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason} from '../domain/focus-trash.mjs';
+import {isRecycledSubtask,isSubtaskFence,subtaskTrashAvailability} from '../domain/subtask-trash.mjs';
 
 const tables = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro', 'TimerSession'];
 const names = ['projects', 'tasks', 'subtasks', 'schedules', 'records', 'sessions'];
@@ -213,7 +214,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
-        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords'].includes(request.type)?data.writePermanentTrash:data.write;
+        const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords',
+            'purgeSubtasks'].includes(request.type)?data.writePermanentTrash:data.write;
         const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
@@ -270,7 +272,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             };
             const assertOutsideTrash = row => invariant(
                 !values.tasks.some(task => task.id === row.taskId && Object.hasOwn(task, 'trash')) &&
-                !values.subtasks.some(child => child.id === row.subtaskId && Object.hasOwn(child, 'trashGroup')),
+                !values.subtasks.some(child => child.id === row.subtaskId && (Object.hasOwn(child, 'trashGroup')||isSubtaskFence(child))),
                 'Cannot attach history to a task in Trash', 'trash-unavailable');
             const title = row => invariant(typeof row.name === 'string' && row.name.trim() && row.name.length <= 1000, 'Name must contain 1–1000 characters');
             const apply = request => { input = request; switch (input.type) {
@@ -438,17 +440,49 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             }
             case 'uncompleteTask': { const row = find('tasks', input.id); check(row); return update('Task', row, { isFinished: false, finishedDate: 0 }); }
             case 'addSubtask': {
+                invariant(!Object.hasOwn(input.values||{},'subtaskTrash'),'Reserved subtask trash marker');
                 const row = { ...subtaskDefaults(), ...input.values }; title(row); find('tasks', row.taskId);
                 tx.objectStore('Subtask').add(row); return row;
             }
             case 'updateSubtask': case 'toggleSubtask': case 'removeSubtask': {
                 const row = find('subtasks', input.id); check(row);
+                invariant(!Object.hasOwn(row,'subtaskTrash')&&!Object.hasOwn(input.changes||{},'subtaskTrash'),'Reserved subtask trash marker');
                 const changes = input.type === 'toggleSubtask' ? { isFinished: !row.isFinished, finishedDate: row.isFinished ? 0 : now() }
-                    : input.type === 'removeSubtask' ? { state: -1 } : input.changes || {};
+                    : input.type === 'removeSubtask' ? { state: -1, subtaskTrash:{version:1,deletedAt:now(),previousState:row.state} } : input.changes || {};
+                if(input.type==='removeSubtask')invariant(isRecycledSubtask({...row,...changes}),'Invalid subtask trash marker');
                 if ('name' in changes) title(changes);
                 if(Object.hasOwn(changes,'taskId'))find('tasks',changes.taskId);
                 if (input.type === 'removeSubtask' || changes.isFinished === true) detach(session => session.subtaskId === row.id);
                 return update('Subtask', row, changes);
+            }
+            case 'restoreSubtasks': case 'purgeSubtasks': {
+                const purge=input.type==='purgeSubtasks',selection=input.rows;
+                invariant(Array.isArray(selection)&&selection.length>0&&selection.length<=2000&&new Set(selection.map(row=>row.id)).size===selection.length,'Invalid subtask selection','conflict');
+                const byId=new Map(values.subtasks.map(row=>[row.id,row]));
+                const {canRestore,canPurge}=subtaskTrashAvailability(values);
+                const rows=selection.map(expected=>{
+                    const row=byId.get(expected.id);
+                    invariant(isRecycledSubtask(row)&&sameValue(row,expected),'Subtask trash changed','conflict');
+                    invariant(purge?canPurge(row):canRestore(row),'Subtask trash operation unavailable','trash-unavailable');
+                    return row;
+                });
+                if(purge){
+                    const rewards=pendingPurgeReward(readPurgeLedger,new Set(rows.map(row=>row.id)),new Set());
+                    invariant(rewards&&rewards.count===0,'Subtask reward state could not be verified','trash-unavailable');
+                    return rows.map(row=>{
+                        const fence={id:row.id,taskId:row.taskId,state:-1,subtaskTrash:{version:2,permanent:true}};
+                        invariant(isSubtaskFence(fence),'Invalid subtask fence');
+                        return put('Subtask',fence);
+                    });
+                }
+                for(const id of new Set(rows.map(row=>row.taskId))){
+                    const task=values.tasks.find(row=>row.id===id);
+                    if(!task.hasSubtask)update('Task',task,{hasSubtask:true});
+                }
+                return rows.map(row=>{
+                    const {subtaskTrash,...restored}=row;
+                    return put('Subtask',{...restored,state:subtaskTrash.previousState});
+                });
             }
             case 'addSchedule': {
                 invariant(!Object.hasOwn(input.values||{},'scheduleTrash'),'Reserved schedule trash marker');

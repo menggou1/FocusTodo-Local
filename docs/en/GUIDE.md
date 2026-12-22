@@ -100,6 +100,8 @@ An emergency list batch can include one eligible custom list, its parent folder,
 
 Newly deleted ordinary schedules appear under Deleted schedules in Trash. Select one or several to restore their original times and links. Restore unavailable linked objects first. Permanent deletion requires confirmation and retains an ID fence. Schedules do not expire automatically.
 
+Independently deleted subtasks appear under Deleted subtasks in Trash. Restore the original parent task first if it is unavailable. Focus records and schedules keep their original links. Permanent deletion requires explicit confirmation and is gated by linked records, active timing, and pending sunlight.
+
 ### Check local images
 
 Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.

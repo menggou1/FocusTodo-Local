@@ -1,6 +1,7 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
 import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
 import {isRecycledFocus} from '../domain/focus-trash.mjs';
+import {isRecycledSubtask} from '../domain/subtask-trash.mjs';
 import { parsePresets, presetKey } from './preset-model.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { sameLegacyValue } from './legacy-json-keys.mjs';
@@ -77,7 +78,7 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         (has(meta, 'scope') && !['full', 'without-wallpapers'].includes(meta.scope))) fail('format');
 
     if((Array.isArray(indexedDB.Task)&&indexedDB.Task.some(row=>row?.trash?.version===2))||
-        (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2))||
+        (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2||row?.subtaskTrash?.version===2))||
         (Array.isArray(indexedDB.Pomodoro)&&indexedDB.Pomodoro.some(row=>row?.focusTrash?.version===2)))
         throw new Error(translate('永久删除标记需要完整 V3 备份。','Permanent deletion markers require a complete V3 backup.'));
     const knownTables = Object.keys(indexedDB).filter(key => tables.includes(key));
@@ -266,6 +267,11 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         }
         if (typeof row.taskId !== 'string') return false;
         defaults(row, { name: '', state: 0, order: 0, estimatedPomoNum: 0 });
+        if(Object.hasOwn(row,'subtaskTrash')&&!isRecycledSubtask(row)){
+            delete row.subtaskTrash;
+            repairs.removedInvalid++;
+            detail('invalidField',at(row,'subtaskTrash'));
+        }
         return true;
     });
     const subtasks = new Map(data.indexedDB.Subtask.map(row => [row.id, row]));
