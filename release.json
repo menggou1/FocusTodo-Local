@@ -1,10 +1,31 @@
 {
   "officialVersion": "7.1.1",
-  "localVersion": "2.2.1",
+  "localVersion": "3.0.0",
   "author": "Lexible",
-  "date": "2026-11-28",
+  "date": "2026-12-22",
   "repositoryRemote": "Focustodo-local",
   "updates": [
+    {
+      "version": "3.0.0",
+      "date": "2026-12-22",
+      "title": "数据安全、任务管理与性能改进",
+      "titleEn": "Data safety, task management and performance improvements",
+      "items": [
+        "新增任务回收站及经核验的单项和批量永久删除。",
+        "扩展 V3 分块备份、恢复检查和只读启动后的应急数据救援。",
+        "新增图片完整性检查、隔离资源准备及存储空间预检。",
+        "完善设置预设、报表原始专注记录导出与历史记录加载性能。",
+        "增加存储版本保护和并发启动校验，并修复任务与报表交互问题。"
+      ],
+      "itemsEn": [
+        "Add task trash and verified individual and batch permanent deletion.",
+        "Extend chunked V3 backups, restore inspection and emergency data rescue after read-only startup.",
+        "Add image integrity checks, isolated resource preparation and storage capacity checks.",
+        "Improve settings presets, raw focus-record export and history loading performance.",
+        "Add storage version protection and concurrent startup verification, and repair task and report interactions."
+      ],
+      "report": "docs/releases/UPDATE-3.0.0.md"
+    },
     {
       "version": "2.2.1",
       "date": "2026-11-28",
