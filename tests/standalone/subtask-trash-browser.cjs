@@ -1,4 +1,4 @@
-const {assert,fs,path,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {assert,fs,path,evidence,launch,contextFor,readV3Download,waitForestReady}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const clock=Date.parse('2026-12-22T08:00:00+08:00');
 
@@ -24,8 +24,49 @@ async function open(browser,origin){
     const {page}=await contextFor(browser,origin,{locale:'en'});
     await page.clock.setFixedTime(clock);
     await page.goto(origin);await page.getByTestId('app-shell').waitFor();
-    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')||'{}').version===2);
+    await waitForestReady(page);
     return page;
+}
+
+async function scheduledTask(browser,origin){
+    const page=await open(browser,origin);
+    const task={id:'scheduled-task',objType:'TASK',name:'Planned parent',state:0,isFinished:false,hasSubtask:true,projectId:'id-task-tasks',
+        deadline:clock+3600000,creationDate:clock,order:0,sync:0};
+    const child={id:'scheduled-child',objType:'SUBTASK',name:'Planned child',state:0,isFinished:false,taskId:task.id,order:10000,
+        creationDate:clock,sync:0};
+    const schedule={id:'planned-child-schedule',objType:'SCHEDULE',state:0,taskId:task.id,subtaskId:child.id,projectId:task.projectId,
+        endDate:clock+3600000,interval:900,isAllDay:false,sync:0};
+    await data(page,{Task:[task],Subtask:[child],Schedule:[schedule]});
+    await page.reload();await page.getByTestId('app-shell').waitFor();
+    const ledger=await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState'));
+    await page.getByRole('button',{name:'Tasks',exact:true}).click();
+    const title=page.getByRole('button',{name:task.name,exact:true});
+    await title.click();await page.locator('.legacy-detail-bottom').getByRole('button',{name:'Delete',exact:true}).click();
+    const dialog=page.locator('dialog.legacy-task-delete[open]');
+    await dialog.getByRole('button',{name:'Move to Trash',exact:true}).click();await dialog.waitFor({state:'detached'});
+    const removed=await data(page),tomb=removed.Task.find(row=>row.id===task.id);
+    assert.equal(tomb.trash.version,3);assert.deepEqual(tomb.trash.children,[child.id]);
+    assert.deepEqual(removed.Subtask,[{...child,state:-1,trashGroup:tomb.trash.id}]);
+    assert.deepEqual(removed.Schedule,[schedule]);
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+    await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
+    const exportDialog=page.getByRole('dialog',{name:'Download full V3 backup'});
+    const [file]=await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Download backup'}).click()]);
+    const archive=await readV3Download(file);
+    assert.deepEqual(archive.indexedDB.Task.find(row=>row.id===task.id),tomb);
+    assert.deepEqual(archive.indexedDB.Subtask,removed.Subtask);assert.deepEqual(archive.indexedDB.Schedule,[schedule]);
+    await exportDialog.getByRole('button',{name:'Close',exact:true}).click();await exportDialog.waitFor({state:'detached'});
+    await page.getByTestId('close-page').click();
+    await page.getByRole('button',{name:'Trash',exact:true}).click();
+    const trashRow=page.getByTestId('task-row').filter({has:title});
+    await trashRow.click({button:'right'});
+    const menu=page.getByRole('menu');await menu.getByRole('menuitem',{name:'Restore task',exact:true}).waitFor();
+    await page.screenshot({path:path.join(evidence,'scheduled-task-trash-restore.png')});
+    await menu.getByRole('menuitem',{name:'Restore task',exact:true}).click();await trashRow.waitFor({state:'detached'});
+    const restored=await data(page);
+    assert.deepEqual(restored.Task.find(row=>row.id===task.id),task);
+    assert.deepEqual(restored.Subtask,[child]);assert.deepEqual(restored.Schedule,[schedule]);
+    assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
 }
 
 async function main(){
@@ -95,7 +136,8 @@ async function main(){
         const [safety]=await Promise.all([target.waitForEvent('download'),restore.getByRole('button',{name:'Replace data and restore V3'}).click()]);
         await readV3Download(safety);await target.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
         await target.reload();await target.getByTestId('app-shell').waitFor();assert.deepEqual(await data(target),current);
-        console.log('PASS actual subtask delete, linked history and schedules preserved, batch restore, parent flags, purge cancel/confirm, ID fence, untouched rewards, and V3 restore/reload.');
+        await scheduledTask(browser,origin);
+        console.log('PASS actual subtask delete and scheduled task recycling, original links, batch restore, parent flags, purge cancel/confirm, ID fence, untouched rewards, V3 and reload.');
     }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

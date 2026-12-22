@@ -76,6 +76,17 @@ async function waitLogicalSetting(page,key,expected){
     throw Error('Timed out waiting for persisted setting '+key);
 }
 
+async function waitForestReady(page,prefix=''){
+    // Startup posts the daily reward before completing its first achievement
+    // reconciliation. Snapshot the finished ledger so both writes are known.
+    await page.waitForFunction(key=>{
+        const ledger=JSON.parse(localStorage.getItem(key)||'{}');
+        const date=new Date();
+        const day=[date.getFullYear(),date.getMonth()+1,date.getDate()].map(value=>String(value).padStart(2,'0')).join('-');
+        return ledger.version===2&&ledger.calendar?.[day]==='real'&&Object.hasOwn(ledger,'achievements');
+    },prefix+'FocusTodo.forestState');
+}
+
 async function seedSettingsFixture(page,prefix,fields){
     const {encodeImageSettings,imageSettingKeys}=await import('../../standalone/services/image-resources.mjs');
     const current=await logicalSettings(page),values={},ordinary={};
@@ -236,4 +247,4 @@ async function readV3Download(file) {
     return readV3Archive(fs.readFileSync(await file.path()));
 }
 
-module.exports = { logicalSettings, waitLogicalSetting, seedSettingsFixture, readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+module.exports = { logicalSettings, waitLogicalSetting, waitForestReady, seedSettingsFixture, readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

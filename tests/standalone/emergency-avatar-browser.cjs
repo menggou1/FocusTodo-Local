@@ -1,11 +1,11 @@
-const {assert,fs,path,evidence,launch,contextFor,seedSettingsFixture,logicalSettings,readV3Download}=require('./helpers.cjs');
+const {assert,fs,path,evidence,launch,contextFor,seedSettingsFixture,logicalSettings,readV3Download,waitForestReady}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const dbName='PomodoroDB6';
 async function open(browser,origin){
     const {page}=await contextFor(browser,origin,{locale:'en'});
     await page.goto(origin);
     await page.getByTestId('app-shell').waitFor();
-    await page.waitForFunction(()=>!!localStorage.getItem('FocusTodo.forestState'));
+    await waitForestReady(page);
     return page;
 }
 async function avatar(page){

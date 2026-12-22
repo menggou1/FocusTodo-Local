@@ -1,4 +1,4 @@
-const {assert,fs,path,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {assert,fs,path,evidence,launch,contextFor,readV3Download,waitForestReady}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const clock=Date.parse('2026-12-22T08:00:00+08:00');
 const sample=['a-history','b-history','c-normal'].map((id,i)=>({id,objType:'POMODORO',state:0,taskId:'',subtaskId:'',
@@ -19,7 +19,7 @@ async function open(browser,origin){
     const {page}=await contextFor(browser,origin,{locale:'en'});
     await page.clock.setFixedTime(clock);
     await page.goto(origin);await page.getByTestId('app-shell').waitFor();
-    await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')||'{}').version===2);
+    await waitForestReady(page);
     return page;
 }
 

@@ -1,4 +1,4 @@
-const {assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {assert,fs,path,root,evidence,launch,contextFor,readV3Download,waitForestReady}=require('./helpers.cjs');
 const {createApplication}=require('./core-helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
@@ -23,7 +23,7 @@ async function snapshot(p){
         };
     }),name);
 }
-async function ready(p,url){await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(()=>Object.keys(localStorage).some(k=>k.endsWith('FocusTodo.forestState')))}
+async function ready(p,url){await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await waitForestReady(p,standalone?'FocusTodoStandalone.data.':'')}
 async function audit(context,fault=false){
     await context.addInitScript(fault=>{
         window.originalGetAll=IDBObjectStore.prototype.getAll;

@@ -246,9 +246,10 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 return next;
             };
             const trashTask = task => {
-                const children = trashMembers(task, values);
-                invariant(children, 'Task has history or unsupported relationships', 'trash-unavailable');
-                const marker = { version: 1, id: randomUUID(), deletedAt: now(), children: children.map(child => child.id) };
+                const group = trashMembers(task, values);
+                invariant(group, 'Task has history or unsupported relationships', 'trash-unavailable');
+                const {children,version}=group;
+                const marker = { version, id: randomUUID(), deletedAt: now(), children: children.map(child => child.id) };
                 invariant(validTrashMarker(marker), 'Invalid deletion marker');
                 for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
                 return update('Task', task, { state: -1, trash: marker });

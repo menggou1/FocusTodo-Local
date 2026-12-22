@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-22 · 仅关联有效日程的普通未完成任务进入 v3 删除组，恢复任务和组内子任务，关联日程不动。Windows Chromium、Firefox、WebKit 通过任务详情移入、V3 导出、右键恢复，核对任务、子任务、日程及阳光账本。单测验证事务失败、错误关联拒绝、V3 恢复及永久删除门禁。 Tasks linked only to consistent schedules can be restored without changing the schedules.
+
 - 2026-12-22 · 独立子任务删除新增可恢复标记，已有专注记录和日程保留原关系。恢复校验父任务及链接并修正 `hasSubtask`，支持选中批量；没有关联、未完成且账本无待领的子任务可明确确认后永久删除，以最小终态防止旧编辑重新引用。Windows Chromium、Firefox、WebKit 跑通原界面删除、批量恢复、父项标记、永久删除取消与确认、V3 独立恢复后刷新；服务测试覆盖原父任务缺失、关联阻挡、账本变化、提交失败和旧写入保护。 Independently deleted subtasks can return to their original parents with linked history intact. Strictly eligible subtasks can be permanently removed with an ID fence.
 
 - 2026-12-22 · V3 压缩及非压缩编码直接按字节复制 `atob` 解码结果，避免为每个字节建立迭代中间值。Windows Chromium 159.0.4402.72 在同一真实浏览器 Worker 上使用 16,683,180 字节图片资源，压缩和非压缩各交替跑前后各三次。非压缩编码中位数 1653 → 658 ms，最大渲染进程峰值工作集中位数 455.3 → 350.9 MiB；gzip 为 1899 → 536 ms、436.8 → 354.1 MiB。两模式各自前后文件 SHA-256 一致，解码原图一致。峰值取自 Windows 进程，测量范围是固定图片样本和编解码 Worker。正式 Chromium 近 32 MiB 条目与图片混合档的下载、取消、失败重试和恢复刷新也通过。 The image-heavy V3 codec benchmark measured a lower native renderer peak for both modes while reproducing identical backups.

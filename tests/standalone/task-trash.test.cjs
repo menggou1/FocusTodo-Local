@@ -48,7 +48,7 @@ test('refuses associations, older tombstones, and non-list destinations without 
     const child=await app.business.command({type:'addSubtask',values:{taskId:linked.id,name:'History child'}});
     await app.business.command({type:'addRecord',values:{taskId:linked.id,subtaskId:child.id,interval:60,pomodoroInterval:60}});
     const scheduled=await add(app,{name:'Has schedule'});
-    await app.business.command({type:'addSchedule',values:{taskId:scheduled.id,endDate:1794096300000,interval:300}});
+    await app.business.command({type:'addSchedule',values:{taskId:scheduled.id,subtaskId:'missing-or-conflicting-child',endDate:1794096300000,interval:300}});
     const timing=await add(app,{name:'Has a timer'});
     await app.startForTask(timing.id);
     await app.forest.rewards();
@@ -136,9 +136,10 @@ test('a reviewed deletion binds both paths and the exact task, list and child re
     await two.app.business.command({type:'updateSubtask',id:child.id,changes:{name:'Changed elsewhere'}});
     await assert.rejects(review.confirm(),{code:'conflict'});
     const beforeLink=await app.business.prepareTaskDeletion(task.id);
-    await two.app.business.command({type:'addSchedule',values:{taskId:task.id,endDate:1794096300000,interval:300}});
+    const schedule=await two.app.business.command({type:'addSchedule',values:{taskId:task.id,endDate:1794096300000,interval:300}});
     await assert.rejects(beforeLink.confirm(),{code:'conflict'});
     assert.equal((await rows(one.data,'Task')).find(row=>row.id===task.id).state,0);
+    await two.app.business.command({type:'updateSchedule',id:schedule.id,changes:{subtaskId:'missing-or-conflicting-child'}});
     const legacy=await app.business.prepareTaskDeletion(task.id);
     assert.equal(legacy.trashing,false);
     await legacy.confirm();
@@ -617,6 +618,42 @@ test('independent subtask restore retains active linked records and safe erasure
     assert.equal(storage.getItem('FocusTodo.forestState'),rewardState);
     await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
     assert.deepEqual(await rows(target.data,'Subtask'),await rows(data,'Subtask'));
+});
+
+test('tasks with consistent schedule links enter a v3 trash group while schedules and rewards stay intact',async t=>{
+    let failCommit=false;
+    const h=await openProtected({application:{fault(phase,{transaction}={}){if(failCommit&&phase==='business-commit')transaction.abort()}}});
+    const target=await openProtected();t.after(h.dispose);t.after(target.dispose);
+    const {app,data,storage}=h,parent=await add(app),child=await app.business.command({type:'addSubtask',values:{name:'Planned child',taskId:parent.id}});
+    const schedules=[];
+    for(const subtaskId of ['',child.id])schedules.push(await app.business.command({type:'addSchedule',values:{taskId:parent.id,subtaskId,
+        projectId:listId,endDate:h.clock.value+3600000,interval:900}}));
+    schedules.sort((a,b)=>a.id.localeCompare(b.id));
+    const wallet=storage.getItem('FocusTodo.forestState'),prepared=await app.business.prepareTaskDeletion(parent.id);
+    assert.equal(prepared.trashing,true);
+    const before=await data.snapshotForInspection();
+    failCommit=true;await assert.rejects(prepared.confirm());failCommit=false;
+    assert.deepEqual(await data.snapshotForInspection(),before);
+    const tomb=await prepared.confirm();
+    assert.equal(tomb.trash.version,3);assert.deepEqual(tomb.trash.children,[child.id]);
+    assert.deepEqual(await rows(data,'Schedule'),schedules);
+    const review=await app.business.preparePermanentDeletion(parent.id);
+    assert.equal(review.reason,'relations');assert.equal(review.schedules,2);assert.equal(review.confirm,undefined);
+    const invalid=await data.snapshotForInspection();
+    invalid.indexedDB.Task.find(row=>row.id===parent.id).trash.version=1;
+    assert.throws(()=>data.validate(invalid),/回收组/);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Schedule'),schedules);
+    assert.deepEqual((await rows(target.data,'Task')).find(row=>row.id===parent.id),tomb);
+    await seed(data,'Schedule',[{...schedules[0],subtaskId:'different-child'}]);
+    await assert.rejects(restore(app,tomb),{code:'trash-unavailable'});
+    await seed(data,'Schedule',[schedules[0]]);
+    await restore(app,tomb);
+    assert.deepEqual(await rows(data,'Schedule'),schedules);
+    assert.deepEqual((await rows(data,'Task')).find(row=>row.id===parent.id),parent);
+    assert.deepEqual((await rows(data,'Subtask')).find(row=>row.id===child.id),child);
+    assert.equal(storage.getItem('FocusTodo.forestState'),wallet);
+    await assert.rejects(restore(app,tomb),{code:'conflict'});
 });
 
 test('permanent batch rejects combined child overflow without making otherwise valid groups ineligible individually',async t=>{
