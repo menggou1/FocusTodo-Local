@@ -121,10 +121,14 @@ async function main() {
                         await page.evaluate(() => coreServices.timer.command({ type: 'start', sessionId: 'broadcast' }));
                         await peer.waitForFunction(() => coreServices.timer.getSnapshot()?.sessionId === 'broadcast');
                         await page.evaluate(() => coreServices.dispose());
-                        await page.evaluate(() => new Promise((resolve, reject) => {
-                            const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 4);
-                            request.onsuccess = () => { request.result.close(); resolve(); }; request.onerror = () => reject(request.error);
+                        const upgrade = await page.evaluate(() => new Promise((resolve, reject) => {
+                            const request = indexedDB.open('FocusTodoStandalone.PomodoroDB6', 5);
+                            let transition;
+                            request.onupgradeneeded = event => { transition = [event.oldVersion, event.newVersion]; };
+                            request.onsuccess = () => { request.result.close(); resolve(transition); };
+                            request.onerror = () => reject(request.error);
                         }));
+                        assert.deepEqual(upgrade, [4, 5]);
                         await peer.waitForFunction(() => serviceEvents.some(event => event.type === 'versionchange'));
                         assert.equal(await peer.evaluate(async () => {
                             try { await coreServices.timer.command({ type: 'pause' }); return false; }
