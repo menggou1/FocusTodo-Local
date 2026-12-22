@@ -4,9 +4,19 @@ async function installV3ExportProbe(page) {
         const post = Worker.prototype.postMessage, terminate = Worker.prototype.terminate;
         const jobs = new WeakMap();
         const probe = window.v3ExportProbe = { hold: false, fail: false, held: [], jobs: [] };
+        const getAll = IDBObjectStore.prototype.getAll;
+        let taskReads = null;
+        document.addEventListener('pointerdown', event => {
+            if (event.target.closest('.v3-backup-dialog button:not([type])')) taskReads = 0;
+        }, true);
+        IDBObjectStore.prototype.getAll = function (...args) {
+            if (this.name === 'Task' && taskReads !== null) taskReads++;
+            return getAll.apply(this, args);
+        };
         Worker.prototype.postMessage = function (message, ...args) {
             if (message?.type === 'export') {
-                const job = { phases: [], terminated: false };
+                const job = { phases: [], terminated: false, taskReads };
+                taskReads = null;
                 jobs.set(this, job);
                 probe.jobs.push(job);
                 if (probe.fail) { probe.fail = false; throw new Error('Synthetic export worker startup failure'); }

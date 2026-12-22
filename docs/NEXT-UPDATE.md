@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · 浏览器性能采样定位到点击下载时同时触发的全库工作区刷新。按下指针继续唤醒音频，窗口焦点、可见性、存储事件和业务通知继续同步数据。Windows Chromium 近上限档两种压缩模式分别交替前后各三轮，源数据和同格式文件逐字节一致。点击至快照提交给 Worker 的中位数非压缩 680 → 198 ms、gzip 646 → 187 ms，任务表读取中位数各由 3 次降为 1 次。进程峰值在两种模式下方向不同，低内存目标继续跟踪。 Pointer gestures now unlock audio without rereading the workspace database. The backup snapshot keeps its consistency guarantees.
+
 - 2026-12-23 · 独立应急清单支持最多 50 个由本批任务引用的活动标签。新批次携带原标签 ID 和完整定义，保留文件夹、子任务、日程与专注关联。旧应急批次继续按原契约读取。目标只复用完全匹配的标签，检测悬空引用及中途写入错误时整批拒绝或回滚。实际启动失败入口验证只读下载、恢复、刷新和完整 V3 再恢复，阳光账本保持一致。 Tagged emergency lists preserve referenced tag IDs and definitions through startup rescue and a full V3 round trip.
 
 - 2026-12-23 · 在 Chromium 的 1.9.4 同源升级验收基础上，以相同不可变归档和合成样本补充 Windows Firefox、WebKit 实际启动、V3 下载和确认恢复。核对历史任务 ID、设置、阳光账本及刷新后状态。 Firefox and WebKit also passed the actual 1.9.4 to schema 4 path and V3 restore on Windows.

@@ -351,7 +351,7 @@ export interface CoreCapabilities {
     image?(blob: Blob, options?: {thumbnailFromCompressed?: boolean}): Promise<{dataUrl: string; thumbnail: string}>; notification?: typeof Notification; notificationIcon?: string;
     visible?(): boolean; focus?(): void;
     setTimeout?(callback: () => void, delay: number): unknown; clearTimeout?(handle: unknown): void;
-    observe?(handlers: {refresh(): void; suspend(): void; resume(): void; visibility(): void}): () => void;
+    observe?(handlers: {refresh(): void; suspend(): void; resume(): void; visibility(): void; interaction(): void}): () => void;
     backupCrypto?: Crypto; keyRange?: typeof IDBKeyRange;
     compression?: { CompressionStream?: typeof CompressionStream; DecompressionStream?: typeof DecompressionStream };
     locks?: LockManager | null; channel?: BroadcastChannel | null;

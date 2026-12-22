@@ -165,7 +165,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     forest = createForestService({ data, storage, now });
     const refreshObserved = () => { forest.notifyChanged(); refresh().catch(report); if (!channel) void refreshConfirmedSave(); };
     const unobserve = observe({ refresh: refreshObserved, suspend: () => audio?.suspend(),
-        resume: () => { audio?.resume(); refreshObserved(); }, visibility: () => { audio?.update(); if (visible()) refreshObserved(); } });
+        resume: () => { audio?.resume(); refreshObserved(); }, visibility: () => { audio?.update(); if (visible()) refreshObserved(); },
+        interaction: () => audio?.update() });
     const dispose = () => {
         disposed = true; ready = false; cancel(poll); unobserve(); unsubscribeTimer();
         confirmedSave.dispose(); wallpaper.dispose(); network.dispose(); reminders.dispose(); notifications.dispose(); audio?.dispose();

@@ -139,6 +139,7 @@ async function v3ExportAcceptance(browser,origin,url,{clock,profile,read}) {
             if(!zh)assert(bytes.length>=9*1024*1024&&bytes.length<11*1024*1024);
             const job=await page.evaluate(()=>window.v3ExportProbe.jobs.at(-1));
             assert.deepEqual(job.phases,['encoding','validating','checksumming']);
+            assert.equal(job.taskReads,1,'The download gesture must only read the Task store for the backup snapshot');
             assert(job.terminated);
             await status.getByText(t(/Download started. Confirm the file was saved/,/已发起下载，请在浏览器中确认文件已保存/)).waitFor();
             await dialog.screenshot({path:path.join(evidence,'ordinary-export-started-'+width+'.png'),animations:'disabled'});

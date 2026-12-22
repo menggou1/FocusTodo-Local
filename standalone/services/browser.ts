@@ -96,7 +96,8 @@ export function createBrowserServices(scope: PersistenceScope, startupSignal?: A
                 [window, 'storage', handlers.refresh], [window, 'focus', handlers.refresh],
                 [document, 'visibilitychange', handlers.visibility],
                 [window, 'pagehide', handlers.suspend], [window, 'pageshow', handlers.resume],
-                [document, 'pointerdown', handlers.visibility],
+                // A gesture can unlock audio, but does not invalidate business data.
+                [document, 'pointerdown', handlers.interaction],
             ];
             for (const [target, name, callback] of entries) target.addEventListener(name, callback);
             return () => { for (const [target, name, callback] of entries) target.removeEventListener(name, callback); };
