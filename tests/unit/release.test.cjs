@@ -11,7 +11,9 @@ test('release source, application, package, lock and build metadata agree', () =
  assert.equal(lock.version, version); assert.equal(lock.packages[''].version, version); assert.deepEqual(lock.packages[''].devDependencies, pkg.devDependencies);
  assert.deepEqual(app, {localVersion:version, officialVersion:config.officialVersion, development:false});
  assert.equal(info.localVersion,version); assert.equal(info.kind,'standalone-app'); assert.equal(info.persistence,'legacy-compatible-v3');
- assert.equal(info.schemaVersion,3); assert.equal(info.backupExportVersion,2);
+ assert.equal(info.schemaVersion,4);
+ assert.equal(info.backupSchemaVersion,3);
+ assert.equal(info.backupExportVersion,2);
  assert.equal(config.updates[0].version,version); assert.equal(config.updates[0].date,config.date);
 });
 test('production entry loads React resources with no legacy scripts or preview label', () => {
