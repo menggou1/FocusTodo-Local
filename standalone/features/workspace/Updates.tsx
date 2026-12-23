@@ -29,7 +29,11 @@ export function Updates({openTask}:{openTask(id:string):void}) {
     return()=>{document.removeEventListener('click',outside,true);document.removeEventListener('keydown',key)};
   },[open]);
   const current=entries.find(item=>item.version===entry);
-  return <><button ref={trigger} data-view="notifications" aria-label={t('通知与更新','Notifications and updates')} title={t('通知','Notifications')} aria-expanded={open} onClick={()=>setOpen(value=>!value)}><LegacyIcon name={unread?'header-notification-highlight':'header-notification'}/></button>
+  return <><button ref={trigger} data-view="notifications" aria-label={t('通知与更新','Notifications and updates')} title={t('通知','Notifications')} aria-expanded={open}
+    onClick={()=>{
+      if(!open)services.reminders.refresh();
+      setOpen(!open);
+    }}><LegacyIcon name={unread?'header-notification-highlight':'header-notification'}/></button>
     {open&&<section ref={panel} className="legacy-notification-popover" aria-label={t('通知','Notifications')}><header>{t('通知','Notifications')}</header><div className="legacy-notification-scroll">{reminders.due.length>0&&<><h3>{t('任务提醒','Task reminders')}</h3>{reminders.due.map(row=><button className="legacy-notification-entry" aria-label={String(row.name)} key={row.id} onClick={()=>{setOpen(false);openTask(row.id)}}><strong>{row.name}</strong><small>{formatDateTime(Number(row.reminderDate),services.language.locale)}</small></button>)}<button disabled={busy||!reminders.unread.length} onClick={()=>{void run(()=>services.reminders.markRead())}}>{t('标记已读','Mark read')}</button></>}<h3>{t('版本更新','Version updates')}</h3>{entries.map((item,i)=><button className="legacy-notification-entry" data-version={string(item.version)} data-unread={i===0&&services.release.hasUnread()||undefined} key={string(item.version)} onClick={()=>{setOpen(false);setEntry(string(item.version))}}><strong>{string(item.title)}</strong><small>{string(item.date)} · {string(item.version)}</small><span>{t('点击查看详情','View details')}</span></button>)}</div></section>}
     {entry&&<Dialog appTile showClose={false} className="legacy-release-dialog" title={t('版本更新','Version update')} close={()=>setEntry(null)}>{dismiss=><article data-testid="release-entry">
       <h3 id="release-entry-title">{string(current?.title)}</h3><p className="legacy-meta">{string(current?.date)} · {entry}</p>

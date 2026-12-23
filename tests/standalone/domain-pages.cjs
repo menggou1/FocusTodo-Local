@@ -2184,8 +2184,35 @@ function snapshot(page){return page.evaluate(async()=>{
    await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal((await logicalSettings(page))['FocusTodoStandalone.data.Theme'],'Ocean');
   });
   await run(browser,engine,'reminder read keys and latest-only update read behavior',async({page})=>{
-   await page.clock.install({time:new Date('2026-11-01T09:59:00+08:00')});await add(page,'Reminder sample');await page.getByRole('button',{name:'Reminder sample',exact:true}).click();const field=page.locator('.workspace-details details').filter({has:page.locator('summary').getByText('Reminder',{exact:true})});await field.locator('summary').click();const picker=page.locator('.workspace-picker-surface:not(.is-closing) .legacy-date-picker.reminder');await picker.getByRole('button',{name:'2026-11-01',exact:true}).click();await picker.getByLabel('Hours',{exact:true}).fill('10');await picker.getByLabel('Minutes',{exact:true}).fill('0');await picker.getByRole('button',{name:'Confirm',exact:true}).click();await detailsSave(page);await page.locator('.legacy-detail-bottom button').first().click();await page.clock.fastForward(60001);
-   await page.locator('[data-view=notifications]').click();const popup=page.locator('.legacy-notification-popover');await popup.getByRole('button',{name:'Reminder sample',exact:true}).waitFor();await popup.getByRole('button',{name:'Mark read',exact:true}).click();await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.taskRemindersRead')||'[]').length===1);
+   const due=new Date('2026-11-01T10:00:00+08:00');
+   await page.clock.install({time:new Date('2026-11-01T09:58:00+08:00')});
+   // Start the reminder service with the simulated timer functions already installed.
+   await page.reload();await ready(page);
+   await add(page,'Reminder sample');
+   await page.getByRole('button',{name:'Reminder sample',exact:true}).click();
+   const field=page.locator('.workspace-details details').filter({has:page.locator('summary').getByText('Reminder',{exact:true})});
+   await field.locator('summary').click();
+   const picker=page.locator('.workspace-picker-surface:not(.is-closing) .legacy-date-picker.reminder');
+   await picker.getByRole('button',{name:'2026-11-01',exact:true}).click();
+   await picker.getByLabel('Hours',{exact:true}).fill('10');
+   await picker.getByLabel('Minutes',{exact:true}).fill('0');
+   await picker.getByRole('button',{name:'Confirm',exact:true}).click();
+   await detailsSave(page);
+   await page.locator('.legacy-detail-bottom button').first().click();
+   const task=(await store(page,'Task')).find(row=>row.name==='Reminder sample');
+   assert.equal(task?.reminderDate,due.valueOf());
+   await page.locator('[data-view=notifications]').click();
+   const popup=page.locator('.legacy-notification-popover'),reminder=popup.getByRole('button',{name:'Reminder sample',exact:true});
+   await popup.waitFor();
+   assert.equal(await reminder.count(),0,'Pending reminder must not be displayed early');
+   const remaining=due.valueOf()-await page.evaluate(()=>Date.now());
+   assert(remaining>0);
+   await page.clock.fastForward(remaining+1);
+   await reminder.waitFor();
+   await popup.screenshot({path:path.join(evidence,'d-'+engine+'-reminder-due.png')});
+   await popup.getByRole('button',{name:'Mark read',exact:true}).click();
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.taskRemindersRead')||'[]').length===1);
+   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.taskRemindersRead'))),[JSON.stringify([task.id,due.valueOf()])]);
    await popup.locator('[data-version]').last().click();const dialog=page.locator('.legacy-release-dialog');await dialog.waitFor();assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.FocusTodo.releaseRead')),null);await dialog.getByRole('button',{name:'OK',exact:true}).click();await page.locator('[data-view=notifications]').click();const newest=await popup.locator('[data-version]').first().getAttribute('data-version'),running=(await page.title()).replace('FocusTodo ','');await popup.locator('[data-version]').first().click();await dialog.waitFor();if(newest===running)await page.waitForFunction(version=>localStorage.getItem('FocusTodoStandalone.data.FocusTodo.releaseRead')===version,running);else assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.FocusTodo.releaseRead')),null,'Development candidates preserve the published history read state');
   });
   await run(browser,engine,'review demo imports through the product UI and secondary pages return to the original task',async({page})=>{
