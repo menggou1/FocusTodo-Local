@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · 从通过远程 CI 的 `e9ea31e` 复验 3.0.0。修复回拨日重复时段的日程拖动与卡片重叠；清空回收站在全量检查失败时明确说明全部保留及具体阻挡。恢复 1.9.4 视觉对照的浮层、计时器用户路径。复验过程、命令和数据断言见[第三批综合验收](acceptance/3.0.0-third-batch.md)。 The third acceptance pass verified the calendar fall-back fix, Trash safeguards, historical imports and the restored visual comparison flow. See the [bilingual acceptance record](acceptance/3.0.0-third-batch.md#english).
+
 - 2026-12-23 · WebKit 完整本地回归捕获只读检查用例的一次竞态。浅色已展示时，显式主题值尚未完成写入。只读数据检查与 V1/V2 历史档检查均在主题实际保存和首次森林同步后取基线，继续逐项比对完整资料指纹。 Read-only checks now capture their baseline after the theme setting and initial forest state have been committed.
 
 - 2026-12-23 · 通知面板打开时用已发布的任务快照重算到期提醒，避免依赖无关指针事件触发工作区重读。修复快照优化后暴露的 CI 提醒验收：模拟时钟在应用启动前安装，核对任务实际写入时间、到点前不显示、面板保持打开时自动出现以及精确已读键。 Reminder checks now verify delivery while the notification panel stays open and keeps its exact read key.

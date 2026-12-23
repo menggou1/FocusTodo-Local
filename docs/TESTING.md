@@ -54,6 +54,10 @@ paired 对照默认为归档和隔离 React 各启动随机端口，均使用临
 
 `node tests/standalone/about-settings.cjs` 在 Chromium 中对照不可变的 1.9.4 归档与隔离构建。检查双列几何、原始图标、中英明暗、窄视口、滚动、悬停、键盘焦点和新窗口目标。新窗口响应使用测试夹具，保持浏览器验收离线。
 
+`node tests/standalone/visual-restore.cjs` 比较固定归档与当前构建中的任务详情、各选择器、设置、森林、日程、报表和计时器。通过详情控件打开各浮层，确认双方可见后采样；按 Escape 关闭后才继续。`--diagnostic` 输出全流程截图和差异清单，默认运行仍按原阈值失败。
+
+在 Windows 上设置 `FOCUS_NEAR_WINDOWS_PEAK=1`、`FOCUS_NEAR_COMPRESSION=plain` 或 `gzip`，运行 `node tests/standalone/v3-near-limit-browser.cjs --measure-only`。每轮使用新浏览器，分别保存启动后、合成资料写入后、校验前置状态后和下载触发后的真实进程工作集与峰值。逐行摘要用于验证测量前后资料相同，避免在测量前生成整库 JSON 字符串。对照应按相同设备、同引擎及同样本交替执行，并分别报告快照提交时间、下载触发时间、长任务及工作集。
+
 CI 复用回归核对流向、正式引用身份、原始矩阵和浏览器作业、附件有效期、更新失败、内容与摘要不符、循环指针和回退全测。发布时核对 Tag、main 和同步后 dev 的实际 Actions 作业，以及预检与独立门禁记录的原始附件摘要。
 
 `python tests/release/ci-validation-test.py` 验证同 SHA CI 复用的来源、六项矩阵、附件有效期/摘要/测试时序、更新失败记录、非法跳过和压缩及解包大小上限。`release-gate-test.py` 覆盖版本、轻量及附注 Tag、远端同版本发布分支的精确 SHA、首次创建及显式晋升条件、附件核验和 Pages 来源。发布来源反例使用模拟 Git 返回值。
