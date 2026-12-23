@@ -1106,6 +1106,8 @@ function snapshot(page){return page.evaluate(async()=>{
    });
    await page.reload();await ready(page);await page.locator('[data-view=forest]').click();
    const sun=(p,id)=>p.locator('[data-reward^="0:'+id+':"]');
+   const badge=p=>p.locator('[data-view=forest] .legacy-forest-header-count');
+   await badge(page).filter({hasText:/^9$/}).waitFor();
    await sun(page,'one').click();
    const first=await page.locator('.forest-gain').elementHandle();
    await sun(page,'one').waitFor({state:'detached'});
@@ -1119,9 +1121,11 @@ function snapshot(page){return page.evaluate(async()=>{
    try{
     await peer.clock.setFixedTime(new Date('2026-11-08T12:00:00+08:00'));await peer.goto(url);await ready(peer);await peer.locator('[data-view=forest]').click();
     await Promise.all([sun(page,'shared').waitFor(),sun(peer,'shared').waitFor()]);
+    await Promise.all([page,peer].map(p=>badge(p).filter({hasText:/^3$/}).waitFor()));
     const readLedger=p=>p.evaluate(key=>JSON.parse(localStorage.getItem(key)),ledgerKey),before=await readLedger(page);
     await Promise.all([page,peer].map(p=>sun(p,'shared').evaluate(el=>el.click())));
     await Promise.all([page,peer].map(p=>sun(p,'shared').waitFor({state:'detached'})));
+    await Promise.all([page,peer].map(p=>badge(p).waitFor({state:'detached'})));
     const after=await readLedger(page);assert.deepEqual(await readLedger(peer),after);
     assert.equal(Number(after.fields.Sunlight)-Number(before.fields.Sunlight),3);assert.equal(after.lifetime-before.lifetime,3);
     assert.deepEqual(after.log.filter(r=>r.kind==='collect').map(r=>r.amount),[3,3,3]);
@@ -2284,6 +2288,6 @@ function snapshot(page){return page.evaluate(async()=>{
     if(view==='timer')await page.getByTestId('timer-expanded').getByRole('button',{name:locale==='en'?'Close':'关闭',exact:true}).click();
    }}
   },{locale});
- }finally{await browser.close()}}}finally{await new Promise(r=>server.close(r));fs.writeFileSync(path.join(evidence,'standalone-domain-results.json'),JSON.stringify({method:'Production build, synthetic isolated sources, real UI/IDB/downloads, local HTTP and external network blocked. WebKit is not Safari; system media/manual download confirmation is not certified.',engines,versions,results},null,2)+'\n')}
+ }finally{await browser.close()}}}finally{await new Promise(r=>server.close(r));fs.writeFileSync(path.join(evidence,'standalone-domain-results.json'),JSON.stringify({method:'Standalone isolation build, synthetic fixtures, real UI/IDB/downloads and loopback HTTP. External network blocked. WebKit is not Safari; system media/manual download confirmation is not certified.',engines,versions,results},null,2)+'\n')}
  if(results.some(r=>!r.passed))throw Error('D domain pages acceptance failed');
 })().catch(error=>{console.error(error);process.exitCode=1});

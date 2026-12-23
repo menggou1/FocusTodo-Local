@@ -83,6 +83,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const snapshot = useSyncExternalStore(services.business.subscribe, services.business.getSnapshot);
   const session = useSyncExternalStore(services.timer.subscribe, services.timer.getSnapshot);
   const preferences = useSyncExternalStore(services.settings.subscribe, services.settings.getSnapshot);
+  const forestSnapshot = useSyncExternalStore(services.forest.subscribe, services.forest.getSnapshot);
   const [deletingTask,setDeletingTask]=useState<Entity|null>(null);
   const [restoringTask,setRestoringTask]=useState<Entity|null>(null);
   const [inspectingTrashTask,setInspectingTrashTask]=useState<Entity|null>(null);
@@ -97,7 +98,15 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const restoreFocus=useRef<{id:string;restored:boolean}|null>(null);
   const [timerOpen,setTimerOpen]=useState(false),[forestReward,setForestReward]=useState(0);
   const [overlay,setOverlay]=useState<'settings'|'reports'|'forest'|null>(null),[settingsTab,setSettingsTab]=useState('pomodoro');
-  useEffect(()=>{if(!storageReady)return;let live=true;const update=()=>services.forest.rewards().then(items=>{if(live)setForestReward(items.reduce((sum,item)=>sum+item.powerValue,0))}).catch(report);void update();const timer=setInterval(update,30000);return()=>{live=false;clearInterval(timer)}},[services,snapshot,report,overlay,storageReady]);
+  useEffect(()=>{
+    if(!storageReady)return;
+    // The badge reflects committed rewards. Check-in and achievement processing
+    // reconcile records under the maintenance lock before publishing the ledger.
+    try{
+      const items=services.forest.read().pending;
+      setForestReward(Array.isArray(items)?items.reduce((sum,item)=>sum+number(item.powerValue),0):0);
+    }catch(error){report(error)}
+  },[services,forestSnapshot,report,storageReady]);
   const [quickEstimate,setQuickEstimate]=useState(0),[quickProjectId,setQuickProjectId]=useState(''),[profileMenu,setProfileMenu]=useState(false);
   const [view, setView] = useState<View>({ kind: 'project', id: 'id-deadline-today' });
   const completionScope = view.kind === 'project' ? view.id : view.kind;

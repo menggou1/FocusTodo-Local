@@ -77,10 +77,16 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const presetJournal = createPresetJournal(storage,fault,imageResources.committedValue);
     const journal = themeFactory.create({ get: key => storage.getItem(key), set: (key, value) => storage.setItem(key, value), remove: key => storage.removeItem(key),
         assertWritable() { invariant(!data.maintenance, 'Recover data maintenance before changing themes', 'conflict'); } });
+    const refreshWorkspace = async () => {
+        if (disposed || halted || !ready || data.maintenance) return;
+        await Promise.all([business.refresh(), timer.refresh()]);
+        reminders.refresh();
+    };
     const refresh = async () => {
         if (disposed || halted || !ready || data.maintenance) return;
         await data.refreshImageSettings();
-        settings.refresh(); presets.refresh(); await Promise.all([business.refresh(), timer.refresh()]); reminders.refresh();
+        settings.refresh(); presets.refresh();
+        await refreshWorkspace();
     };
     data = createDataService({ indexedDB, storage, databaseName, allowLegacyData: databaseName === 'PomodoroDB6' && storagePrefix === '', timerCore: core, backupCodec: codec,
         now, randomUUID, appVersion: appVersion || releases.version, storageVersion, startupSignal, encodeBase64, locks, channel,
@@ -109,7 +115,12 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             }
             if (type === 'maintenance' || type === 'versionchange' || type === 'blocked') audio?.suspend();
             if (['versionchange','blocked','invalidated'].includes(type)) { halted = true; cancel(poll); network?.cancel(); }
-            if (ready && !data.maintenance && ['timer-changed','tasks-changed','calendar-changed','settings-changed'].includes(type)) Promise.resolve().then(refresh).catch(report);
+            if (ready && !data.maintenance) {
+                // Business commits do not change the image or preset graph.
+                // Keep the full locked refresh for settings and lifecycle events.
+                if (type==='settings-changed') Promise.resolve().then(refresh).catch(report);
+                else if (['timer-changed','tasks-changed','calendar-changed'].includes(type)) Promise.resolve().then(refreshWorkspace).catch(report);
+            }
             if (type === 'achievements-changed') forest?.notifyChanged();
             if (type === 'backup-save-changed') void refreshConfirmedSave();
             if (type === 'storage-version-published') activate();

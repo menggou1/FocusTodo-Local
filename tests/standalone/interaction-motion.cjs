@@ -134,13 +134,13 @@ const cases = [
         // React's discrete events may flush after the click stack, by its first painted frame.
         assert(sample.immediate || sample.frames.some(frame => frame.ms < 150 && frame.transform !== 'none'));
         const normalExit = sample.frames.find(frame => !frame.normal);
-        assert(normalExit.ms >= 235, JSON.stringify(normalExit));
+        assert(normalExit?.ms >= 235, JSON.stringify(sample));
         assert(sample.frames.some(frame => frame.ms < 240 && frame.normal && Math.abs(frame.normalY - sample.normalTop) < 1));
         assert(sample.frames.some(frame => frame.ms < 250 && frame.repeat && !frame.repeatChecked && frame.transform.startsWith('matrix')));
         assert(sample.frames.some(frame => frame.ms >= 245 && frame.repeat && frame.repeatChecked && frame.opacity === '1'), JSON.stringify(sample));
         const visible = sample.frames.filter(frame => frame.repeat);
         assert(visible.slice(1).every((frame, i) => Math.abs(frame.repeatY - visible[i].repeatY) < 53), JSON.stringify(visible));
-        assert(sample.frames.at(-1).ms >= 485 && !sample.frames.at(-1).repeat);
+        assert(sample.frames.at(-1).ms >= 485 && !sample.frames.at(-1).repeat, JSON.stringify(sample));
         assert(sample.savedAt < sample.frames.at(-1).ms, 'Persistence precedes the end of the repeated-task motion');
         await task(other, 'Motion normal').waitFor();
         await task(other, 'Motion normal').getByRole('checkbox').click();
