@@ -447,6 +447,8 @@ function snapshot(page){return page.evaluate(async()=>{
     await list.waitFor({state:'detached'});
     await page.waitForFunction(()=>document.querySelector('.domain-forest-scene')?.dataset.scene==='snowy-foothills');
 
+    // Scene selection can repaint before the saved preference releases the controls.
+    await stage.and(page.locator('select:not([aria-disabled=true]):enabled')).waitFor();
     await stage.focus();
     await page.keyboard.press('ArrowDown');
     const automatic=list.getByRole('option',{name:zh?'随等级变化':'Follow level',selected:true});
