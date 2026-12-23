@@ -1,5 +1,5 @@
 const {forestUI}=require('./forest-ui.cjs');
-/* Both screenshot/style oracle and behavioral tests use the actual 1.9.3 runtime. */
+/* Compare the fixed 1.9.4 archive with the current isolated build. */
 const {paired,copyFixture,metrics,assert,fs,path,root}=require('./ui-restore-helpers.cjs');
 const {execFileSync}=require('node:child_process');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/ui-restore');
@@ -11,7 +11,7 @@ async function capture(pair,key,oldSelectors={},newSelectors={}){
  const old=await metrics(pair.old,oldSelectors),next=await metrics(pair.new,newSelectors),differences=[];
  for(const name of Object.keys(old)){if(!old[name]||!next[name]){if(old[name]!==next[name])differences.push({name,property:'presence',old:!!old[name],new:!!next[name]});continue}for(const property of ['x','y','width','height'])if(Math.abs(old[name][property]-next[name][property])>1)differences.push({name,property,old:old[name][property],new:next[name][property]});for(const property of ['color','background','fontSize','fontWeight'])if(old[name][property]!==next[name][property])differences.push({name,property,old:old[name][property],new:next[name][property]})}
  await pair.old.screenshot({path:path.join(output,key+'-old.png'),animations:'disabled'});await pair.new.screenshot({path:path.join(output,key+'-new.png'),animations:'disabled'});
- cases.push({key,old,next,differences,passed:!differences.length});fs.writeFileSync(path.join(output,'metrics.json'),JSON.stringify({method:'Audited 1.9.3 actual runtime against independent React production build. Isolated temporary contexts and origins, copied synthetic IDB/backup logical preferences, fixed 2026-11-08 12:00 Asia/Shanghai, DPR1, 100% zoom, external network blocked.',cases},null,2));
+ cases.push({key,old,next,differences,passed:!differences.length});fs.writeFileSync(path.join(output,'metrics.json'),JSON.stringify({baseline:pair.baseline,method:'Fixed 1.9.4 runtime against the isolated React build. Separate temporary browser contexts and origins, copied synthetic IDB/settings, fixed 2026-11-08 12:00 Asia/Shanghai, DPR1, 100% zoom, external network blocked.',cases},null,2));
  console.log(key+': '+differences.length+' style/geometry differences');
 }
 (async()=>{fs.mkdirSync(output,{recursive:true});for(const locale of process.env.FOCUS_VISUAL_LOCALES?.split(',')||['zh-CN','en'])for(const dark of process.env.FOCUS_VISUAL_THEMES?.split(',').map(v=>v==='dark')||[false,true]){
@@ -21,7 +21,27 @@ async function capture(pair,key,oldSelectors={},newSelectors={}){
  await capture(pair,prefix+'-tasks',commonOld,commonNew);
  await pair.old.getByText('Audit sample',{exact:true}).first().click();await pair.new.getByRole('button',{name:'Audit sample',exact:true}).click();await capture(pair,prefix+'-detail',commonOld,commonNew);
 
- for(const [name,oldSelector,newSelector]of [['priority','[class*=TitleItem-priority]','.legacy-priority-picker summary'],['pomodoro','[class*=PomodoroItem-root]','.legacy-detail-pomodoro summary'],['deadline','[class*=DeadlineItem-root]','.legacy-detail-field:has(.legacy-date-picker:not(.reminder))>summary'],['project','[class*=ProjectItem-root-37]','.legacy-detail-field:has(.legacy-project-options)>summary'],['reminder','[class*=ReminderItem-root]','.legacy-detail-field:has(.legacy-date-picker.reminder)>summary'],['repeat','[class*=RepetitionItem-root]','.legacy-detail-field:has(.legacy-repeat-picker)>summary'],['tags','[class*=TagAdd-root]','.legacy-detail-tags>summary']]){await pair.old.locator(oldSelector).click();await pair.new.locator(newSelector).click();await capture(pair,prefix+'-picker-'+name,{popup:'.popover:not([style*="display: none"])'},{popup:'.workspace-details details[open]>.legacy-detail-popover'});await pair.old.keyboard.press('Escape');await pair.new.keyboard.press('Escape')}
+ const pickers=[
+  ['priority','[class*=TitleItem-priority]','.legacy-priority-picker>summary','.legacy-detail-priority-options'],
+  ['pomodoro','[class*=PomodoroItem-root]','.legacy-detail-pomodoro>summary','.legacy-pomodoro-popover'],
+  ['deadline','[class*=DeadlineItem-root]','.legacy-detail-deadline>summary','.legacy-date-popover:has(.legacy-date-picker:not(.reminder))'],
+  ['project','[class*=ProjectItem-root-37]','summary:has(img[src*="/detail-project-"])','.legacy-project-options'],
+  ['reminder','[class*=ReminderItem-root]','summary:has(img[src*="/detail-reminder-"])','.legacy-date-popover:has(.legacy-date-picker.reminder)'],
+  ['repeat','[class*=RepetitionItem-root]','summary:has(img[src*="/detail-repetition-"])','.legacy-repeat-popover'],
+  ['tags','[class*=TagAdd-root]','.legacy-detail-tags>summary','.legacy-tags-popover'],
+ ];
+ for(const [name,oldSelector,newSelector,surface] of pickers){
+  const oldPopup='.popover:not([style*="display: none"])',newPopup='.workspace-picker-surface:not(.is-closing)>'+surface;
+  await pair.old.locator(oldSelector).click();
+  await pair.new.locator('.workspace-details '+newSelector).click();
+  await pair.old.locator(oldPopup).waitFor();
+  await pair.new.locator(newPopup).waitFor();
+  await capture(pair,prefix+'-picker-'+name,{popup:oldPopup},{popup:newPopup});
+  await pair.old.keyboard.press('Escape');
+  await pair.new.keyboard.press('Escape');
+  await pair.old.locator(oldPopup).waitFor({state:'hidden'});
+  await pair.new.locator(newPopup).waitFor({state:'hidden'});
+ }
  await pair.old.locator('[class*=BottomBar-close]').click();await pair.new.locator('.legacy-detail-bottom').getByRole('button',{name:locale==='en'?'Close':'关闭',exact:true}).click();
  await pair.old.locator('[class*=HomeHeader-notification]').click();await pair.new.locator('[data-view=notifications]').click();await capture(pair,prefix+'-notifications',{popover:'#notification-popover'},{popover:'.legacy-notification-popover'});await pair.old.locator('[class*=HomeHeader-notification]').click();await pair.new.locator('[data-view=notifications]').click();
  await pair.old.locator('img[src="img/header-setting.png"]').click();await pair.new.locator('[data-view=settings]').click();
@@ -35,7 +55,7 @@ async function capture(pair,key,oldSelectors={},newSelectors={}){
  for(const mode of ['day','week','month']){await pair.old.locator('.focus-schedule-view').selectOption(mode);await pair.new.getByLabel(locale==='en'?'Schedule view':'日程视图').selectOption(mode);await capture(pair,prefix+'-calendar-'+mode,{body:'[class*=CalendarView-body]'},{body:'.legacy-calendar-body'})}
  await pair.old.getByText(locale==='en'?'Completed':'已完成',{exact:true}).first().click();await pair.new.getByRole('button',{name:locale==='en'?'Completed':'已完成',exact:true}).click();await capture(pair,prefix+'-history');
  await pair.old.locator('[class*=HomeHeader-report]').click();await pair.new.locator('[data-view=reports]').click();await capture(pair,prefix+'-reports',{modal:'[class*=Report-animation]',content:'[class*=Report-width]'},{modal:'.domain-overlay:has(.domain-reports)',content:'.domain-reports'});await pair.old.locator('[class*=Report-close]').click();await pair.new.getByTestId('close-page').click();
- await pair.old.locator('[class*=FloatTimer-root]').hover();await pair.old.locator('.FloatTimer-zoomup-3tTgo').click();await pair.new.getByRole('button',{name:locale==='en'?'Expand timer':'展开计时器',exact:true}).click();await capture(pair,prefix+'-timer',{clock:'[class*=FullscreenTimer-dial]',group:'[class*=FullscreenTimer-clock-]'},{clock:'.legacy-timer-dial',group:'.legacy-timer-clock-group'});await pair.old.locator('[class*=FullscreenTimer-zoomdown]').click();await pair.new.getByTestId('timer-expanded').getByRole('button',{name:locale==='en'?'Close':'关闭',exact:true}).click();
+ await pair.old.locator('[class*=FloatTimer-root]').hover();await pair.old.locator('.FloatTimer-zoomup-3tTgo').click();await pair.new.getByTestId('timer-floating').hover();await pair.new.getByRole('button',{name:locale==='en'?'Expand timer':'展开计时器',exact:true}).click();await capture(pair,prefix+'-timer',{clock:'[class*=FullscreenTimer-dial]',group:'[class*=FullscreenTimer-clock-]'},{clock:'.legacy-timer-dial',group:'.legacy-timer-clock-group'});await pair.old.locator('[class*=FullscreenTimer-zoomdown]').click();await pair.new.getByTestId('timer-expanded').getByRole('button',{name:locale==='en'?'Close':'关闭',exact:true}).click();
  // Compare the legacy canvas on a standard list. Narrow Completed has its
  // own side-by-side acceptance because it now deliberately fits the viewport.
  await pair.old.getByText(locale==='en'?'Today':'今天',{exact:true}).first().click();await pair.new.getByRole('button',{name:locale==='en'?'Today':'今天',exact:true}).click();

@@ -5,6 +5,7 @@ const {logicalSettings,seedSettingsFixture,assert,fs,path,root,evidence,launch,c
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {execFileSync}=require('node:child_process');
+const {createHash}=require('node:crypto');
 const standalone=process.argv.includes('--standalone'),measureOnly=process.argv.includes('--measure-only');
 const label=standalone?'standalone':'formal',stage=process.env.FOCUS_NEAR_STAGE||'candidate';
 const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'';
@@ -21,10 +22,10 @@ async function processPeaks(browser){
         const {processInfo}=await session.send('SystemInfo.getProcessInfo');
         const ids=processInfo.map(({id})=>id).filter(Number.isSafeInteger);
         const command='Get-Process -Id '+ids.join(',')+' -ErrorAction SilentlyContinue | '+
-            'Select-Object Id,PeakWorkingSet64 | ConvertTo-Json -Compress; exit 0';
+            'Select-Object Id,WorkingSet64,PeakWorkingSet64 | ConvertTo-Json -Compress; exit 0';
         const peaks=JSON.parse(execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',command],{encoding:'utf8'}));
-        const result=[].concat(peaks).map(({Id,PeakWorkingSet64})=>({
-            type:processInfo.find(row=>row.id===Id).type,pid:Id,peakWorkingSetBytes:PeakWorkingSet64,
+        const result=[].concat(peaks).map(({Id,WorkingSet64,PeakWorkingSet64})=>({
+            type:processInfo.find(row=>row.id===Id).type,pid:Id,workingSetBytes:WorkingSet64,peakWorkingSetBytes:PeakWorkingSet64,
         }));
         assert(result.some(row=>row.type==='browser'&&row.peakWorkingSetBytes>0));
         assert(result.some(row=>row.type==='renderer'&&row.peakWorkingSetBytes>0));
@@ -65,6 +66,31 @@ async function fingerprint(p,full=false){
             images:await Promise.all(['Portrait','lexible-custom-themes'].map(k=>hash(settings[prefix+k]||''))),
             ...(full?{storage:await hash(JSON.stringify(Object.entries(settings).sort(([a],[b])=>a.localeCompare(b))))}:{})};
     },{dbName,prefix,full,settings});
+}
+
+async function benchmarkFingerprint(page){
+    const settings=await logicalSettings(page);
+    return page.evaluate(async({dbName,prefix,settings})=>{
+        const db=await new Promise((resolve,reject)=>{
+            const request=indexedDB.open(dbName,4);
+            request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+        });
+        try{
+            const tx=db.transaction(['Task','Pomodoro'],'readonly');
+            const hash=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),b=>b.toString(16).padStart(2,'0')).join('');
+            const rows=await Promise.all(['Task','Pomodoro'].map(table=>new Promise((resolve,reject)=>{
+                const request=tx.objectStore(table).openCursor(),digests=[];
+                request.onerror=()=>reject(request.error);
+                request.onsuccess=()=>{
+                    const cursor=request.result;
+                    if(!cursor){resolve(Promise.all(digests));return}
+                    digests.push(hash(JSON.stringify(cursor.value)));cursor.continue();
+                };
+            })));
+            const images=await Promise.all(['Portrait','lexible-custom-themes'].map(key=>hash(settings[prefix+key]||'')));
+            return {rows,images};
+        }finally{db.close()}
+    },{dbName,prefix,settings});
 }
 const workerProbe=`
 const nearAlloc=[],nearPhases=[],nearStart=performance.now();
@@ -113,8 +139,11 @@ async function instrument(h){
  const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
  const target=await contextFor(browser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
  try{
-    const p=source.page,q=target.page;await ready(p,url);const images=await seed(p);await profile(p);
-    const before=await fingerprint(p),fullBefore=measureOnly?null:await fingerprint(p,true);await instrument(source);
+    const p=source.page,q=target.page;await ready(p,url);
+    const startupPeaks=benchmark?await processPeaks(browser):undefined;
+    const images=await seed(p);await profile(p);
+    const seededPeaks=benchmark?await processPeaks(browser):undefined;
+    const before=await (benchmark?benchmarkFingerprint(p):fingerprint(p)),fullBefore=measureOnly?null:await fingerprint(p,true);await instrument(source);
     const preExportPeaks=benchmark?await processPeaks(browser):undefined;
     const title=tr('Download full V3 backup','下载完整 V3 备份'),dialog=p.getByRole('dialog',{name:title});
     await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:title,exact:true}).click();
@@ -134,9 +163,26 @@ async function instrument(h){
     const variants=benchmarkCompression?[benchmarkCompression==='gzip']:[false,true];
     for(const compression of variants){
         await check.setChecked(compression);
+        if(benchmark)await submit.evaluate(button=>{
+            const longTasks=[];
+            const observer=new PerformanceObserver(list=>longTasks.push(...list.getEntries()));
+            observer.observe({type:'longtask'});
+            const probe={observer,longTasks,started:null};
+            button.addEventListener('pointerdown',()=>{probe.started=performance.now()},{once:true});
+            window.nearExportProbe=probe;
+        });
         const start=performance.now();
         const [download]=await Promise.all([p.waitForEvent('download',{timeout:60000}),submit.click()]);
-        const bytes=fs.readFileSync(await download.path()),ms=performance.now()-start;
+        const ms=performance.now()-start;
+        const phaseTiming=benchmark?await p.evaluate(()=>{
+            const {observer,longTasks,started}=window.nearExportProbe;
+            if(started===null)throw Error('Missing pointer input for export measurement');
+            longTasks.push(...observer.takeRecords());observer.disconnect();
+            return {snapshotToWorkerMs:window.nearJobs.at(-1).started-started,
+                mainLongTasks:longTasks.filter(entry=>entry.startTime+entry.duration>started)
+                    .map(entry=>({startMs:entry.startTime-started,durationMs:entry.duration}))};
+        }):undefined;
+        const bytes=fs.readFileSync(await download.path());
         const job=await p.evaluate(()=>window.nearJobs.at(-1).metrics);assert(job,'real worker allocation probe');
         const peakWorkingSets=benchmark?await processPeaks(browser):undefined;
         assert.equal(bytes[9],3);
@@ -150,12 +196,13 @@ async function instrument(h){
         assert.deepEqual(payload.indexedDB.Task.map(row=>row.remark),Array.from({length:count},(_,i)=>'x'.repeat(remarkLength-8)+'尾部'+String(i).padStart(6,'0')));
         for(const [key,value]of Object.entries(images))assert.equal(payload.localStorage[key],value,'original image bytes '+key);
         const logicalBytes=Buffer.byteLength(JSON.stringify(payload))+42;assert(logicalBytes>=30*MiB&&logicalBytes<=32*MiB);
-        metrics.push({compression,fileBytes:bytes.length,logicalBytes,elapsedMs:Math.round(ms),preExportPeaks,peakWorkingSets,...job});
+        metrics.push({compression,fileBytes:bytes.length,sha256:createHash('sha256').update(bytes).digest('hex'),logicalBytes,
+            elapsedMs:Math.round(ms),startupPeaks,seededPeaks,preExportPeaks,peakWorkingSets,phaseTiming,...job});
         files[compression?'gzip':'plain']=bytes;
         await status.getByText(tr(/Download started. Confirm the file was saved/,/已发起下载，请在浏览器中确认文件已保存/)).waitFor();
         await photo(p,compression?'gzip':'plain');
     }
-    if(measureOnly)assert.deepEqual(await fingerprint(p),before);else assert.deepEqual(await fingerprint(p,true),fullBefore);assert.equal(downloads,variants.length);
+    if(measureOnly)assert.deepEqual(await (benchmark?benchmarkFingerprint(p):fingerprint(p)),before);else assert.deepEqual(await fingerprint(p,true),fullBefore);assert.equal(downloads,variants.length);
     fs.writeFileSync(path.join(evidence,stage+'-'+label+'-near-metrics.json'),JSON.stringify(metrics,null,2));
     console.log(label,stage,JSON.stringify(metrics));
     if(!measureOnly){

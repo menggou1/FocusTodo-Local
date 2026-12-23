@@ -60,7 +60,14 @@ async function persisted(page) {
 }
 
 async function download(page,button,expectedName) {
-    const [saved]=await Promise.all([page.waitForEvent('download'),button.click()]);
+    let saved;
+    try{[saved]=await Promise.all([page.waitForEvent('download'),button.click()])}
+    catch(error){
+        const dialog=page.locator('dialog.focus-export-dialog[open]');
+        await page.screenshot({path:path.join(evidence,'download-failure.png')}).catch(()=>{});
+        console.error('Download failure',await dialog.innerText().catch(()=>''));
+        throw error;
+    }
     assert.equal(await saved.failure(),null);
     if(expectedName)assert.equal(saved.suggestedFilename(),expectedName);
     return fs.readFileSync(await saved.path());
@@ -129,11 +136,18 @@ function pngSize(bytes,width,height) {
                         preview.waitFor().then(()=>false),
                     ]);
                     assert(requested,'The first Chinese card must request its bold face before painting');
-                    assert.equal(await page.evaluate(()=>document.fonts.check('700 28px "Noto Sans SC"','专注纪念卡片')),false);
+                    // check() can return true without a matching face. Inspect the
+                    // actual declared face whose HTTP response this test is holding.
+                    const font=await page.evaluate(()=>[...document.fonts]
+                        .find(face=>face.family.replace(/["']/g,'')==='Noto Sans SC'&&face.weight==='700')?.status);
+                    assert.equal(font,'loading');
+                    assert.equal(await preview.isVisible(),false,'The Chinese preview must wait for the held font');
                     assert(await pngButton.isDisabled(),'Download remains unavailable while the card font is pending');
                 } finally {boldFace.resolve()}
             }
             pngSize(await download(page,pngButton),1200,700);
+            if(boldFace)assert.equal(await page.evaluate(()=>[...document.fonts]
+                .find(face=>face.family.replace(/["']/g,'')==='Noto Sans SC'&&face.weight==='700')?.status),'loaded');
             assert.match(await preview.getAttribute('aria-label'),/7,200|7200/);
             await period.press('Enter');await period.press('Escape');
             assert(await period.evaluate(el=>el===document.activeElement));
