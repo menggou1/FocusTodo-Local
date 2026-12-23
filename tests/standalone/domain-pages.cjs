@@ -1317,6 +1317,8 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Appearance',exact:true}).click();
    await page.getByTestId('prototype-theme').selectOption(mode);
    await page.waitForFunction(mode=>document.documentElement.dataset.theme===mode,mode);
+   await waitLogicalSetting(page,'FocusTodoStandalone.data.DarkMode',String(mode==='dark'));
+   await waitForestReady(page,'FocusTodoStandalone.data.');
    const search=page.getByRole('searchbox',{name:'Search settings'});
    await search.fill('Data check');await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:'Data check'}).click();
    await page.setViewportSize({width:375,height:720});
@@ -1347,7 +1349,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Delete data',exact:true}).click();
    const reset=page.locator('.legacy-backup-reset');await reset.waitFor();assert(await reset.locator('footer .primary').isDisabled());
    await reset.getByRole('button',{name:'Cancel',exact:true}).click();await reset.waitFor({state:'detached'});assert.deepEqual(await snapshot(page),before);
-  });
+  },{fixedTime:'2026-12-22T10:00:00+08:00'});
   for(const [locale,mode] of [['en','light'],['zh-CN','dark']])await run(browser,engine,'avatar crop '+locale+' '+mode,async({page})=>{
    const zh=locale==='zh-CN';
    const key='FocusTodoStandalone.data.Portrait';
@@ -2085,6 +2087,8 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Appearance',exact:true}).click();
    await page.getByTestId('prototype-theme').selectOption('light');
    await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
+   await waitLogicalSetting(page,'FocusTodoStandalone.data.DarkMode','false');
+   await waitForestReady(page,'FocusTodoStandalone.data.');
    const title='Check historical backup', search=page.getByRole('searchbox',{name:'Search settings'});
    await search.fill(title);
    await page.getByRole('region',{name:'Search results'}).getByRole('button',{name:title,exact:true}).click();
@@ -2160,6 +2164,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Appearance',exact:true}).click();
    await page.getByTestId('prototype-theme').selectOption('dark');
    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
+   await waitLogicalSetting(page,'FocusTodoStandalone.data.DarkMode','true');
    await page.locator('[data-settings-tab=data]').click();
    await page.setViewportSize({width:375,height:720});
    const beforeDark=await snapshot(page);
@@ -2173,7 +2178,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await close.click();await dialog.waitFor({state:'detached'});
    assert.deepEqual(await snapshot(page),beforeDark);
    assert.equal(downloads,0);
-  });
+  },{fixedTime:'2026-12-22T10:00:00+08:00'});
   await run(browser,engine,'all settings/profile/theme/export/import/cancel paths operate and backup confirmation protects current data',async({page})=>{
    await add(page,'Backup original');await page.locator('[data-view="settings"]').click();const minutes=page.getByLabel('Pomodoro length (minutes)',{exact:true});await minutes.selectOption('30');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')==='1800');
    await page.getByRole('button',{name:'Appearance',exact:true}).click();await page.getByRole('button',{name:'Ocean',exact:true}).click();await waitLogicalSetting(page,'FocusTodoStandalone.data.Theme','Ocean');

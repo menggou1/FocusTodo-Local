@@ -20,6 +20,8 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · WebKit 完整本地回归捕获只读检查用例的一次竞态。浅色已展示时，显式主题值尚未完成写入。只读数据检查与 V1/V2 历史档检查均在主题实际保存和首次森林同步后取基线，继续逐项比对完整资料指纹。 Read-only checks now capture their baseline after the theme setting and initial forest state have been committed.
+
 - 2026-12-23 · 通知面板打开时用已发布的任务快照重算到期提醒，避免依赖无关指针事件触发工作区重读。修复快照优化后暴露的 CI 提醒验收：模拟时钟在应用启动前安装，核对任务实际写入时间、到点前不显示、面板保持打开时自动出现以及精确已读键。 Reminder checks now verify delivery while the notification panel stays open and keeps its exact read key.
 
 - 2026-12-23 · 浏览器性能采样定位到点击下载时同时触发的全库工作区刷新。按下指针继续唤醒音频，窗口焦点、可见性、存储事件和业务通知继续同步数据。Windows Chromium 近上限档两种压缩模式分别交替前后各三轮，源数据和同格式文件逐字节一致。点击至快照提交给 Worker 的中位数非压缩 680 → 198 ms、gzip 646 → 187 ms，任务表读取中位数各由 3 次降为 1 次。进程峰值在两种模式下方向不同，低内存目标继续跟踪。 Pointer gestures now unlock audio without rereading the workspace database. The backup snapshot keeps its consistency guarantees.
