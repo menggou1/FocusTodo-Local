@@ -15,6 +15,11 @@ export function isSubtaskFence(row){
 }
 
 const fields=new Set(['id','objType','creationDate','name','state','estimatedPomoNum','taskId','isFinished','finishedDate','order','sync','subtaskTrash']);
+export function subtaskPurgeBody(row){
+    return isRecycledSubtask(row)&&row.objType==='SUBTASK'&&typeof row.name==='string'&&row.name.trim().length>0&&
+        Object.entries(row).every(([key,value])=>fields.has(key)&&
+            (key==='subtaskTrash'||value==null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value)));
+}
 export function subtaskTrashAvailability(values){
     const children=new Map(values.subtasks.map(row=>[row.id,row.taskId]));
     const parents=new Map(values.tasks.map(row=>[row.id,row]));
@@ -31,9 +36,7 @@ export function subtaskTrashAvailability(values){
                 !Object.hasOwn(parent,'trash')&&!incompatible.has(row.id);
         },
         canPurge(row){
-            return isRecycledSubtask(row)&&!linked.has(row.id)&&row.objType==='SUBTASK'&&typeof row.name==='string'&&row.name.trim().length>0&&
-                row.isFinished===false&&row.finishedDate===0&&Object.entries(row).every(([key,value])=>
-                    fields.has(key)&&(key==='subtaskTrash'||value==null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value)));
+            return subtaskPurgeBody(row)&&!linked.has(row.id)&&row.isFinished===false&&row.finishedDate===0;
         },
     };
 }

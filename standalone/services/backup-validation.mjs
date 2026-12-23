@@ -1,4 +1,5 @@
 import { inspectTrashGroups } from '../domain/task-trash.mjs';
+import {inspectProjectTrash,isProjectFence} from '../domain/project-trash.mjs';
 import {isRecycledSchedule,isScheduleFence} from '../domain/schedule-trash.mjs';
 import {isRecycledFocus,isFocusFence} from '../domain/focus-trash.mjs';
 import {isRecycledSubtask,isSubtaskFence} from '../domain/subtask-trash.mjs';
@@ -124,7 +125,11 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     });
     const invalidTrash = inspectTrashGroups({ tasks: data.indexedDB.Task, subtasks: data.indexedDB.Subtask,
         schedules: data.indexedDB.Schedule, records: data.indexedDB.Pomodoro, sessions });
-    if (invalidTrash.invalidTasks.size || invalidTrash.invalidChildren.length) throw new ServiceError('validation', translate('备份包含无效的任务回收组。'));
+    if (invalidTrash.invalidTasks.size || invalidTrash.invalidChildren.length || invalidTrash.invalidRecords.length) throw new ServiceError('validation', translate('备份包含无效的任务回收组。'));
+    if(inspectProjectTrash(data.indexedDB.Project,data.indexedDB.Task).invalid.size)throw new ServiceError('validation',translate('备份包含无效的清单回收组。','Backup contains an invalid list trash group.'));
+    const projectFences=new Set(data.indexedDB.Project.filter(isProjectFence).map(row=>row.id));
+    if(projectFences.size&&[data.indexedDB.Pomodoro,data.indexedDB.Schedule,sessions].some(rows=>rows.some(row=>projectFences.has(row.projectId))))
+        throw new ServiceError('validation',translate('备份中有记录指向已永久删除的清单。','Backup contains links to a permanently removed list.'));
     const subtaskFences=new Set(data.indexedDB.Subtask.filter(isSubtaskFence).map(row=>row.id));
     if(subtaskFences.size&&[data.indexedDB.Pomodoro,data.indexedDB.Schedule,sessions].some(rows=>rows.some(row=>subtaskFences.has(row.subtaskId))))
         throw new ServiceError('validation',translate('备份中有记录指向已永久删除的子任务。','Backup contains links to a permanently removed subtask.'));

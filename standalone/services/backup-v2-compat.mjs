@@ -1,4 +1,5 @@
 import { trashProjectId, trashProjectType } from '../domain/task-trash.mjs';
+import {isProjectFence} from '../domain/project-trash.mjs';
 // Contract pinned to the published 2.2.1 importer and workspace (106f53c8).
 // Keep this allowlist independent of the current preference and V3 schemas.
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -78,7 +79,7 @@ function portableRows(source, table, summary) {
         // records, counted in the existing lossy summary, instead of stripping it.
         if(table==='Pomodoro'&&row?.emergencyHistory===true){summary.omitted[table]++;continue}
         // The lossy 2.2.1 target cannot express a permanent ID fence.
-        if(table==='Task'&&row?.trash?.version===2||table==='Subtask'&&(row?.trashGroup?.version===2||row?.subtaskTrash?.version===2)||
+        if(table==='Project'&&isProjectFence(row)||table==='Task'&&row?.trash?.version===2||table==='Subtask'&&(row?.trashGroup?.version===2||row?.subtaskTrash?.version===2)||
             table==='Schedule'&&row?.scheduleTrash?.version===2||table==='Pomodoro'&&row?.focusTrash?.version===2){summary.omitted[table]++;continue}
         const valid = record(row) && text(row.id) && row.id.trim() && counts.get(row.id) === 1 && state(row.state) &&
             (table !== 'Project' || projectTypes.has(row.type)) &&

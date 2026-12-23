@@ -220,7 +220,8 @@ export interface CoreServices {
             name?: string;
             trashing: boolean;
             repeating: boolean;
-            confirm(repeat?: 'current'): Promise<unknown>;
+            history: boolean;
+            confirm(repeat?: 'current', preserveHistory?:boolean): Promise<unknown>;
         }>>;
         inspectTrashDeletion(id: string): Promise<Readonly<{
             name: string; groupChildren: number|null; olderChildren: number;
@@ -240,13 +241,20 @@ export interface CoreServices {
             counts:Readonly<{tasks:number;subtasks:number;schedules:number;focus:number;lists:number}>;
             total:number;reason:'empty'|'limit'|'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null;
             forfeitedSunlight:number;
+            detachedRecords:number;
             confirm?:()=>Promise<number>;
         }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
             entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
             destinations: readonly Entity[];
             needsDestination: boolean;
+            focusRewards: readonly Readonly<{id:string;restored:number;forfeited:number;endDate:number}>[];
             confirm(fallback: string, acceptExcluded: boolean): Promise<unknown>;
+        }>>;
+        prepareProjectTrashRestore(id:string):Promise<Readonly<{
+            name:string;tasks:number;edges:number;relocated:boolean;
+            focusRewards:readonly Readonly<{id:string;restored:number;forfeited:number}>[];
+            confirm():Promise<unknown>;
         }>>;
         batch(commands: BusinessCommand[]): Promise<CompatibleRecord[]>;
         refresh(): Promise<Readonly<BusinessSnapshot>>;

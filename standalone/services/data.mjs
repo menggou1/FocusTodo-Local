@@ -1,5 +1,6 @@
 import { checkProtocol, checkStoredVersion, protocolKey, readVersionRecords, siteVersionKey, storageProtocol, versionError, versionRecord } from './storage-version.mjs';
 import { trashProjectId, trashProjectType, isPermanentTrashMarker } from '../domain/task-trash.mjs';
+import {isProjectFence} from '../domain/project-trash.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { preferenceDefinitions } from './preferences.mjs';
@@ -912,7 +913,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         });
     }
     function writeOutsideTrash(tx, record, write, fail) {
-        const references = [['Task','taskId','trash'],['Subtask','subtaskId','trashGroup']]
+        const references = [['Task','taskId','trash'],['Subtask','subtaskId','trashGroup'],['Project','projectId','projectTrash']]
             .filter(([,key])=>typeof record[key]==='string'&&record[key]);
         if (!references.length) { write(); return; }
         let pending=references.length;
@@ -920,7 +921,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             const request=tx.objectStore(table).get(record[key]);
             request.onsuccess=()=>{
                 const parent=request.result;
-                if (parent&&(table==='Subtask'&&isPermanentTrashMarker(parent.subtaskTrash)||
+                if (parent&&(table==='Project'?isProjectFence(parent):table==='Subtask'&&isPermanentTrashMarker(parent.subtaskTrash)||
                     Object.hasOwn(parent,marker)&&(record.state!==-1||isPermanentTrashMarker(parent[marker])))) {
                     fail(new ServiceError('trash-unavailable','Cannot add a reference to a task in Trash'));
                 } else if (!--pending) write();
@@ -931,7 +932,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         return exclusive(async () => {
             if (maintenance) throw new Error(translate('数据维护中，无法保存专注记录。'));
             const db = await open();
-            const stored=await transaction(db, ['Pomodoro', 'Task', 'Subtask', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
+            const stored=await transaction(db, ['Pomodoro', 'Task', 'Subtask', 'Project', 'LocalMeta'], 'readwrite', (tx, done, fail) => {
                 const marker = tx.objectStore('LocalMeta').get('maintenance'), journal = tx.objectStore('LocalMeta').get('settings-journal');
                 journal.onsuccess = () => {
                     if (marker.result || journal.result) { fail(new Error(translate('存在进行中或待恢复的数据导入，请刷新页面。'))); return; }
@@ -1060,7 +1061,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         if (!record || typeof record.id !== 'string' || !record.id || !validDate(record.endDate) ||
             !Number.isFinite(record.interval) || record.interval < 60 || !validDate(record.endDate - record.interval * 1000) ||
             (expected && expected.id !== record.id)) return Promise.reject(new Error('Invalid schedule'));
-        return calendarWrite(['Schedule', 'Task', 'Subtask'], (tx, done, fail) => {
+        return calendarWrite(['Schedule', 'Task', 'Subtask', 'Project'], (tx, done, fail) => {
             const store = tx.objectStore('Schedule'), request = store.get(record.id);
             request.onsuccess = () => {
                 const current = request.result;

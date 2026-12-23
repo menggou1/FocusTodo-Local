@@ -1,7 +1,7 @@
 /* Full-dialog inventory and final regressions. Fresh contexts and generated data only. */
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {seed}=require('./ui-fixtures.cjs');
-const {clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
+const {seedRepeatDialog,clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
 const {contextFor}=require('./helpers.cjs');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/final-ui');
 const results=[];
@@ -47,7 +47,7 @@ async function run(locale,dark,width){
   await n.keyboard.press('Escape');await o.locator('[class*=PomodoroNew-remove]').click();await settle(pair);
   assert.equal(await n.locator('.legacy-record-modal').count(),0,'Escape closes once within the shared transition');
   // Repeating deletion uses the actual legacy three-action shell.
-  await o.evaluate(async()=>{const db=await FocusLocalData.open();await FocusLocalData.transaction(db,['Task'],'readwrite',tx=>{const store=tx.objectStore('Task'),q=store.get('reports-task-4');q.onsuccess=()=>store.put({...q.result,rCycle:1,rId:'final-repeat'})})});
+  await seedRepeatDialog(o,'final-repeat');
   await o.reload();await o.waitForFunction(()=>window.FocusLocalReady&&!document.documentElement.classList.contains('focus-starting'));await copyFixture(pair);
   await o.locator('#z-blue').click();await n.locator('.workspace-nav[data-project-id="z-blue"]').click();
   await o.locator('[class*=TaskItem-task]').filter({hasText:'Reports task 4'}).click({button:'right'});await n.locator('[data-task-id="reports-task-4"]').click({button:'right'});

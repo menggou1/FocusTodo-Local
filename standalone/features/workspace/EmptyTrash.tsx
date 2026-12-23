@@ -38,7 +38,7 @@ function EmptyTrashDialog({close}:{close(count:number):void}){
         limit:t('项目超过一次事务的处理上限。','Trash exceeds the limit for a single transaction.'),
         gone:t('部分项目已变更，请重新检查。','Some items changed. Review Trash again.'),
         legacy:t('存在缺少回收标记的旧记录，无法安全清空。','Older records lack verified trash markers. Trash cannot be emptied safely.'),
-        relations:review?.counts.lists?t('回收站中有清单。当前尚不支持永久删除清单及其关联项。','Trash contains lists. Permanent deletion of lists and their linked items is currently unavailable.'):
+        relations:review?.counts.lists?t('部分清单或其关联尚无法安全处理。','Some lists or their links cannot be handled safely.'):
             t('部分项目的关联关系或计时状态尚不能安全处理。请在回收站查看相应项目的恢复或永久删除条件。','Some items have links or timer state that cannot be handled safely. Review the restore or permanent deletion conditions on those items in Trash.'),
         unsupported:t('存在尚不能永久删除的项目或字段。','Trash contains items or fields that cannot be permanently deleted.'),
         'unverified-rewards':t('部分项目的阳光结算状态尚未核实。','Reward settlement could not be verified for every item.'),
@@ -50,6 +50,7 @@ function EmptyTrashDialog({close}:{close(count:number):void}){
             {t('专注记录','Focus records')} {review.counts.focus} · {t('清单','Lists')} {review.counts.lists}<br/>
             {review.reason?reasons[review.reason]:t('将永久删除全部回收项目，仅保留防止旧编辑写回所需的 ID。此操作不可撤销。','All items in Trash will be permanently deleted. ID fences prevent stale edits. This cannot be undone.')}
             {!review.reason&&review.forfeitedSunlight>0&&<><br/>{t(`将永久放弃 ${review.forfeitedSunlight} g 暂停阳光。`,`${review.forfeitedSunlight} g of paused sunlight will be permanently forfeited.`)}</>}
+            {!review.reason&&review.detachedRecords>0&&<><br/>{t(`保留 ${review.detachedRecords} 条专注或日程记录及其时间，并解除与回收项目的关联。`,`Keep ${review.detachedRecords} focus or schedule records and their times, and remove their links to the deleted items.`)}</>}
             {review.reason&&review.reason!=='empty'&&<><br/>{t('清空须一次处理全部项目，本次会保留回收站中的所有项目。','Empty Trash requires every item to qualify. All items will stay in Trash.')}</>}
         </>}
     </>} extra={changed?<p role="alert">{t('清空未提交，已重新核对当前资料。','Emptying did not commit. Review the current items before retrying.')}</p>:undefined}>{dismiss=><>

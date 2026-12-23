@@ -74,10 +74,10 @@ async function check(locale,dark){
   const deleteTask = n.locator('.legacy-detail-bottom').getByRole('button',{name:zh?'删除':'Delete',exact:true});
   const dialog = n.locator('dialog.legacy-task-delete');
   const dialogContent = async () => {
-   const warning=dialog.locator('.task-delete-legacy-warning');
-   await warning.waitFor();
-   assert.match(await warning.innerText(),zh?/无法从回收站恢复/:/cannot be restored from Trash/);
-   assert.equal(await dialog.getByRole('checkbox').count(),0);
+   const keep=dialog.getByRole('checkbox',{name:zh?'保留关联专注记录':'Keep linked focus records'});
+   await keep.waitFor();
+   assert.equal(await keep.isChecked(),false);
+   assert.equal(await dialog.locator('.task-delete-legacy-warning').count(),0);
    return { text:await dialog.locator('.legacy-delete-content').innerText(), options:await dialog.locator('footer button').allTextContents() };
   };
   await deleteTask.click();
@@ -96,6 +96,7 @@ async function check(locale,dark){
   await n.locator('.workspace-details').waitFor({state:'hidden'});
   assert.equal((await rows(n,'Task')).find(row=>row.name==='Inspector sample').state,-1);
   assert.equal((await rows(n,'Pomodoro'))[0].state,-1);
+  assert.equal((await rows(n,'Pomodoro'))[0].focusTrash.groupId,(await rows(n,'Task')).find(row=>row.name==='Inspector sample').trash.id);
   assert.equal(await n.locator('dialog[open]').count(),0);
   for(const h of pair.handles){assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[])}results.push({locale,dark,passed:true,subtaskDialog:{old:a,new:b},historyDeleted:true});console.log('PASS inspector dialogs '+locale+' '+dark);
  }finally{await pair.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({results},null,2))}

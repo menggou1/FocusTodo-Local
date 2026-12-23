@@ -18,11 +18,22 @@ const currentSelectors={
     current:root+' footer button:first-child',
     following:root+' footer button:nth-child(2)',
     cancel:root+' footer button:last-child',
-    warning:root+' .task-delete-legacy-warning',
+    notice:root+' .task-delete-repeat-trash',
 };
 const near=(actual,expected,label)=>assert(Math.abs(actual-expected)<=1,label+': '+actual+' / '+expected);
 const exact=(actual,expected,fields,label)=>fields.forEach(field=>assert.equal(actual[field],expected[field],label+' '+field));
 const normalize=text=>text.trim().replace(/\s+/g,' ');
+
+async function seedRepeatDialog(page,id) {
+    await page.evaluate(async id=>{
+        const db=await FocusLocalData.open();
+        await FocusLocalData.transaction(db,['Task','Pomodoro'],'readwrite',tx=>{
+            const tasks=tx.objectStore('Task'),query=tasks.get('reports-task-4');
+            query.onsuccess=()=>tasks.put({...query.result,rCycle:1,rId:id});
+            tx.objectStore('Pomodoro').delete('reports-record-4');
+        });
+    },id);
+}
 
 async function clickRepeatDelete(page,locale) {
     // The menu is visible before its entry transform finishes. Wait for
@@ -36,14 +47,15 @@ async function clickRepeatDelete(page,locale) {
 }
 
 async function repeatDeleteParity(pair,locale) {
-    const warning=pair.new.locator(currentSelectors.warning);
-    await warning.waitFor();
+    const notice=pair.new.locator(currentSelectors.notice);
+    await notice.waitFor();
+    assert.equal(await pair.new.locator('.task-delete-legacy-warning').count(),0);
     const expected=await metrics(pair.old,oldSelectors);
     const actual=await metrics(pair.new,currentSelectors);
     const wording=locale.startsWith('zh')
-        ? '本次删除无法从回收站恢复，可能移除任务数据及关联的专注记录。'
-        : 'This deletion cannot be restored from Trash. Task data and linked focus records may be removed.';
-    assert.equal(await warning.innerText(),wording);
+        ? '此任务及当前子任务将移入回收站，可以从回收站恢复。'
+        : 'This task and its current subtasks will move to Trash. You can restore them there.';
+    assert.equal(await notice.innerText(),wording);
     for(const name of ['current','following','cancel']){
         assert.equal(normalize(await pair.new.locator(currentSelectors[name]).innerText()),
             normalize(await pair.old.locator(oldSelectors[name]).innerText()),name+' label');
@@ -55,22 +67,22 @@ async function repeatDeleteParity(pair,locale) {
         assert(box,name+' is rendered');
         assert(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=height,name+' fits the viewport');
     }
-    const lines=await warning.evaluate(el=>{
+    const lines=await notice.evaluate(el=>{
         const range=document.createRange();
         range.selectNodeContents(el);
         const box=el.getBoundingClientRect(),textRects=[...range.getClientRects()];
         return { count:new Set(textRects.map(rect=>rect.top)).size,
             contained:textRects.every(rect=>rect.left>=box.left-1&&rect.right<=box.right+1&&rect.top>=box.top-1&&rect.bottom<=box.bottom+1) };
     });
-    assert(lines.count>=2&&lines.contained,'warning fully fits its wrapped text');
-    const extra=actual.warning.height;
-    near(extra,lines.count*parseFloat(actual.warning.lineHeight),'warning block height');
-    exact(actual.warning,actual.detail,['font','fontSize','lineHeight','color'],'warning typography');
-    assert.equal(actual.warning.fontSize,'12px');
-    near(actual.warning.x,expected.detail.x,'warning column x');
-    near(actual.warning.width,expected.detail.width,'warning column width');
-    near(actual.warning.y-actual.root.y,expected.detail.y-expected.root.y,'warning starts at the original prompt position');
-    near(actual.detail.y,actual.warning.y+extra,'original prompt immediately follows the warning');
+    assert(lines.count>=1&&lines.contained,'notice fully fits its wrapped text');
+    const extra=actual.notice.height;
+    near(extra,lines.count*parseFloat(actual.notice.lineHeight),'notice block height');
+    exact(actual.notice,actual.detail,['font','fontSize','lineHeight','color'],'notice typography');
+    assert.equal(actual.notice.fontSize,'12px');
+    near(actual.notice.x,expected.detail.x,'notice column x');
+    near(actual.notice.width,expected.detail.width,'notice column width');
+    near(actual.notice.y-actual.root.y,expected.detail.y-expected.root.y,'notice starts at the original prompt position');
+    near(actual.detail.y,actual.notice.y+extra,'original prompt immediately follows the notice');
     near(actual.detail.x,expected.detail.x,'original prompt column x');
     near(actual.detail.width,expected.detail.width,'original prompt column width');
 
@@ -90,18 +102,18 @@ async function repeatDeleteParity(pair,locale) {
         }
     };
     compareShell(actual,extra);
-    // Control: remove only the additional warning from layout in the test.
-    // Actual UI geometry and copy above are checked with the warning present.
-    await warning.evaluate(el=>{el.style.display='none'});
+    // Control: remove only the additional notice from layout in the test.
+    // Actual UI geometry and copy above are checked with the notice present.
+    await notice.evaluate(el=>{el.style.display='none'});
     let withoutWarning;
     try {
         withoutWarning=await metrics(pair.new,currentSelectors);
-        assert.equal(withoutWarning.warning,null);
+        assert.equal(withoutWarning.notice,null);
         compareShell(withoutWarning,0);
         near(withoutWarning.detail.height,actual.detail.height,'original prompt height');
-    } finally {await warning.evaluate(el=>el.style.removeProperty('display'))}
-    assert(await warning.isVisible());
-    return {label:'repeating task deletion',actual,expected,withoutWarning,warningLines:lines.count};
+    } finally {await notice.evaluate(el=>el.style.removeProperty('display'))}
+    assert(await notice.isVisible());
+    return {label:'repeating task deletion',actual,expected,withoutWarning,noticeLines:lines.count};
 }
 
-module.exports={clickRepeatDelete,repeatDeleteParity};
+module.exports={seedRepeatDialog,clickRepeatDelete,repeatDeleteParity};

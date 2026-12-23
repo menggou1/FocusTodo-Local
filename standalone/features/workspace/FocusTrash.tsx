@@ -1,5 +1,5 @@
 import {useState,useSyncExternalStore} from 'react';
-import {isRecycledFocus,readFocusTrashLedger,focusTrashReason,focusEntitlementReview} from '../../domain/focus-trash.mjs';
+import {isRecycledFocus,isGroupedFocus,readFocusTrashLedger,focusTrashReason,focusEntitlementReview} from '../../domain/focus-trash.mjs';
 import type {BusinessSnapshot,Entity} from '../../services/core.mjs';
 import {confirmInApp} from '../../services/confirmation';
 import {useWorkspace} from './Context';
@@ -10,7 +10,7 @@ export function FocusTrash({snapshot}:{snapshot:BusinessSnapshot}){
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const [selected,setSelected]=useState<Set<string>>(new Set());
     const raw=useSyncExternalStore(services.forest.subscribe,services.forest.getSnapshot);
-    const rows=snapshot.records.filter(isRecycledFocus);
+    const rows=snapshot.records.filter(row=>isRecycledFocus(row)&&!isGroupedFocus(row));
     if(!rows.length)return null;
     const ledger=readFocusTrashLedger(raw),selection=rows.filter(row=>selected.has(row.id));
     const stale=selection.length!==selected.size;

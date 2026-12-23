@@ -1,4 +1,4 @@
-import { activeTaskTags, inspectTrashGroups, permanentTaskFence, permanentChildFence, permanentTrashMarker, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
+import { activeTaskTags, complexTrashMembers, inspectTrashGroups, permanentTaskFence, permanentChildFence, permanentTrashMarker, taskTagIds, trashDestination, trashMembers, trashProjectId, trashProjectType, validTrashMarker } from '../domain/task-trash.mjs';
 import { immutable, invariant, sameValue, snapshotSource } from './errors.mjs';
 import { repetitionDeadline } from '../domain/recurrence.mjs';
 import { createSnapshotReporter, reportBuckets, reminderState, visibleRecord, calendarRange } from '../domain/reports.mjs';
@@ -6,8 +6,9 @@ import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
 import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
 import {isRecycledSchedule,isScheduleFence,scheduleRestoreAvailable,schedulePurgeAvailable} from '../domain/schedule-trash.mjs';
-import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason,focusEntitlementReview} from '../domain/focus-trash.mjs';
-import {isRecycledSubtask,isSubtaskFence,subtaskTrashAvailability} from '../domain/subtask-trash.mjs';
+import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason,focusEntitlementReview,focusSettlementMatches,focusPurgeBody} from '../domain/focus-trash.mjs';
+import {isRecycledSubtask,isSubtaskFence,subtaskTrashAvailability,subtaskPurgeBody} from '../domain/subtask-trash.mjs';
+import {inspectProjectTrash,isRecycledProject,isProjectFence} from '../domain/project-trash.mjs';
 import {forestLedgerId,forestStorageKey,readForestState,reconcileForest,pauseFocusReward} from './forest.mjs';
 import {inspectForest} from './backup-v3.mjs';
 
@@ -57,8 +58,9 @@ function deletionReview(values, id) {
     const childIds=new Set(dependents.map(row=>row.id));
     const linked=row=>row.taskId===id || childIds.has(row.subtaskId);
     const projectIds=new Set([task.projectId,...taskTagIds(task)]);
+    const simple=trashMembers(task,values),complex=simple?null:complexTrashMembers(task,values);
     return {
-        task,trashing:trashMembers(task,values)!==null,
+        task,trashing:!!(simple||complex),complex:!!complex,history:!!(complex?.records.length||complex?.sessions.length),
         projects:values.projects.filter(row=>projectIds.has(row.id)).map(({id,type,state,name})=>({id,type,state,name})),
         children:dependents,records:values.records.filter(linked),schedules:values.schedules.filter(linked),
         // Clock ticks can update elapsed time in the same phase. Session switches,
@@ -67,12 +69,14 @@ function deletionReview(values, id) {
     };
 }
 
-function trashRestoreReview(values, ids) {
+function trashRestoreReview(values, ids,projectId) {
     const { invalidTasks, invalidChildren } = inspectTrashGroups(values);
+    const ledger=readFocusTrashLedger(values.ledger),records=new Map(values.records.map(row=>[row.id,row]));
     const invalidGroups = new Set(invalidChildren.map(row => row.trashGroup));
     const tasks = new Map(values.tasks.map(row => [row.id, row]));
     const projects = new Map(values.projects.map(row => [row.id, row]));
     const children = new Map();
+    const owned=inspectProjectTrash(values.projects,values.tasks).members;
     for (const child of values.subtasks) {
         const rows = children.get(child.taskId) ?? [];
         rows.push(child);
@@ -83,10 +87,13 @@ function trashRestoreReview(values, ids) {
         const original = projects.get(task?.projectId) ?? null;
         const members = children.get(id) ?? [];
         const tags = task ? taskTagIds(task).map(tag => projects.get(tag) ?? null) : [];
+        const groupRecords=task?.trash?.version===4&&Array.isArray(task.trash.records)?task.trash.records.map(id=>records.get(id)):[];
         const reason = task?.state !== -1 ? 'gone' : !Object.hasOwn(task, 'trash') ? 'legacy' :
             !validTrashMarker(task.trash) || invalidTasks.has(task) || invalidGroups.has(task.trash.id) ||
+            owned.has(id)&&owned.get(id).id!==projectId||
+            task.trash.version===4&&groupRecords.some(row=>!focusSettlementMatches(row,ledger))||
             !tags.every(tag => tag?.type === 3000 && tag.state === 0) ? 'unsupported' : null;
-        return { id, task: task ?? null, original, members, tags, reason };
+        return { id, task: task ?? null, original, members, tags, records:groupRecords, reason };
     });
     const needsDestination = entries.some(entry => !entry.reason && !trashDestination(entry.original));
     // A fallback appends after active peers and any tasks returning to this list.
@@ -98,7 +105,21 @@ function trashRestoreReview(values, ids) {
     for (const task of values.tasks) if (ends.has(task.projectId) && (task.state === 0 || originalIds.has(task.id))) {
         ends.set(task.projectId, Math.max(ends.get(task.projectId), Number.isFinite(task.order) ? task.order : 0));
     }
-    return { entries, needsDestination, destinations, ends: [...ends] };
+    const focusRewards=ledger?focusEntitlementReview(entries.filter(entry=>!entry.reason).flatMap(entry=>entry.records),ledger,false):[];
+    return { entries, needsDestination, destinations, ends: [...ends],focusRewards };
+}
+
+function projectRestoreReview(values,id){
+    const row=values.projects.find(project=>project.id===id);
+    invariant(isRecycledProject(row)&&!inspectProjectTrash(values.projects,values.tasks).invalid.has(row),
+        'Project trash has changed','conflict');
+    const marker=row.projectTrash;
+    const tasks=trashRestoreReview(values,marker.tasks.map(item=>item.id),row.id);
+    invariant(tasks.entries.every(item=>!item.reason),'A task belonging to this list cannot be restored','trash-unavailable');
+    const parent=row.parentId?values.projects.find(item=>item.id===row.parentId&&item.state===0&&item.type===2000):null;
+    const edges=row.type===2000?values.projects.filter(item=>marker.edges.includes(item.id)&&item.state!==-1&&!item.parentId):
+        values.tasks.filter(item=>marker.edges.includes(item.id)&&(item.state!==-1||validTrashMarker(item.trash))&&!taskTagIds(item).includes(row.id));
+    return {row,tasks,edges,parent:parent??null};
 }
 
 function trashDeletionInspection(values, id) {
@@ -125,6 +146,7 @@ const ordinaryTaskFields=new Set(['id','objType','creationDate','name','state','
     'projectId','deadline','isFinished','finishedDate','reminderDate','rCycle','rFirstDeadline','rUnit','rValue','rId','rStartDate',
     'rEndDate','reminders','remark','order','hasSubtask','isExpanded','priority','tags','sync','trash']);
 const ordinaryChildFields=new Set(['id','objType','creationDate','name','state','estimatedPomoNum','taskId','isFinished','finishedDate','order','sync','trashGroup']);
+const projectTrashFields=new Set(['id','objType','creationDate','state','name','order','color','isDefault','parentId','orderingRule','type','imageName','expanded','sync','projectTrash']);
 function knownBody(row,fields,marker){
     return typeof row.id==='string'&&row.id.length>0&&row.id.length<=160&&Object.entries(row).every(([key,value])=>
         fields.has(key)&&(key===marker||value==null||typeof value==='string'||typeof value==='boolean'||Number.isFinite(value)));
@@ -188,31 +210,53 @@ function emptyTrashReview(values,readLedger){
     const children=values.subtasks.filter(row=>row.state===-1&&!permanentChildFence(row)&&!isSubtaskFence(row));
     const schedules=values.schedules.filter(row=>row.state===-1&&!isScheduleFence(row));
     const records=values.records.filter(row=>row.state===-1&&!isFocusFence(row));
-    const lists=values.projects.filter(row=>row.state===-1);
+    const lists=values.projects.filter(row=>row.state===-1&&!isProjectFence(row));
     const counts={tasks:tasks.length,subtasks:children.length,schedules:schedules.length,focus:records.length,lists:lists.length};
     const total=Object.values(counts).reduce((count,n)=>count+n,0);
     if(!total)return {counts,total,reason:'empty'};
     if(total>2000||tasks.length>permanentBatchLimit)return {counts,total,reason:'limit'};
-    if(lists.length)return {counts,total,reason:'relations'};
-    const raw=readLedger?.(),ledger=readFocusTrashLedger(raw);
+    const ledger=readFocusTrashLedger(readLedger?.());
     if(!ledger)return {counts,total,reason:'unverified-rewards'};
-    const taskReview=tasks.length?permanentBatchReview(values,tasks.map(row=>row.id),()=>raw):{entries:[],overLimit:false};
-    if(taskReview.overLimit)return {counts,total,reason:'limit'};
-    const blockedTask=taskReview.entries.find(entry=>entry.reason);
-    if(blockedTask)return {counts,total,reason:blockedTask.reason};
-    const groups=taskReview.entries.map(entry=>entry.review);
-    const grouped=new Set(groups.flatMap(group=>group.children.map(child=>child.id)));
-    const independent=children.filter(row=>!grouped.has(row.id));
-    const {canPurge}=subtaskTrashAvailability(values);
-    if(independent.some(row=>!canPurge(row))||schedules.some(row=>!schedulePurgeAvailable(row)))
+    if(tasks.some(row=>!Object.hasOwn(row,'trash')))return {counts,total,reason:'legacy'};
+    const invalid=inspectTrashGroups(values),projects=inspectProjectTrash(values.projects,values.tasks);
+    if(invalid.invalidTasks.size||invalid.invalidChildren.length||invalid.invalidRecords.length||projects.invalid.size||
+        lists.some(row=>!isRecycledProject(row)))return {counts,total,reason:'relations'};
+    const groupIds=new Set(tasks.map(row=>row.trash.id));
+    if(tasks.some(row=>!knownBody(row,ordinaryTaskFields,'trash'))||
+        children.some(row=>groupIds.has(row.trashGroup)?!knownBody(row,ordinaryChildFields,'trashGroup'):!subtaskPurgeBody(row))||
+        schedules.some(row=>!schedulePurgeAvailable(row))||records.some(row=>!focusPurgeBody(row))||
+        lists.some(row=>!knownBody(row,projectTrashFields,'projectTrash')))return {counts,total,reason:'unsupported'};
+    const taskIds=new Set(tasks.map(row=>row.id)),childIds=new Set(children.map(row=>row.id)),projectIds=new Set(lists.map(row=>row.id));
+    const recordIds=new Set(records.map(row=>row.id)),scheduleIds=new Set(schedules.map(row=>row.id));
+    if(ledger.pending.some(item=>item.itemType===0&&recordIds.has(item.id)||item.itemType===1&&(taskIds.has(item.id)||childIds.has(item.id))))
+        return {counts,total,reason:'pending-rewards'};
+    if(values.tasks.some(row=>row.state!==-1&&(projectIds.has(row.projectId)||taskTagIds(row).some(id=>projectIds.has(id))))||
+        values.projects.some(row=>row.state!==-1&&projectIds.has(row.parentId))||
+        values.sessions.some(row=>taskIds.has(row.taskId)||childIds.has(row.subtaskId)||projectIds.has(row.projectId)))
         return {counts,total,reason:'relations'};
-    const rewards=pendingPurgeReward(()=>raw,new Set(independent.map(row=>row.id)),new Set());
-    if(!rewards||rewards.count)return {counts,total,reason:rewards?'pending-rewards':'unverified-rewards'};
     for(const row of records){
-        const reason=focusTrashReason(row,values,ledger,true);
-        if(reason)return {counts,total,reason:reason==='pending'?'pending-rewards':reason==='ledger'?'unverified-rewards':'relations'};
+        if(!focusSettlementMatches(row,ledger))return {counts,total,reason:'unverified-rewards'};
+        if(values.sessions.some(session=>session.sessionId&&(row.sessionId===session.sessionId||row.id.startsWith(session.sessionId+':'))))
+            return {counts,total,reason:'relations'};
     }
-    return {counts,total,reason:null,groups,independent,schedules,records,focusRewards:focusEntitlementReview(records,ledger,true)};
+    const keptLists=new Set(values.projects.filter(trashDestination).map(row=>row.id));
+    const tasksById=new Map(tasks.map(row=>[row.id,row]));
+    const detach=[];
+    for(const [table,rows,removed] of [['Pomodoro',values.records,recordIds],['Schedule',values.schedules,scheduleIds]])for(const row of rows){
+        if(removed.has(row.id))continue;
+        const task=taskIds.has(row.taskId),child=childIds.has(row.subtaskId),project=projectIds.has(row.projectId);
+        if(!task&&!child&&!project)continue;
+        const changes={};
+        if(task)changes.taskId='';
+        if(task||child)changes.subtaskId='';
+        if(project)changes.projectId='';
+        const original=task?tasksById.get(row.taskId).projectId:null;
+        if(!row.projectId&&keptLists.has(original))changes.projectId=original;
+        detach.push({table,row,changes});
+    }
+    const childFences=values.subtasks.filter(row=>isSubtaskFence(row)&&taskIds.has(row.taskId));
+    if(total+detach.length+childFences.length>2000)return {counts,total,reason:'limit'};
+    return {counts,total,reason:null,tasks,children,childFences,lists,schedules,records,detach,focusRewards:focusEntitlementReview(records,ledger,true)};
 }
 
 
@@ -235,6 +279,7 @@ const groupChildFence=(id,taskId)=>({id,state:-1,taskId,trashGroup:permanentTras
 const subtaskFence=(id,taskId)=>({id,state:-1,taskId,subtaskTrash:{version:2,permanent:true}});
 const scheduleFence=id=>({id,state:-1,scheduleTrash:{version:2,permanent:true}});
 const focusFence=id=>({id,state:-1,focusTrash:{version:2,permanent:true}});
+const projectFence=id=>({id,state:-1,projectTrash:{version:2,permanent:true}});
 
 export function createBusinessService({ data, core, now, randomUUID, settings, translate = value => value, onError, fault = () => {}, onTaskCompleted = () => {}, readPurgeLedger }) {
     const state = snapshotSource({ projects: [], tasks: [], subtasks: [], schedules: [], records: [], sessions: [] }, onError);
@@ -276,9 +321,12 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         invariant(!disposed, 'Service disposed', 'disposed'); let input = structuredClone(request);
         const batch = input.type === 'batch' ? input.commands : null;
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
+        const deletingProjects=new Set(batch?.filter(item=>item.type==='removeProject').map(item=>item.id));
         const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords',
             'purgeSubtasks','confirmEmptyTrash'].includes(request.type)?data.writePermanentTrash:data.write;
-        const withForest=['removeRecord','restoreFocusRecords','purgeFocusRecords','confirmEmptyTrash'].includes(request.type);
+        const withForest=['removeRecord','restoreFocusRecords','purgeFocusRecords','confirmEmptyTrash',
+            'confirmTaskDeletion','removeTask','confirmTrashRestore','removeProject','restoreProjectTrash'].includes(request.type)||
+            batch?.some(item=>item.type==='removeProject');
         let forestWrite;
         const result = await write(tables, (tx, done, fail) => collect(tx, value=>done(value,forestWrite), fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
@@ -287,7 +335,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             const writeLedger=state=>{
                 const raw=JSON.stringify(state);
                 inspectForest({[forestStorageKey]:raw},{Task:values.tasks,Subtask:values.subtasks,Pomodoro:values.records});
-                tx.objectStore('LocalMeta').put({id:forestLedgerId,raw});forestWrite=raw;
+                tx.objectStore('LocalMeta').put({id:forestLedgerId,raw});forestWrite=raw;values.ledger=raw;
             };
             const eraseTaskGroup = review => {
                 for(const child of review.children){
@@ -333,6 +381,40 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 for (const child of children) update('Subtask', child, { state: -1, trashGroup: marker.id });
                 return update('Task', task, { state: -1, trash: marker });
             };
+            const trashComplexTask=(task,preserveHistory)=>{
+                const before=complexTrashMembers(task,values);
+                invariant(before,'Task relationships cannot be recycled safely','trash-unavailable');
+                const childIds=new Set(before.children.map(child=>child.id));
+                detach(session=>session.taskId===task.id||childIds.has(session.subtaskId));
+                const group=complexTrashMembers(task,values);
+                invariant(group&&!group.sessions.length,'Task relationships changed during deletion','trash-unavailable');
+                const records=preserveHistory?[]:group.records;
+                const marker={version:4,id:randomUUID(),deletedAt:now(),children:group.children.map(row=>row.id),records:records.map(row=>row.id)};
+                invariant(validTrashMarker(marker),'Invalid linked deletion group');
+                let ledger;
+                if(records.length){
+                    ledger=readForestState(values.ledger,true);
+                    if(ledger.version===1)reconcileForest(ledger,now(),{Task:values.tasks,Pomodoro:[...values.records]});
+                }
+                for(const row of records){
+                    const common={deletedAt:marker.deletedAt,previousState:row.state??null,groupId:marker.id};
+                    const focusTrash=row.emergencyHistory===true?{...common,version:1}:{...common,version:3,entitlement:pauseFocusReward(ledger,row)};
+                    const next={...row,state:-1,focusTrash};
+                    invariant(isRecycledFocus(next),'Invalid linked focus record','trash-unavailable');
+                    update('Pomodoro',row,next);
+                }
+                for(const child of group.children)update('Subtask',child,{state:-1,trashGroup:marker.id});
+                const deleted=update('Task',task,{state:-1,trash:marker});
+                invariant(!inspectTrashGroups(values).invalidTasks.has(deleted),'Linked deletion group failed verification','trash-unavailable');
+                if(ledger)writeLedger(ledger);
+                return deleted;
+            };
+            const restoreFocusRow=row=>{
+                const {focusTrash,...restored}=row;
+                if(focusTrash.previousState===null)delete restored.state;
+                else restored.state=focusTrash.previousState;
+                return put('Pomodoro',restored);
+            };
             const restoreTrash = (task, destination, members, destinationOrder) => {
                 const ids = new Set(task.trash.children);
                 for (const child of members) if (child.taskId === task.id && ids.has(child.id)) {
@@ -352,7 +434,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             };
             const assertOutsideTrash = row => invariant(
                 !values.tasks.some(task => task.id === row.taskId && Object.hasOwn(task, 'trash')) &&
-                !values.subtasks.some(child => child.id === row.subtaskId && (Object.hasOwn(child, 'trashGroup')||isSubtaskFence(child))),
+                !values.subtasks.some(child => child.id === row.subtaskId && (Object.hasOwn(child, 'trashGroup')||isSubtaskFence(child))) &&
+                !values.projects.some(project=>project.id===row.projectId&&isProjectFence(project)),
                 'Cannot attach history to a task in Trash', 'trash-unavailable');
             const title = row => invariant(typeof row.name === 'string' && row.name.trim() && row.name.length <= 1000, 'Name must contain 1–1000 characters');
             const apply = request => { input = request; switch (input.type) {
@@ -375,12 +458,40 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             }
             case 'removeProject': {
                 const row = find('projects', input.id); check(row); invariant(row.type < 4000, 'Preset views cannot be deleted');
-                if (row.type === 1000) for (const task of values.tasks.filter(task => task.projectId === row.id && task.state === 0)) removeTask(task);
-                if (row.type === 2000) for (const child of values.projects.filter(child => child.parentId === row.id && child.state !== -1)) update('Project', child, { parentId: '' });
+                const tasks=[],edges=[];
+                if (row.type === 1000) for (const task of values.tasks.filter(task => task.projectId === row.id && task.state === 0)) {
+                    const deleted=trashMembers(task,values)?trashTask(task):trashComplexTask(task,false);
+                    tasks.push({id:deleted.id,groupId:deleted.trash.id});
+                }
+                if (row.type === 2000) for (const child of values.projects.filter(child => child.parentId === row.id && child.state !== -1&&!deletingProjects.has(child.id))) {
+                    edges.push(child.id);update('Project', child, { parentId: '' });
+                }
                 if (row.type === 3000) for (const task of values.tasks.filter(task => (task.state !== -1 || validTrashMarker(task.trash)) && taskTagIds(task).includes(row.id))) {
+                    edges.push(task.id);
                     update('Task', task, { tags: String(task.tags || '').split(',').filter(id => id && id.trim() !== row.id).join(',') });
                 }
-                return update('Project', row, { state: -1 });
+                const projectTrash={version:1,id:randomUUID(),deletedAt:now(),previousState:row.state,tasks,edges};
+                const next={...row,state:-1,projectTrash};
+                invariant(isRecycledProject(next),'Project deletion group cannot be verified','trash-unavailable');
+                return update('Project',row,next);
+            }
+            case 'restoreProjectTrash': {
+                const reviewed=projectRestoreReview(values,input.id);
+                invariant(sameValue(reviewed,input.review),'List or related data changed; review restoration again','conflict');
+                const {projectTrash,...body}=reviewed.row;
+                const project=update('Project',body,{state:projectTrash.previousState,parentId:reviewed.parent?.id??''});
+                for(const entry of reviewed.tasks.entries)restoreTrash(entry.task,project,entry.members);
+                for(const row of reviewed.edges){
+                    if(project.type===2000)update('Project',row,{parentId:project.id});
+                    else update('Task',row,{tags:[...taskTagIds(row),project.id].join(',')});
+                }
+                const records=reviewed.tasks.entries.flatMap(entry=>entry.records);
+                for(const row of records)restoreFocusRow(row);
+                if(reviewed.tasks.focusRewards.length){
+                    const ledger=readForestState(values.ledger,true);
+                    settleFocusTrash(ledger,records,reviewed.tasks.focusRewards);writeLedger(ledger);
+                }
+                return project;
             }
             case 'setProjectHidden': {
                 const row = find('projects', input.id); check(row); const state = input.hidden ? 1 : 0;
@@ -423,10 +534,10 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             case 'confirmTaskDeletion': {
                 const reviewed = deletionReview(values,input.id);
                 invariant(sameValue(reviewed,input.review),'Task or related data changed; review deletion again','conflict');
-                if (reviewed.trashing) return trashTask(reviewed.task);
+                if (reviewed.trashing&&!reviewed.complex) return trashTask(reviewed.task);
                 const row=reviewed.task;
                 if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row);
-                return removeTask(row);
+                return reviewed.complex?trashComplexTask(row,input.preserveHistory===true):removeTask(row);
             }
             case 'confirmPermanentTaskDeletion':
             case 'confirmPermanentTaskBatch': {
@@ -445,10 +556,14 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 const review=emptyTrashReview(values,readPurgeLedger);
                 invariant(sameValue(review,input.review),'Trash or reward state changed; review emptying again','conflict');
                 invariant(!review.reason,'Trash contains items that cannot be permanently deleted','trash-unavailable');
-                for(const group of review.groups)eraseTaskGroup(group);
-                for(const row of review.independent)put('Subtask',subtaskFence(row.id,row.taskId));
+                const tasks=new Set(review.tasks.map(row=>row.id));
+                for(const row of review.tasks)put('Task',taskFence(row.id));
+                for(const row of [...review.children,...review.childFences])put('Subtask',tasks.has(row.taskId)?
+                    groupChildFence(row.id,row.taskId):subtaskFence(row.id,row.taskId));
+                for(const row of review.lists)put('Project',projectFence(row.id));
                 for(const row of review.schedules)put('Schedule',scheduleFence(row.id));
                 for(const row of review.records)put('Pomodoro',focusFence(row.id));
+                for(const {table,row,changes} of review.detach)update(table,row,changes);
                 if(review.focusRewards.length){
                     const ledger=readForestState(values.ledger,true);
                     settleFocusTrash(ledger,review.records,review.focusRewards);writeLedger(ledger);
@@ -458,6 +573,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             case 'restoreTask': {
                 const task = values.tasks.find(row => row.id === input.id && row.state === -1);
                 invariant(task && validTrashMarker(task.trash), 'No verified deletion group', 'conflict');
+                invariant(task.trash.version!==4,'Review linked records and reward restoration first','conflict');
+                invariant(!inspectProjectTrash(values.projects,values.tasks).members.has(task.id),'Restore the task through its list','conflict');
                 check(task);
                 invariant(!inspectTrashGroups(values).invalidTasks.has(task), 'Deletion group has changed', 'trash-unavailable');
                 invariant(activeTaskTags(task,values.projects),'A tag is no longer available','conflict');
@@ -484,9 +601,16 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                         end = order;
                     }
                 }
-                return entries.map(entry => transfer.has(entry.id)
+                const restored=entries.map(entry => transfer.has(entry.id)
                     ? restoreTrash(entry.task, fallback, entry.members, transfer.get(entry.id))
                     : restoreTrash(entry.task, entry.original, entry.members));
+                const records=entries.flatMap(entry=>entry.records);
+                for(const row of records)restoreFocusRow(row);
+                if(review.focusRewards.length){
+                    const ledger=readForestState(values.ledger,true);
+                    settleFocusTrash(ledger,records,review.focusRewards);writeLedger(ledger);
+                }
+                return restored;
             }
             case 'dropTaskOnSidebar': {
                 const row = find('tasks', input.id); check(row);
@@ -504,15 +628,23 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     }
                 }
                 invariant(!row.projectId || [1000, 7005].includes(find('projects', row.projectId).type), 'Invalid task project');
+                invariant(!taskTagIds(row).some(id=>values.projects.some(project=>project.id===id&&isProjectFence(project))),'Tag was permanently deleted','trash-unavailable');
                 tx.objectStore('Task').add(row); return row;
             }
             case 'updateTask': {
                 const row = find('tasks', input.id); check(row); const changes = input.changes || {};
                 if ('name' in changes) title(changes);
                 if (changes.projectId) invariant([1000, 7005].includes(find('projects', changes.projectId).type), 'Invalid task project');
+                if(Object.hasOwn(changes,'tags'))invariant(!taskTagIds(changes).some(id=>values.projects.some(project=>project.id===id&&isProjectFence(project))),
+                    'Tag was permanently deleted','trash-unavailable');
                 return update('Task', row, changes);
             }
-            case 'removeTask': { const row = find('tasks', input.id); check(row); if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row); return removeTask(row, !!input.preserveHistory); }
+            case 'removeTask': {
+                const row=find('tasks',input.id);check(row);
+                if(input.repeat==='current'&&row.rCycle&&!row.isFinished)spawnRepetition(row);
+                if(!trashMembers(row,values)&&complexTrashMembers(row,values))return trashComplexTask(row,input.preserveHistory===true);
+                return removeTask(row,!!input.preserveHistory);
+            }
             case 'completeTask': {
                 const row = find('tasks', input.id); check(row); let next = null;
                 invariant(!row.isFinished, 'Task already completed', 'conflict');
@@ -653,10 +785,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                         invariant(isFocusFence(fence),'Invalid focus fence');
                         return put('Pomodoro',fence);
                     }
-                    const {focusTrash,...restored}=row;
-                    if(focusTrash.previousState===null)delete restored.state;
-                    else restored.state=focusTrash.previousState;
-                    return put('Pomodoro',restored);
+                    return restoreFocusRow(row);
                 });
                 if(rewardReview.length){
                     const state=readForestState(values.ledger,true);
@@ -681,7 +810,8 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 name:review.task.name,
                 trashing:review.trashing,
                 repeating:!!review.task.rCycle&&!review.task.isFinished,
-                confirm:(repeat)=>command({type:'confirmTaskDeletion',id,review,repeat}),
+                history:review.history,
+                confirm:(repeat,preserveHistory)=>command({type:'confirmTaskDeletion',id,review,repeat,preserveHistory}),
             });
         },
         async inspectTrashDeletion(id) {
@@ -720,15 +850,22 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             invariant(selection.length && new Set(selection).size === selection.length &&
                 selection.every(id => typeof id === 'string' && id), 'Invalid restore selection');
             const ids = [...selection];
-            const review = immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>trashRestoreReview(values,ids))));
+            const review = immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>trashRestoreReview(values,ids),undefined,true)));
             return Object.freeze({
                 entries: Object.freeze(review.entries.map(({id,task,reason,original}) => Object.freeze({
                     id, name: String(task?.name ?? ''), reason, original: trashDestination(original) ? original : null,
                 }))),
                 destinations: Object.freeze(orderedProjects(review.destinations)),
                 needsDestination: review.needsDestination,
+                focusRewards:review.focusRewards.map(item=>({...item,endDate:review.entries.flatMap(entry=>entry.records).find(row=>row.id===item.id).endDate})),
                 confirm: (fallback, acceptExcluded) => command({type:'confirmTrashRestore',ids,review,fallback,acceptExcluded}),
             });
+        },
+        async prepareProjectTrashRestore(id){
+            const review=immutable(await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>projectRestoreReview(values,id),undefined,true)));
+            return Object.freeze({name:String(review.row.name??''),tasks:review.tasks.entries.length,edges:review.edges.length,
+                relocated:!!review.row.parentId&&!review.parent,focusRewards:review.tasks.focusRewards,
+                confirm:()=>command({type:'restoreProjectTrash',id,review})});
         },
         async prepareEmptyTrash() {
             const review=immutable(await data.themeStorageOperation(async guard=>{
@@ -737,6 +874,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
             },{inspect:true,resourcePreparation:true}));
             return Object.freeze({counts:review.counts,total:review.total,reason:review.reason,
                 forfeitedSunlight:review.focusRewards?.reduce((sum,item)=>sum+item.forfeited,0)??0,
+                detachedRecords:review.detach?.length??0,
                 ...(!review.reason?{confirm:()=>command({type:'confirmEmptyTrash',review})}:{})});
         },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,

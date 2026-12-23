@@ -176,10 +176,13 @@ async function desktop(browser,origin,url){
         }),blockedId);
         const originalSlot=(await read(page,'Schedule')).find(row=>row.id==='linked-slot');
         await drag(page,task(page,'Scheduled fixture').locator('.workspace-handle'),nav(page,'Trash'),true);
-        await page.getByRole('alert').filter({hasText:'This task cannot be moved or restored here'}).waitFor();
+        await task(page,'Scheduled fixture').waitFor({state:'detached'});
+        assert.equal((await read(page,'Task')).find(row=>row.id===blockedId).trash.version,3);
+        await select(page,'Trash');
+        await action(page,'Scheduled fixture','Restore task');
+        await task(page,'Scheduled fixture').waitFor({state:'detached'});
         assert.equal((await read(page,'Task')).find(row=>row.id===blockedId).state,0);
         assert.deepEqual((await read(page,'Schedule')).find(row=>row.id==='linked-slot'),originalSlot);
-        await page.getByRole('button',{name:'Dismiss',exact:true}).click();
         const buffer=await archive(page);
         const target=recipient.page;await target.goto(url);await ready(target);
         await restoreArchive(target,buffer);
@@ -220,6 +223,131 @@ async function desktop(browser,origin,url){
         await recipient.page.screenshot({path:path.join(evidence,'trash-recipient-failure.png')}).catch(()=>{});
         throw error;
     } finally {await source.context.close();await recipient.context.close()}
+}
+async function linkedTrash(browser,origin,url){
+    const source=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
+    const recipient=await contextFor(browser,origin,{locale:'en',colorScheme:'dark'});
+    const {page}=source;
+    const now=Date.parse('2026-12-22T08:00:00Z');
+    const name='Linked recurring task';
+    const find=async (tab,table,id)=>(await read(tab,table)).find(row=>row.id===id);
+    const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
+    try{
+        await page.clock.setFixedTime(now);
+        await page.goto(url);await ready(page);
+        await seed(page);
+        await page.evaluate(()=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open('PomodoroDB6',4);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction('Task','readwrite');
+                tx.objectStore('Task').delete('historic');
+                tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>reject(tx.error);
+            };
+        }));
+        await page.reload();await ready(page);await select(page,'Original list');
+        const id=await create(page,name);
+        await task(page,name).getByRole('button',{name,exact:true}).click();
+        const add=page.getByLabel('Add a subtask',{exact:true});
+        await add.fill('Current child');await add.press('Enter');
+        await page.getByText('Current child',{exact:true}).waitFor();
+        const child=(await read(page,'Subtask')).find(row=>row.taskId===id);
+        const slot={id:'kept-slot',taskId:id,subtaskId:child.id,interval:900,endDate:now+3600000,state:0,sync:0};
+        const focus={id:'linked-focus',taskId:id,subtaskId:child.id,endDate:now-86400000,interval:900,pomodoroInterval:1500,state:0,sync:0};
+        await page.evaluate(({id,slot,focus,now})=>new Promise((resolve,reject)=>{
+            const open=indexedDB.open('PomodoroDB6',4);
+            open.onsuccess=()=>{
+                const db=open.result,tx=db.transaction(['Task','Schedule','Pomodoro'],'readwrite'),store=tx.objectStore('Task');
+                const get=store.get(id);
+                get.onsuccess=()=>store.put({...get.result,rCycle:1,rUnit:'days',rId:'fixture-repeat',deadline:now+86400000});
+                tx.objectStore('Schedule').add(slot);
+                tx.objectStore('Pomodoro').add(focus);
+                tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>reject(tx.error);
+            };
+        }),{id,slot,focus,now});
+        await page.reload();await ready(page);await select(page,'Original list');
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).pending.some(item=>item.id==='linked-focus'));
+        await action(page,name,'Delete Task');
+        const dialog=deletion(page),keep=dialog.getByRole('checkbox',{name:'Keep linked focus records'});
+        await keep.waitFor();assert.equal(await keep.isChecked(),false);await shot('linked-task-delete');
+        await dialog.locator('footer button').first().click();await dialog.waitFor({state:'detached'});
+        const deleted=await find(page,'Task',id),deletedFocus=await find(page,'Pomodoro',focus.id);
+        assert.equal(deleted.trash.version,4);assert.deepEqual(deleted.trash.records,[focus.id]);
+        assert.deepEqual(deletedFocus.focusTrash.entitlement,{kind:'paused',date:focus.endDate,powerValue:15});
+        const successor=(await read(page,'Task')).find(row=>row.name===name&&row.id!==id);
+        assert(successor);
+        await select(page,'Trash');await action(page,name,'Restore task');
+        const restore=page.getByRole('dialog').filter({hasText:'15 g'});
+        await restore.waitFor();await shot('linked-task-restore');
+        await restore.locator('button.primary').click();await restore.waitFor({state:'detached'});
+        assert.equal((await find(page,'Task',id)).state,0);
+        assert.deepEqual(await find(page,'Task',successor.id),successor);
+        assert.deepEqual(await find(page,'Schedule',slot.id),slot);
+        const removeList=async()=>{
+            await nav(page,'Original list').click({button:'right'});
+            await menu(page,'Delete Project').click();
+            await deletion(page).locator('button.primary').click();
+            await nav(page,'Original list').waitFor({state:'detached'});
+            await select(page,'Trash');
+        };
+        await removeList();
+        const section=page.getByRole('region',{name:'Deleted lists and categories'});
+        await section.getByRole('button',{name:'Restore',exact:true}).click();
+        const listReview=page.getByRole('dialog',{name:'Restore list and related items'});
+        await listReview.getByText(/Restore 2 tasks/).waitFor();await shot('linked-list-restore');
+        await listReview.getByRole('button',{name:'Cancel',exact:true}).click();await listReview.waitFor({state:'detached'});
+        assert.equal((await find(page,'Project','original')).state,-1);
+        await section.locator('button').click();
+        await listReview.locator('button.primary').click();await listReview.waitFor({state:'detached'});
+        assert.equal((await find(page,'Task',id)).state,0);
+        assert.deepEqual(await find(page,'Pomodoro',focus.id),focus);
+        await removeList();
+        const clear=page.getByRole('dialog',{name:'Empty Trash'});
+        const openClear=()=>page.getByRole('button',{name:'Empty Trash',exact:true}).click();
+        const accept=clear.getByRole('button',{name:'Permanently empty Trash',exact:true});
+        await openClear();
+        await clear.getByText(/15 g of paused sunlight/).waitFor();
+        await clear.getByText(/Keep 1 focus or schedule records/).waitFor();
+        await shot('linked-list-empty-review');
+        await clear.getByRole('button',{name:'Cancel',exact:true}).click();await clear.waitFor({state:'detached'});
+        assert.equal((await find(page,'Project','original')).projectTrash.version,1);
+        await page.evaluate(()=>{
+            const put=IDBObjectStore.prototype.put;
+            IDBObjectStore.prototype.put=function(row){
+                if(this.name==='Project'&&row?.id==='original'&&row.projectTrash?.permanent){
+                    IDBObjectStore.prototype.put=put;throw Error('Synthetic project fence failure');
+                }
+                return put.call(this,row);
+            };
+        });
+        await openClear();await accept.click();
+        await clear.getByRole('alert').filter({hasText:'Emptying did not commit'}).waitFor();
+        assert.equal((await find(page,'Project','original')).projectTrash.version,1);
+        assert.deepEqual(await find(page,'Schedule',slot.id),slot);
+        assert.equal((await find(page,'Pomodoro',focus.id)).focusTrash.entitlement.powerValue,15);
+        await clear.getByRole('button',{name:'Cancel',exact:true}).click();await clear.waitFor({state:'detached'});
+        await openClear();await accept.click();await clear.waitFor({state:'detached'});
+        const projectFence={id:'original',state:-1,projectTrash:{version:2,permanent:true}};
+        const recordFence={id:focus.id,state:-1,focusTrash:{version:2,permanent:true}};
+        const detachedSlot={...slot,taskId:'',subtaskId:''};
+        assert.deepEqual(await find(page,'Project','original'),projectFence);
+        assert.deepEqual(await find(page,'Pomodoro',focus.id),recordFence);
+        assert.deepEqual(await find(page,'Schedule',slot.id),detachedSlot);
+        assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).focusForfeited['id:linked-focus']),15);
+        await shot('linked-list-empty-committed');
+        const file=await archive(page),target=recipient.page;
+        await target.clock.setFixedTime(now);await target.goto(url);await ready(target);
+        await restoreArchive(target,file);
+        assert.deepEqual(await find(target,'Project','original'),projectFence);
+        assert.deepEqual(await find(target,'Pomodoro',focus.id),recordFence);
+        assert.deepEqual(await find(target,'Schedule',slot.id),detachedSlot);
+        assert.deepEqual(source.errors,[]);assert.deepEqual(recipient.errors,[]);
+        assert.deepEqual(source.external,[]);assert.deepEqual(recipient.external,[]);
+        console.log('PASS linked recurring task, related focus and schedule, project restore, complete-empty review/cancel/confirm, reward forfeiture and V3 round trip');
+    }catch(error){
+        await shot('linked-trash-failure').catch(()=>{});
+        await recipient.page.screenshot({path:path.join(evidence,'linked-trash-recipient-failure.png')}).catch(()=>{});
+        throw error;
+    }finally{await source.context.close();await recipient.context.close()}
 }
 async function restorePicker(browser,origin,url,locale,colorScheme,width){
     const h=await contextFor(browser,origin,{locale,colorScheme,hasTouch:width===375});
@@ -444,7 +572,7 @@ async function ordinaryDeletion(browser,origin,url){
             const open=indexedDB.open('PomodoroDB6',4);
             open.onsuccess=()=>{
                 const db=open.result,tx=db.transaction('Schedule','readwrite');
-                tx.objectStore('Schedule').put({id:'legacy-review-slot',taskId:id,interval:60,endDate:Date.now()+300000,state:0});
+                tx.objectStore('Schedule').put({id:'legacy-review-slot',taskId:id,subtaskId:'missing-child',interval:60,endDate:Date.now()+300000,state:0});
                 tx.oncomplete=()=>{db.close();resolve()};
             };
         }),legacyId);
@@ -519,23 +647,23 @@ async function narrow(browser,origin,url,locale,colorScheme){
         }),repeated);
         await action(page,t('Repeating fixture','重复任务'),t('Delete Task','删除任务'));
         const repeat=page.locator('dialog.legacy-task-delete.repeat');
-        const warning=repeat.locator('.task-delete-legacy-warning');
-        await warning.waitFor();
+        const prompt=repeat.locator('.task-delete-repeat-detail');
+        await prompt.waitFor();
         await page.setViewportSize({width:375,height:740});
-        assert.match(await warning.innerText(),t(/cannot be restored from Trash/,/无法从回收站恢复/));
+        assert.equal(await repeat.locator('.task-delete-legacy-warning').count(),0);
         assert(await repeat.evaluate(el=>{
-            const dialog=el.getBoundingClientRect(),warning=el.querySelector('.task-delete-legacy-warning').getBoundingClientRect();
+            const dialog=el.getBoundingClientRect(),prompt=el.querySelector('.task-delete-repeat-detail').getBoundingClientRect();
             return dialog.left>=0&&dialog.right<=innerWidth&&dialog.top>=0&&dialog.bottom<=innerHeight&&
-                warning.width>0&&warning.height>0&&warning.bottom<el.querySelector('footer').getBoundingClientRect().top&&
+                prompt.width>0&&prompt.height>0&&prompt.bottom<el.querySelector('footer').getBoundingClientRect().top&&
                 el.scrollWidth<=el.clientWidth+1&&el.scrollHeight<=el.clientHeight+1;
         }));
         assert.equal(await repeat.locator('footer button').count(),3);
         assert.equal(await repeat.getByRole('button',{name:t('Move to Trash','移入回收站'),exact:true}).count(),0);
-        await page.screenshot({path:path.join(evidence,'repeat-warning-'+locale+'-'+colorScheme+'-375.png')});
+        await page.screenshot({path:path.join(evidence,'repeat-confirm-'+locale+'-'+colorScheme+'-375.png')});
         await repeat.getByRole('button',{name:t('Cancel','取消'),exact:true}).click();
         await repeat.waitFor({state:'detached'});
         assert.equal((await read(page,'Task')).find(row=>row.id===repeated).state,0);
-        console.log('PASS production 375 px '+locale+' '+colorScheme+': keyboard restore, repeat warning geometry and cancellation');
+        console.log('PASS production 375 px '+locale+' '+colorScheme+': keyboard restore, repeat dialog geometry and cancellation');
     } catch(error) {
         await page.screenshot({path:path.join(evidence,'trash-'+locale+'-375-failure.png')}).catch(()=>{});
         throw error;
@@ -882,8 +1010,9 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/';
     try{
-        const browser=await launch('chromium');
+        const browser=await launch(process.env.FOCUS_TASK_TRASH_ENGINE||'chromium');
         try{
+            if(process.env.FOCUS_TRASH_LINKED_ONLY){await linkedTrash(browser,origin,url);return}
             if(process.env.FOCUS_TRASH_HEADER_ONLY){
                 await headerParity(browser,origin,url,'en','light',1280);
                 await headerParity(browser,origin,url,'zh-CN','dark',375);

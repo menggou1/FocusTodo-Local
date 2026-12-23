@@ -232,7 +232,7 @@ for (const [locale, dark, compact] of [
             await card(id).waitFor({state:'hidden'});
             const deleted = row => store === 'Schedule'
                 ? {...row,state:-1,scheduleTrash:{version:1,deletedAt:today,previousState:row.state}}
-                : {...row,state:-1,focusTrash:{version:1,deletedAt:today,previousState:row.state}};
+                : {...row,state:-1,focusTrash:{version:3,deletedAt:today,previousState:row.state,entitlement:{kind:'unknown'}}};
             assert.deepEqual(await rows(page,store), original.map(row => row.id === id ? deleted(row) : row));
             assert.deepEqual(await rows(page,other), related);
             assert.deepEqual(await rows(page,'Task'), originalTasks);

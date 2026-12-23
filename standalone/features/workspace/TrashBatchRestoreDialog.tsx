@@ -9,6 +9,7 @@ type Review = Awaited<ReturnType<CoreServices['business']['prepareTrashRestore']
 
 export function TrashBatchRestoreDialog({selection,close}:{selection:readonly Entity[];close(restored?:number):void}) {
     const {services,text,queue,busy,blocked}=useWorkspace();
+    const zh=services.language.locale.startsWith('zh');
     const [review,setReview]=useState<Review|null>(null);
     const [attempt,setAttempt]=useState(0),[failure,setFailure]=useState('');
     const [target,setTarget]=useState(''),[acceptExcluded,setAcceptExcluded]=useState(false);
@@ -76,6 +77,12 @@ export function TrashBatchRestoreDialog({selection,close}:{selection:readonly En
                         </li>;
                     })}
                 </ul>
+                {!!review.focusRewards.length&&<ul className="task-trash-batch-entries">
+                    {review.focusRewards.map(row=><li key={row.id}>
+                        <span>{new Date(row.endDate).toLocaleString(services.language.locale)}</span>
+                        <small>{zh?`恢复阳光 ${row.restored} g／放弃 ${row.forfeited} g`:`Restore ${row.restored} g / forfeit ${row.forfeited} g sunlight`}</small>
+                    </li>)}
+                </ul>}
                 {excluded>0&&ready.length>0&&<label className="workspace-check">
                     <input type="checkbox" checked={acceptExcluded} disabled={unavailable||!!review.needsDestination&&!fallback}
                         onChange={event=>setAcceptExcluded(event.target.checked)}/>

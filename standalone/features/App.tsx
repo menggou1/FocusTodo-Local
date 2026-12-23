@@ -3,6 +3,8 @@ import { TrashBatchDeletionDialog } from './workspace/TrashBatchDeletionDialog';
 import { ScheduleTrash } from './workspace/ScheduleTrash';
 import {isRecycledSchedule} from '../domain/schedule-trash.mjs';
 import {FocusTrash} from './workspace/FocusTrash';
+import {ProjectTrash} from './workspace/ProjectTrash';
+import {isRecycledProject} from '../domain/project-trash.mjs';
 import {isRecycledFocus} from '../domain/focus-trash.mjs';
 import {SubtaskTrash} from './workspace/SubtaskTrash';
 import {EmptyTrash} from './workspace/EmptyTrash';
@@ -231,7 +233,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
     ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
   const trashRows = trashView ? [...active] : [];
   const allDeletedItems=useMemo(()=>snapshot.schedules.filter(isRecycledSchedule).length+
-    snapshot.records.filter(isRecycledFocus).length+snapshot.subtasks.filter(isRecycledSubtask).length,[snapshot]);
+    snapshot.records.filter(isRecycledFocus).length+snapshot.subtasks.filter(isRecycledSubtask).length+snapshot.projects.filter(isRecycledProject).length,[snapshot]);
   const deletedItemCount=trashView?allDeletedItems:0;
   const selectedTrashRows=trashSelection?trashRows.filter(task=>trashSelection.has(task.id)):[];
   const toggleTrashSelection=(id:string)=>setTrashSelection(previous=>{
@@ -378,7 +380,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   }
 
   function canDropTask(task: Entity, project: Entity) {
-    if (task.state === -1) return validTrashMarker(task.trash) && trashDestination(project);
+    if (task.state === -1) return validTrashMarker(task.trash) && task.trash.version!==4 && trashDestination(project);
     return task.state === 0 && (project.state===0&&project.id===trashProjectId&&project.type===trashProjectType || !!sidebarTaskDropKind(project));
   }
 
@@ -391,7 +393,8 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const moveToTrash=(task:Entity)=>queue(()=>services.business.command({type:'trashTask',id:task.id,expected:task}));
   const restoreTask=(task:Entity,projectId?:string)=>queue(()=>services.business.command({type:'restoreTask',id:task.id,projectId,expected:task}));
   function restoreFromMenu(task: Entity) {
-    if (trashDestination(projects.find(row=>row.id===task.projectId))) void restoreTask(task);
+    if(validTrashMarker(task.trash)&&task.trash.version===4)setTrashBatch([task]);
+    else if (trashDestination(projects.find(row=>row.id===task.projectId))) void restoreTask(task);
     else setRestoringTask(task);
   }
 
@@ -680,6 +683,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
           {trashView&&<SubtaskTrash snapshot={snapshot}/>}
           {trashView&&<ScheduleTrash snapshot={snapshot}/>}
           {trashView&&<FocusTrash snapshot={snapshot}/>}
+          {trashView&&<ProjectTrash projects={snapshot.projects}/>}
           {!completedView&&!visibleActive.length&&!finished.length&&!deletedItemCount&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
           {completedSection && <div className="workspace-completed-section"><button className="workspace-completed-toggle" data-task-motion-id="completed-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted(value => !value)}>{showCompleted ? text.hideCompleted : text.showCompleted}</button>
             {completedTaskGroups(finished,services.language.locale).map(group=><section className="workspace-task-group" key={group.id}><h2 data-task-motion-id={'completed-heading:'+group.id}>{group.title}</h2><ul className="workspace-tasks" aria-label={text.completed+': '+group.title}>{group.rows.map(task=>taskRow(task,group.rows,'completed'))}</ul></section>)}</div>}

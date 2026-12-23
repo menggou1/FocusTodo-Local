@@ -1,7 +1,7 @@
 /* Cold dialog fonts: geometry must wait for the actual face, not a timer. */
 const {paired,copyFixture,metrics,assert,fs,path}=require('./ui-restore-helpers.cjs');
 const {seed}=require('./ui-fixtures.cjs');
-const {clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
+const {seedRepeatDialog,clickRepeatDelete,repeatDeleteParity}=require('./repeat-delete-parity.cjs');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/font-readiness');
 (async()=>{
  fs.mkdirSync(output,{recursive:true});
@@ -9,7 +9,7 @@ const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/fon
  let release,requested;const hold=new Promise(resolve=>release=resolve),requestSeen=new Promise(resolve=>requested=resolve);
  try{
   await seed(pair);
-  await o.evaluate(async()=>{const db=await FocusLocalData.open();await FocusLocalData.transaction(db,['Task'],'readwrite',tx=>{const store=tx.objectStore('Task'),q=store.get('reports-task-4');q.onsuccess=()=>store.put({...q.result,rCycle:1,rId:'font-repeat'})})});
+  await seedRepeatDialog(o,'font-repeat');
   await o.reload();await o.waitForFunction(()=>window.FocusLocalReady&&!document.documentElement.classList.contains('focus-starting'));await copyFixture(pair);
   // Routing disables the HTTP cache. Hold only the real bundled bold face;
   // all product CSS, text, dimensions and native font rendering stay intact.
@@ -33,6 +33,6 @@ const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/fon
   assert.deepEqual(loaded,parity.actual.root,'font-ready geometry is the measured dialog');
   for(const h of pair.handles){assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[])}
   fs.writeFileSync(path.join(output,'dialog-font-readiness.json'),JSON.stringify({passed:true,before,...parity},null,2));
-  console.log('PASS cold dialog font readiness '+JSON.stringify({pendingY:before.box.y,loadedY:loaded.y,loadedHeight:loaded.height,warningHeight:parity.actual.warning.height}));
+  console.log('PASS cold dialog font readiness '+JSON.stringify({pendingY:before.box.y,loadedY:loaded.y,loadedHeight:loaded.height,noticeHeight:parity.actual.notice.height}));
  }finally{release();await pair.close()}
 })().catch(error=>{console.error(error.stack);process.exitCode=1});
