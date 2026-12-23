@@ -8,6 +8,8 @@ export const forestRules:{levels:readonly number[];singleLimit:number;pendingLim
 export const forestTrees: readonly Readonly<{level:number;threshold:number;asset:string;sourceWidth:number;sourceHeight:number;widthPercent:number}>[];
 export function hasRecordedMaximumTree(state: unknown, now:number):boolean;
 export const day:number;
+export function rewardMaturity(item:{date:number}):number;
+export function isCollectibleReward(item:{date:number},now:number):boolean;
 export function localDay(time:number|Date,offset?:number):string;
 export function streak(dates:Set<string>,end:string):number;
 export function forestLevel(balance:number):number;

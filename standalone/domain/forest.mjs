@@ -28,6 +28,8 @@ export function hasRecordedMaximumTree(state, now) {
 }
 
 export const day = 86400000;
+export function rewardMaturity(item) { return item.date + day; }
+export function isCollectibleReward(item, now) { return rewardMaturity(item) <= now; }
 export function localDay(time, offset=0) {
     const date=new Date(time);
     date.setDate(date.getDate()+offset);

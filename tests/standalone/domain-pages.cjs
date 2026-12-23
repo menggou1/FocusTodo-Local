@@ -1131,6 +1131,78 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.deepEqual(after.log.filter(r=>r.kind==='collect').map(r=>r.amount),[3,3,3]);
    }finally{await peer.close()}
   },{reducedMotion:'no-preference'});
+  await run(browser,engine,'E28 forest badge and immature sunlight appearance',async({page,context})=>{
+   const forest=page.getByTestId('forest-page'),entry=page.locator('[data-view=forest]');
+   const badge=p=>p.locator('[data-view=forest] .legacy-forest-header-count');
+   const expectBadge=async(p,grams)=>{
+    if(grams)await badge(p).filter({hasText:new RegExp('^'+grams+'$')}).waitFor();
+    else await badge(p).waitFor({state:'detached'});
+   };
+   const readLedger=p=>p.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')));
+   const capture=async(name)=>page.screenshot({path:path.join(evidence,engine+'-E28-'+name+'.png')});
+   await expectBadge(page,0);await entry.click();await forest.getByText('Pending focus sunlight · 0 / 1440 g').waitFor();
+   await capture('empty');await closePage(page);
+   const fixture=origin+'/e28-fixture.html';await page.route(fixture,r=>r.fulfill({contentType:'text/html',body:'<title>E28 fixture</title>'}));
+   await page.goto(fixture);
+   const time=await page.evaluate(()=>Date.now()),day=86400000;
+   await page.evaluate(async({time,day})=>{
+    const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>resolve(q.result)});
+    await new Promise((resolve,reject)=>{const tx=db.transaction('Pomodoro','readwrite');
+     for(const [id,delay,interval] of [['first',60000,120],['second',60000,180],['later',3600000,240]])tx.objectStore('Pomodoro').put({id,endDate:time-day+delay,interval,pomodoroInterval:interval,state:0});
+     tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);
+    });db.close();
+   },{time,day});
+   await page.clock.install({time:new Date(time)});await page.goto(url);await ready(page);
+   await entry.click();await forest.getByText('Ready 0 g · Maturing 9 g').waitFor();await expectBadge(page,0);
+   const immature=forest.locator('[data-mature=false]');assert.equal(await immature.count(),3);
+   const appearance=await immature.first().evaluate(el=>({opacity:getComputedStyle(el).opacity,number:getComputedStyle(el.querySelector('strong')).color,background:getComputedStyle(el.querySelector('small')).backgroundColor,icon:el.querySelector('small img').src}));
+   assert.equal(appearance.opacity,'0.35');assert.equal(appearance.number,'rgb(255, 255, 255)');assert.equal(appearance.background,'rgba(0, 0, 0, 0)');assert.match(appearance.icon,/sun-timer/);
+   const beforeMaturity=await readLedger(page);
+   await immature.first().click();await forest.getByRole('status').waitFor();assert.deepEqual(await readLedger(page),beforeMaturity);await capture('immature');await closePage(page);
+   await page.clock.fastForward(60000);await expectBadge(page,5);await capture('mature-header');
+   await entry.click();await forest.getByText('Ready 5 g · Maturing 4 g').waitFor();await capture('mixed');
+   await closePage(page);await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+   await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
+   const exporter=page.getByRole('dialog',{name:'Download full V3 backup'});
+   const [download]=await Promise.all([page.waitForEvent('download'),exporter.getByRole('button',{name:'Download backup'}).click()]);
+   const archive=fs.readFileSync(await download.path());
+   const payload=await readV3Archive(archive),savedLedger=JSON.parse(payload.localStorage['FocusTodo.forestState']);
+   assert.equal(savedLedger.pending.length,3);
+   await exporter.getByRole('button',{name:'Close',exact:true}).click();await closePage(page);await entry.click();
+   const restored=await contextFor(browser,origin,{locale:'en'});
+   try{
+    const p=restored.page;await p.clock.setFixedTime(new Date(time+61000));await p.goto(url);await ready(p);await expectBadge(p,0);
+    await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click();
+    await p.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
+    const dialog=p.getByRole('dialog',{name:'Inspect V3 backup'});
+    await dialog.getByLabel('V3 file',{exact:true}).setInputFiles({name:'e28.ftbackup',mimeType:'application/octet-stream',buffer:archive});
+    await dialog.getByRole('button',{name:'Inspect file'}).click();
+    await dialog.getByRole('row',{name:'Pending forest rewards 3',exact:true}).waitFor();
+    await Promise.all([p.waitForEvent('download'),dialog.getByRole('button',{name:'Replace data and restore V3',exact:true}).click()]);
+    await p.locator('.legacy-task-delete button.primary').click();await dialog.waitFor({state:'detached'});await p.reload();await ready(p);
+    await expectBadge(p,5);await p.locator('[data-view=forest]').click();
+    await p.getByText('Ready 5 g · Maturing 4 g',{exact:true}).waitFor();
+    assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).pending),savedLedger.pending);
+    await p.screenshot({path:path.join(evidence,engine+'-E28-restored.png')});
+    await p.getByRole('button',{name:'Collect all (5 g)',exact:true}).click();await expectBadge(p,0);
+    await p.getByText('Ready 0 g · Maturing 4 g',{exact:true}).waitFor();
+    assert.deepEqual((await readLedger(p)).log.filter(row=>row.kind==='collect').map(row=>row.amount),[5]);
+    assert.deepEqual(restored.errors,[]);assert.deepEqual(restored.external,[]);
+   }finally{await restored.context.close()}
+   const peer=await context.newPage();try{
+    await peer.goto(url);await ready(peer);await expectBadge(peer,5);
+    await forest.locator('[data-reward^="0:first:"]').click();await expectBadge(page,3);await expectBadge(peer,3);
+    await forest.locator('[data-reward^="0:first:"]').waitFor({state:'detached'});
+    await forest.getByRole('button',{name:'Collect all (3 g)',exact:true}).click();await expectBadge(page,0);await expectBadge(peer,0);
+    await forest.getByText('Ready 0 g · Maturing 4 g').waitFor();await capture('after-collection');
+    await page.reload();await ready(page);await expectBadge(page,0);await entry.click();await forest.getByText('Ready 0 g · Maturing 4 g').waitFor();
+    await closePage(page);await page.clock.setSystemTime(new Date(time+3600001));await page.evaluate(()=>window.dispatchEvent(new Event('focus')));await expectBadge(page,4);await entry.click();await forest.getByText('Ready 4 g · Maturing 0 g').waitFor();await capture('mature-only');
+    await forest.getByRole('button',{name:'Collect all (4 g)',exact:true}).click();await expectBadge(page,0);
+    await forest.getByText('Pending focus sunlight · 0 / 1440 g').waitFor();
+    const finalLedger=await readLedger(page);assert.deepEqual(finalLedger.pending,[]);
+    assert.deepEqual(finalLedger.log.filter(row=>row.kind==='collect').map(row=>row.amount),[2,3,4]);
+   }finally{await peer.close()}
+  },{reducedMotion:'reduce'});
   await run(browser,engine,'forest focus capacity, exact maturity and ledger filters through the sidebar',async({page})=>{
    const forest=page.getByTestId('forest-page');
    const capacity=forest.getByRole('region',{name:'Pending focus sunlight'}),button=name=>page.getByRole('button',{name,exact:true});

@@ -4,7 +4,7 @@ const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {execFileSync}=require('node:child_process');
 const baseline=require('../helpers/legacy-runtime.cjs').commit;
-async function paired({locale='zh-CN',dark=false,width=1280,height=900,deviceScaleFactor=1,reducedMotion='reduce',recordVideo,volumeTipFixture=false}={}){
+async function paired({engine='chromium',locale='zh-CN',dark=false,width=1280,height=900,deviceScaleFactor=1,reducedMotion='reduce',recordVideo,volumeTipFixture=false}={}){
  // The separate immutable archive supplies the historical UI.
 
  const shared=process.env.FOCUS_RESTORE_SHARED==='1';
@@ -19,7 +19,7 @@ async function paired({locale='zh-CN',dark=false,width=1280,height=900,deviceSca
    await new Promise(resolve=>server.close(resolve));
   }while(true);
  }
- const browser=await launch('chromium'),handles=[];
+ const browser=await launch(engine),handles=[];
  try{for(let i=0;i<2;i++){
   const origin=shared?'http://127.0.0.1:'+(i?Number(process.env.FOCUS_RESTORE_NEW_PORT||5511):5513):'http://127.0.0.1:'+servers[i].address().port;
   const h=await contextFor(browser,origin,{locale,viewport:{width,height},deviceScaleFactor,colorScheme:dark?'dark':'light',reducedMotion,volumeTipFixture,...(recordVideo?{recordVideo}:{})});

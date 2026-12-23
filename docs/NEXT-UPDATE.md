@@ -20,6 +20,10 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-23 · E28-1（未成熟阳光视觉）：用户验收确认未成熟阳光透明度与计时背景回归。恢复 35% 透明度、白色克数和原沙漏，无深色圆角计时背景。使用固定时钟及同一组旧签到奖励对照不可变 1.9.4 归档，Chromium、Firefox、WebKit 的实际截图与未成熟倒计时、透明度、文字、背景断言均通过。成熟状态仍按现行可领取规则及现有飞行动画显示。
+
+- 2026-12-23 · E28-2（主界面森林角标）：用户验收确认待成熟克数错误计入入口角标。读取已提交待领账本，领取服务、森林和入口共用 24 小时成熟判定；到点计时、可见性及唤醒重新核算，保留全部待领容量和背包语义。三引擎实测空、仅待成熟、混合、仅成熟、到点、单笔／批量、双页、刷新、模拟休眠唤醒及实际 V3 下载与覆盖恢复，保留截图与状态断言。核对 2.2.1 历史代码与 3.0.0 计划：成熟间隔仍是 24 小时，未成熟倒计时保留小时与两位分钟；旧版 48 小时过期仅在历史迁移窗口保留，3.0.0 成熟阳光不过期是已记录的规则调整。旧账本迁移、容量截断及精确边界服务测试 15 项通过。未改动奖励结算及迁移策略。初次浏览器夹具固定时钟冲突和 V3 缺少必需专注字段导致的失败保留在本地验收目录，修正夹具后专项三引擎通过。
+
 - 2026-12-23 · 从通过远程 CI 的 `e9ea31e` 复验 3.0.0。修复回拨日重复时段的日程拖动与卡片重叠，以及 WebKit 报表导出关闭后的焦点回归。清空回收站在全量检查失败时明确说明全部保留及具体阻挡。恢复 1.9.4 视觉对照的浮层、计时器用户路径。复验过程、命令和数据断言见[第三批综合验收](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-third-batch.md)。 The third acceptance pass verified the calendar fall-back fix, export dialog focus, Trash safeguards, historical imports and the restored visual comparison flow. See the [bilingual acceptance record](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-third-batch.md#english).
 - 2026-12-23 · 修正任务、日程和计时写入后的刷新范围，减少与图片维护的锁争用。森林顶栏从已提交账本读取待领取量。三引擎沿用原断言复验连续任务编辑、重复任务完成及跨页领取。 Task, calendar and timer commits refresh the relevant snapshots, and the forest badge follows the committed ledger. The consecutive-edit, completion and cross-tab claim paths were exercised in the three engines.
 

@@ -1,6 +1,6 @@
 import { invariant } from './errors.mjs';
 import { achievementCatalog, achievementMetrics } from '../domain/achievements.mjs';
-import { forestRules as rules, day, localDay, streak } from '../domain/forest.mjs';
+import { forestRules as rules, day, localDay, streak, isCollectibleReward } from '../domain/forest.mjs';
 const key='FocusTodo.forestState',fields=['Sunlight','LaunchReward','DailyTaskReward','PomodoroReward','TaskReward'];
 export function createForestService({ data, storage, now }) {
     const observers=new Set();
@@ -80,7 +80,7 @@ export function createForestService({ data, storage, now }) {
             const keys=new Set(items.map(item=>JSON.stringify([item.itemType,item.id,item.date])));
             let amount=0;
             state.pending=state.pending.filter(item=>{
-                if(time-item.date<day||!keys.has(JSON.stringify([item.itemType,item.id,item.date])))return true;
+                if(!isCollectibleReward(item,time)||!keys.has(JSON.stringify([item.itemType,item.id,item.date])))return true;
                 amount+=item.powerValue;
                 return false;
             });

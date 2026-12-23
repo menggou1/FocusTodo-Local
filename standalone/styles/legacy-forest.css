@@ -61,9 +61,8 @@
 .legacy-forest-user strong{color:#226139}
 .legacy-forest-exp span{color:#573b00;font-size:11px}
 .legacy-forest-level-top .forest-gain{color:#256a3b}
-.legacy-forest .legacy-forest-sun strong{color:#472e00}
-.legacy-forest .legacy-forest-sun small{padding:0 3px;border-radius:7px;background:#292820e8}
-.legacy-forest .legacy-forest-sun:not(:disabled):not(.collecting)[data-mature=false]{opacity:.9}
+.legacy-forest .legacy-forest-sun[data-mature=true] strong{color:#472e00}
+.legacy-forest .legacy-forest-sun[data-mature=true] small{padding:0 3px;border-radius:7px;background:#292820e8}
 .legacy-forest .legacy-forest-sun:focus-visible,.domain-overlay:has(.legacy-forest)>header>button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:2px}
 
 @media(max-width:730px){

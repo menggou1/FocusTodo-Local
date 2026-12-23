@@ -11,6 +11,7 @@ import { trashDestination, trashProjectId, trashProjectType, validTrashMarker } 
 import { TrashRestoreDialog } from './workspace/TrashRestoreDialog';
 import { TrashBatchRestoreDialog } from './workspace/TrashBatchRestoreDialog';
 import { Avatar } from './workspace/Avatar';
+import { isCollectibleReward, rewardMaturity } from '../domain/forest.mjs';
 import { durationParts } from '../domain/display.mjs';
 import { folderProjects } from '../domain/project-order.mjs';
 import { useTaskCompletion } from './workspace/useTaskCompletion';
@@ -102,10 +103,24 @@ function Workspace({storageReady}:{storageReady:boolean}) {
     if(!storageReady)return;
     // The badge reflects committed rewards. Check-in and achievement processing
     // reconcile records under the maintenance lock before publishing the ledger.
-    try{
-      const items=services.forest.read().pending;
-      setForestReward(Array.isArray(items)?items.reduce((sum,item)=>sum+number(item.powerValue),0):0);
-    }catch(error){report(error)}
+    let timer: ReturnType<typeof setTimeout>;
+    function refreshReward(){
+      clearTimeout(timer);
+      try{
+        const pending=services.forest.read().pending;
+        const now=Date.now();
+        const items=Array.isArray(pending)?pending:[];
+        setForestReward(items.filter(item=>isCollectibleReward(item,now)).reduce((sum,item)=>sum+number(item.powerValue),0));
+        const next=items.reduce((time,item)=>isCollectibleReward(item,now)?time:Math.min(time,rewardMaturity(item)),Infinity);
+        // Recheck wall time after sleep or a clock adjustment, and at the next maturity.
+        if(items.length)timer=setTimeout(refreshReward,Math.min(30000,Math.max(1,next-Date.now())));
+      }catch(error){setForestReward(0);report(error)}
+    }
+    refreshReward();
+    window.addEventListener('focus',refreshReward);
+    window.addEventListener('pageshow',refreshReward);
+    document.addEventListener('visibilitychange',refreshReward);
+    return()=>{clearTimeout(timer);window.removeEventListener('focus',refreshReward);window.removeEventListener('pageshow',refreshReward);document.removeEventListener('visibilitychange',refreshReward)};
   },[services,forestSnapshot,report,storageReady]);
   const [quickEstimate,setQuickEstimate]=useState(0),[quickProjectId,setQuickProjectId]=useState(''),[profileMenu,setProfileMenu]=useState(false);
   const [view, setView] = useState<View>({ kind: 'project', id: 'id-deadline-today' });
@@ -571,7 +586,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
     <header className="workspace-header">
       <button type="button" className="workspace-mobile-toggle" aria-label={text.lists} title={text.lists} aria-controls="workspace-lists" aria-expanded={mobileNav} onClick={() => setMobileNav(value => !value)}>☰</button>
       <div className="workspace-profile-container"><button className="workspace-profile" aria-label={services.language.locale.startsWith('zh')?'本地资料':'Local profile'} aria-expanded={profileMenu} onContextMenu={event=>{event.preventDefault();setProfileMenu(!profileMenu)}} onClick={()=>setProfileMenu(!profileMenu)}><Avatar className="workspace-avatar" src={profile.avatar} alt=""/><span>{profile.name}</span><LegacyIcon className="workspace-profile-arrow" name="user-dropdown"/></button>{profileMenu&&<ProfileMenu close={()=>setProfileMenu(false)} account={()=>{setProfileMenu(false);setSettingsTab('account');setOverlay('settings')}}/>}</div>
-      <nav aria-label={text.navigation}>{(['forest','reports'] as const).filter(item=>item!=='forest'||preferences.forestEnabled).map(item=><button key={item} title={text[item]} aria-label={text[item]} data-view={item} aria-current={overlay===item?'page':undefined} onClick={()=>navigate({kind:item})}><LegacyIcon name={item==='forest'?'header-forest':'header-report'}/>{item==='forest'&&forestReward>0&&<small className="legacy-forest-header-count">{forestReward}</small>}</button>)}<Updates openTask={openTask}/><button title={text.settings} aria-label={text.settings} data-view="settings" aria-current={overlay==='settings'?'page':undefined} onClick={()=>navigate({kind:'settings'})}><LegacyIcon name="header-setting"/></button></nav>
+      <nav aria-label={text.navigation}>{(['forest','reports'] as const).filter(item=>item!=='forest'||preferences.forestEnabled).map(item=><button key={item} title={text[item]} aria-label={text[item]} data-view={item} aria-current={overlay===item?'page':undefined} onClick={()=>navigate({kind:item})}><LegacyIcon name={item==='forest'?'header-forest':'header-report'}/>{item==='forest'&&!blocked&&forestReward>0&&<small className="legacy-forest-header-count">{forestReward}</small>}</button>)}<Updates openTask={openTask}/><button title={text.settings} aria-label={text.settings} data-view="settings" aria-current={overlay==='settings'?'page':undefined} onClick={()=>navigate({kind:'settings'})}><LegacyIcon name="header-setting"/></button></nav>
     </header>
     <div className={'workspace-layout' + (selectedTask && isTasks ? ' has-details' : '')} data-trash={trashView||undefined}>
       <Sidebar projects={projects} view={view} navigate={navigate} searchInput={searchInput} searchReset={searchReset}

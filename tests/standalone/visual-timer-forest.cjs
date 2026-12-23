@@ -1,5 +1,5 @@
 const {forestUI}=require('./forest-ui.cjs');
-/* Executable 1.9.3 oracle, pixel/style gates and independent timer/forest operations. */
+/* Executable 1.9.4 oracle, pixel/style gates and independent timer/forest operations. */
 const {paired,copyFixture,metrics,assert,fs,path,root}=require('./ui-restore-helpers.cjs');
 const {execFileSync}=require('node:child_process');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/ui-restore-timer-forest');
@@ -15,7 +15,7 @@ async function screenshot(pair,name,settle=900){await pair.old.mouse.move(0,0);a
 function pixelGate(oldFile,newFile,{ratio=.015,mean=.003}={}){const script="from PIL import Image,ImageChops,ImageStat\nimport sys,json\na,b=[Image.open(p).convert('RGB') for p in sys.argv[1:3]]\nassert a.size==b.size,(a.size,b.size)\nd=ImageChops.difference(a,b);h=d.convert('L').point(lambda p:255 if p>12 else 0).histogram()\nr={'ratio':h[255]/(a.width*a.height),'mean':sum(ImageStat.Stat(d).mean)/3/255}\nprint(json.dumps(r))";const value=JSON.parse(execFileSync('python',['-c',script,oldFile,newFile],{encoding:'utf8'}));assert(value.ratio<=ratio&&value.mean<=mean,`Pixel gate failed: ${JSON.stringify(value)} > ${JSON.stringify({ratio,mean})}`);return value}
 async function cropGate(pair,name,oldSelector,newSelector,options){const old=path.join(output,name+'-old.png'),next=path.join(output,name+'-new.png');await Promise.all([pair.old.locator(oldSelector).screenshot({path:old,animations:'disabled'}),pair.new.locator(newSelector).screenshot({path:next,animations:'disabled'})]);return pixelGate(old,next,options)}
 async function check(pair){for(const handle of pair.handles){assert.deepEqual(handle.errors,[]);assert.deepEqual(handle.external,[])}assert.equal(await pair.new.evaluate(()=>Object.keys(window).some(key=>/^Focus(?:Local|Calendar|Timer|Settings)/.test(key))),false)}
-async function run(name,options,fn){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const pair=await paired(options);try{const details=await fn(pair);await check(pair);results.push({name,passed:true,...details});console.log('PASS '+name)}catch(error){results.push({name,passed:false,error:error.stack});await pair.new.screenshot({path:path.join(output,'failure-'+results.length+'.png')}).catch(()=>{});console.error('FAIL '+name+'\n'+error.stack)}finally{await pair.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({method:'Actual audited 1.9.3 and independent production bundle. Separate temporary contexts/origins, fixed Shanghai clock, same locale/theme/DPR1/viewport/zoom, copied generated data. Pixel gates run against actual rendered crops, geometry assertions and injected failing counterexamples. Native PiP/media are reported separately from system/manual experience.',results},null,2))}}
+async function run(name,options,fn){if(process.env.FOCUS_TEST_FILTER&&!new RegExp(process.env.FOCUS_TEST_FILTER,'i').test(name))return;const pair=await paired(options);try{const details=await fn(pair);await check(pair);results.push({name,passed:true,...details});console.log('PASS '+name)}catch(error){results.push({name,passed:false,error:error.stack});await pair.new.screenshot({path:path.join(output,'failure-'+results.length+'.png')}).catch(()=>{});console.error('FAIL '+name+'\n'+error.stack)}finally{await pair.close();fs.writeFileSync(path.join(output,'results.json'),JSON.stringify({method:'Actual audited 1.9.4 and independent isolated bundle. Separate temporary contexts/origins, fixed Shanghai clock, same locale/theme/DPR1/viewport/zoom, copied generated data. Pixel gates run against actual rendered crops, geometry assertions and injected failing counterexamples. Native PiP/media are reported separately from system/manual experience.',results},null,2))}}
 
 (async()=>{fs.mkdirSync(output,{recursive:true});
 for(const locale of (process.env.FOCUS_VISUAL_LOCALES?.split(',')||['zh-CN','en']))for(const dark of (process.env.FOCUS_VISUAL_THEMES?.split(',').map(value=>value==='dark')||[false,true]))await run(locale+' '+(dark?'dark':'light')+' timer, flip and forest visual oracle',{locale,dark},async pair=>{
@@ -53,6 +53,23 @@ await run('widget editor draft cancel, pointer/keyboard order, visibility, colla
  await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WidgetExpanded')==='true');
  assert.equal((await layout()).expanded,'true');assert.deepEqual(await page.locator('.legacy-timer-widgets>section').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[2,0]);
  await page.getByRole('button',{name:'Edit Widgets',exact:true}).click();for(const box of await editor.getByRole('checkbox').all())if(await box.isChecked())await box.uncheck();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.equal((await layout()).visible,'');await page.getByRole('button',{name:'Add Widgets',exact:true}).click();assert.equal(await editor.locator('input:checked').count(),0);await editor.getByRole('checkbox',{name:'Focus Time of Today',exact:true}).check();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.equal((await layout()).visible,'0');return{order:'1,2,0',collapsedSurvivesReload:true,emptyVisibleListPreserved:true,restoredVisible:'0'}
+});
+
+for(const engine of (process.env.FOCUS_STANDALONE_ENGINES?.split(',')||['chromium','firefox','webkit']))await run('E28 paired immature sunlight visual reference '+engine,{locale:'en',engine},async pair=>{
+ await seed(pair);await seedRandom(pair.old);await seedRandom(pair.new);
+ await pair.old.locator('[class*=HomeHeader-forest]').click();await pair.new.locator('[data-view=forest]').click();
+ await pair.old.locator('[id^="sun-"]').first().waitFor();await pair.new.locator('[data-mature=false]').first().waitFor();
+ await screenshot(pair,'E28-'+engine+'-forest');
+ const inspect=selector=>page=>page.locator(selector).evaluateAll(nodes=>nodes.map(el=>({text:el.innerText,opacity:getComputedStyle(el).opacity,children:[...el.querySelectorAll('span,small,strong,div,img')].map(child=>({text:child.innerText,color:getComputedStyle(child).color,opacity:getComputedStyle(child).opacity,background:getComputedStyle(child).backgroundColor}))})));
+ const old=await inspect('[id^="sun-"]')(pair.old),current=await inspect('.legacy-forest-sun')(pair.new);
+ assert.equal(old.length,4);assert.equal(current.length,4);
+ assert.equal(current.filter(item=>item.opacity==='0.35').length,2);
+ assert.equal(current.filter(item=>item.opacity==='1').length,2);
+ const oldImmature=old.filter(item=>item.children.some(child=>child.opacity==='0.35'));
+ const newImmature=current.filter(item=>item.opacity==='0.35');
+ assert.deepEqual(newImmature.map(item=>item.text).sort(),oldImmature.map(item=>item.text).sort());
+ for(const item of newImmature){assert(item.children.every(child=>child.background==='rgba(0, 0, 0, 0)'));assert(item.children.some(child=>child.color==='rgb(255, 255, 255)'))}
+ return {baseline:pair.baseline,old,current};
 });
 
 await run('forest pending tooltip, mature individual/bulk collection, one-time persistence and growth animation',{locale:'en'},async pair=>{

@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { useWorkspace } from './Context';
 import { Dialog, DialogTile } from './Dialog';
 import { achievementCatalog } from '../../domain/achievements.mjs';
-import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, type ForestScene } from '../../domain/forest.mjs';
+import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, rewardMaturity, isCollectibleReward, type ForestScene } from '../../domain/forest.mjs';
 
 const artwork=import.meta.glob<string>('../../../public/img/{forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,sun-timer,sun-hand,sun,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
 const meadow=import.meta.glob<string>('../../../public/img/forest-scene-meadow-*.jpg',{query:'?url',import:'default',eager:true});
@@ -200,19 +200,22 @@ export function Forest() {
  const calendar=(state.calendar||{}) as Record<string,string>;
  const log=(state.log||[]) as {kind:string;time:number;amount:number}[];
  const [,tick]=useState(0),now=Date.now();
- const unclaimed=error?[]:rewards??[],available=unclaimed.filter(item=>item.date+day<=now);
+ const unclaimed=error||rewards===null||!Array.isArray(state.pending)?[]:(state.pending as Reward[]),available=unclaimed.filter(item=>isCollectibleReward(item,now));
  let occupied=0,readyFocus=0,nextFocus=Infinity,nextReward=Infinity;
  for(const item of unclaimed){
-  const maturity=item.date+day;
+  const maturity=rewardMaturity(item);
   if(maturity>now)nextReward=Math.min(nextReward,maturity);
   if(item.itemType!==0)continue;
   occupied+=item.powerValue;
-  if(maturity<=now)readyFocus+=item.powerValue;else nextFocus=Math.min(nextFocus,maturity);
+  if(isCollectibleReward(item,now))readyFocus+=item.powerValue;else nextFocus=Math.min(nextFocus,maturity);
  }
  useEffect(()=>{
-  if(!Number.isFinite(nextReward))return;
-  const timer=setTimeout(()=>tick(value=>value+1),Math.max(0,nextReward-Date.now()));
-  return()=>clearTimeout(timer);
+  const refreshTime=()=>tick(value=>value+1);
+  const timer=setTimeout(refreshTime,Math.min(30000,Math.max(1,nextReward-Date.now())));
+  window.addEventListener('focus',refreshTime);
+  window.addEventListener('pageshow',refreshTime);
+  document.addEventListener('visibilitychange',refreshTime);
+  return()=>{clearTimeout(timer);window.removeEventListener('focus',refreshTime);window.removeEventListener('pageshow',refreshTime);document.removeEventListener('visibilitychange',refreshTime)};
  },[nextReward,now]);
  const [filter,setFilter]=useState<'all'|'income'|'expense'>('all');
  const entries=log.filter(entry=>filter==='all'||(filter==='income'?entry.amount>0:entry.amount<0));
@@ -262,7 +265,7 @@ export function Forest() {
    requestAnimationFrame(()=>{for(const flight of flights){flight.cancel();animations.current.delete(flight)}});
   }
  }
- function explainMaturity(item:Reward){const remaining=(86400000-Date.now()+item.date)/3600000,hours=Math.max(0,Math.floor(remaining)),minutes=Math.max(0,Math.floor(60*(remaining-hours)));setTip(services.language.legacyText('frt_sun_tip',hours,minutes));if(tipTimer.current)clearTimeout(tipTimer.current);tipTimer.current=setTimeout(()=>setTip(''),2500)}
+ function explainMaturity(item:Reward){const remaining=(rewardMaturity(item)-Date.now())/3600000,hours=Math.max(0,Math.floor(remaining)),minutes=Math.max(0,Math.floor(60*(remaining-hours)));setTip(services.language.legacyText('frt_sun_tip',hours,minutes));if(tipTimer.current)clearTimeout(tipTimer.current);tipTimer.current=setTimeout(()=>setTip(''),2500)}
  const titles=['frt_pomo','frt_task','frt_login','frt_login_continue'].map(name=>services.language.legacyText(name,''));
  return <section className="legacy-forest" data-testid="forest-page">
  <div className="domain-forest-scene" inert={!!show} data-scene={forestScene} data-stage={stage} style={{backgroundImage:`url("${paintedScene}")`}}>
@@ -274,7 +277,7 @@ export function Forest() {
  </div>
    <small className="forest-next-level">{upper?t('距下一级','To next level')+' '+(upper-shown)+' g':t('最高等级','Maximum level')}</small></div><Avatar src={profile.avatar} alt=""/></div>
   <ForestTree ref={tree} scene level={level} alt={'LV.'+level}/>
-  <div ref={sunLayer} className="domain-suns">{suns.map(item=>{const ready=now-item.date>=day,remaining=day-now+item.date,hours=Math.max(0,Math.floor(remaining/3600000)),minutes=Math.max(0,Math.floor(remaining/60000)%60),point=locations.current.get(key(item))!,collecting=flying.some(row=>key(row)===key(item));return <button key={key(item)} className={'legacy-forest-sun'+(collecting?' collecting':'')} data-reward={key(item)} data-mature={ready} aria-busy={collecting} style={{left:`calc((100% - 48px) * ${point.x/332})`,top:`calc((100% - 68px) * ${point.y/379})`}} disabled={busy||blocked||collecting} title={titles[item.itemType]} aria-label={titles[item.itemType]+' '+item.powerValue+' g'} onClick={()=>{if(ready)void collect([item]);else explainMaturity(item)}}><span><img src={image('sun')} alt=""/><strong>{item.powerValue}g</strong></span><small><img src={image(ready?'sun-hand':'sun-timer')} alt=""/>{ready?t('收取','Collect'):hours+':'+String(minutes).padStart(2,'0')}</small></button>})}</div>
+  <div ref={sunLayer} className="domain-suns">{suns.map(item=>{const ready=isCollectibleReward(item,now),remaining=rewardMaturity(item)-now,hours=Math.max(0,Math.floor(remaining/3600000)),minutes=Math.max(0,Math.floor(remaining/60000)%60),point=locations.current.get(key(item))!,collecting=flying.some(row=>key(row)===key(item));return <button key={key(item)} className={'legacy-forest-sun'+(collecting?' collecting':'')} data-reward={key(item)} data-mature={ready} aria-busy={collecting} style={{left:`calc((100% - 48px) * ${point.x/332})`,top:`calc((100% - 68px) * ${point.y/379})`}} disabled={busy||blocked||collecting} title={titles[item.itemType]} aria-label={titles[item.itemType]+' '+item.powerValue+' g'} onClick={()=>{if(ready)void collect([item]);else explainMaturity(item)}}><span><img src={image('sun')} alt=""/><strong>{item.powerValue}g</strong></span><small><img src={image(ready?'sun-hand':'sun-timer')} alt=""/>{ready?t('收取','Collect'):hours+':'+String(minutes).padStart(2,'0')}</small></button>})}</div>
   {tip&&<div className="legacy-forest-tip" role="status">{tip}</div>}
   <div className="legacy-forest-actions">
    <button type="button" aria-label={settingsTitle} title={settingsTitle} onClick={()=>setMenu('settings')}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"><path d="M10 3h4l.6 2.4 1.5.9 2.4-.7 2 3.5-1.8 1.8v2.2l1.8 1.8-2 3.5-2.4-.7-1.5.9-.6 2.4h-4l-.6-2.4-1.5-.9-2.4.7-2-3.5 1.8-1.8v-2.2L3.5 9.1l2-3.5 2.4.7 1.5-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button>
