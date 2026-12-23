@@ -19,7 +19,7 @@ self.onmessage = async ({data}) => {
             const result=await backup.encodeChunked(data.snapshot,data.compressRecords,undefined,phase=>self.postMessage({type:'phase',phase}));
             self.postMessage({type:'exported',...result});
         } catch(error) {
-            self.postMessage({type:'error',code:error?.code||'failed'});
+            self.postMessage({type:'error',code:error?.code||'failed',field:error?.field,workerStack:error?.stack});
         } finally {
             self.close();
         }
@@ -30,7 +30,7 @@ self.onmessage = async ({data}) => {
             candidate=result.data;
             self.postMessage({type:'preview',summary:result.summary});
         } catch(error) {
-            self.postMessage({type:'error',code:error?.code||'failed'});
+            self.postMessage({type:'error',code:error?.code||'failed',field:error?.field,workerStack:error?.stack});
             self.close();
         }
     }

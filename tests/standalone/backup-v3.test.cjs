@@ -22,6 +22,42 @@ test('ordinary V3 export reports fallback stages, can abort before checksum, and
     assert.equal((await h.app.backupV3.inspect(archive)).counts.Task, 0);
 });
 
+test('V3 safety and ordinary exports repair only an invalid legacy Sunlight mirror from the authoritative ledger', async t => {
+    const h = await createApplication();
+    t.after(h.dispose);
+    await h.app.business.command({ type: 'addTask', values: { id: 'retained-task', name: 'Retained task' } });
+    const ledger = JSON.stringify({ version: 1, awarded: 0, fields: { Sunlight: '123', LaunchReward: '[]',
+        DailyTaskReward: '[]', PomodoroReward: '[]', TaskReward: '[]' } });
+    h.storage.setItem('FocusTodo.forestState', ledger);
+    h.storage.setItem('Sunlight', 'NaN');
+    const before = await h.app.backup.export({ format: 'json' });
+    const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');
+    const codec = createV3Backup({ crypto: webcrypto, validate: h.data.validate });
+    for (const file of [await h.app.backupV3.export(), await codec.encode(before.data)]) {
+        const { data } = await codec.open(file);
+        assert.equal(data.localStorage.Sunlight, '123');
+        assert.equal(data.localStorage['FocusTodo.forestState'], ledger);
+        assert.deepEqual(data.indexedDB, before.data.indexedDB);
+    }
+    assert.equal(h.storage.getItem('Sunlight'), 'NaN');
+    assert.equal(h.storage.getItem('FocusTodo.forestState'), ledger);
+    const malformed = structuredClone(before.data);
+    delete malformed.localStorage['FocusTodo.forestState'];
+    await assert.rejects(codec.encodeChunked(malformed), { code: 'v3-content', field: 'localStorage.Sunlight' });
+    malformed.localStorage['FocusTodo.forestState'] = JSON.stringify({ version: 1, fields: { Sunlight: 'NaN' }, awarded: 0 });
+    await assert.rejects(codec.encodeChunked(malformed), { code: 'v3-content' });
+    const invalidPayload = { schema: before.data.meta.dbVersion, created: before.data.meta.exportDate,
+        indexedDB: before.data.indexedDB, localStorage: { Sunlight: 'NaN', 'FocusTodo.forestState': ledger } };
+    const signed = Buffer.concat([Buffer.from('FTBACKUP'), Buffer.from([3, 2]), Buffer.from(JSON.stringify(invalidPayload))]);
+    await assert.rejects(codec.open(new Blob([signed, createHash('sha256').update(signed).digest()])),
+        { code: 'v3-content', field: 'localStorage.Sunlight' });
+    await h.app.backup.restoreImport('{}');
+    assert.equal(h.backups.length, 1);
+    assert.equal(h.backups[0].localStorage.Sunlight, '123');
+    assert.equal(h.backups[0].localStorage['FocusTodo.forestState'], ledger);
+    assert.deepEqual(h.backups[0].indexedDB, before.data.indexedDB);
+});
+
 test('V3 rejects unrecognized envelopes before checksumming and oversize files before reading', async t => {
     const harness = await createHarness();
     t.after(harness.dispose);

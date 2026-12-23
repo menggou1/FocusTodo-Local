@@ -24,7 +24,7 @@ export function exportV3InWorker(snapshot: BackupSnapshot, compressRecords: bool
             if (closed) return;
             if (data.type === 'phase') phase?.(data.phase);
             else if (data.type === 'exported') { dispose(); resolve({file:data.file,compressed:data.compressed,fallback:data.fallback}); }
-            else if (data.type === 'error') fail(Object.assign(new Error('V3 export failed'), {code:data.code}));
+            else if (data.type === 'error') fail(Object.assign(new Error('V3 export failed'), {code:data.code,field:data.field,workerStack:data.workerStack}));
         };
         try { worker.postMessage({type:'export',snapshot,compressRecords}); }
         catch (error) { fail(error); }

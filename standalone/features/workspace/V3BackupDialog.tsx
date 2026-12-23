@@ -142,8 +142,10 @@ export function V3BackupDialog({mode,initialFile,close,onRestored}:{mode:'export
         try { await selected.restore() }
         catch(error) {
           if(live.current){
-            const failure=error as {code?:string;rolledBack?:boolean};
+            const failure=error as {code?:string;rolledBack?:boolean;restorePhase?:string;recoveryRequired?:boolean};
             if(failure.rolledBack)setError('rolled-back');
+            else if(failure.recoveryRequired)setError(failure.restorePhase==='refresh'?'restore-refresh':failure.restorePhase==='rollback'?'restore-rollback':'restore-recovery');
+            else if(failure.code!=='cancelled'&&failure.restorePhase==='safety-backup')setError('safety-backup');
             else if(failure.code!=='cancelled')setError(failure.code||'failed');
           }
           throw error;
@@ -161,9 +163,14 @@ export function V3BackupDialog({mode,initialFile,close,onRestored}:{mode:'export
     'v3-gzip-unavailable':t('当前环境无法解压 gzip 记录。请使用支持 gzip 的浏览器检查此备份。','This browser cannot decompress gzip records. Inspect this backup in a browser with gzip support.'),
     'v3-format':t('文件不完整，或其 V3 版本不受支持。','The file is truncated or uses an unsupported V3 format.'),
     'v3-checksum':t('校验和不匹配。文件可能已损坏或被修改。','Checksum mismatch. The file may be damaged or changed.'),
-    'v3-content':t('数据含有此预览不支持的字段或引用。请保留 V1/V2 备份。','The data contains fields or references this preview does not support. Keep a V1/V2 backup.'),
+    'v3-content':exporting?t('完整 V3 备份生成失败，当前数据含有未通过校验的字段或引用。请保留现有数据。','Full V3 backup generation failed because a field or reference did not pass validation. Keep your existing data.'):
+      t('数据含有此预览不支持的字段或引用。请保留 V1/V2 备份。','The data contains fields or references this preview does not support. Keep a V1/V2 backup.'),
     'v3-active-timer':t('请先结束当前计时会话，再恢复备份。','End the current timer session before restoring this backup.'),
     'rolled-back':t('恢复写入失败，原数据已恢复。','Restore failed during writing. The previous data was restored.'),
+    'safety-backup':text.backupSafetyFailed,
+    'restore-recovery':text.backupRecoveryRequired,
+    'restore-rollback':text.backupRollbackRequired,
+    'restore-refresh':text.backupRefreshFailed,
     'confirm-save':t('无法记录这次保存确认，请重试。','Could not record this save confirmation. Try again.'),
     failed:t('操作未完成，请重试。','The operation could not be completed. Try again.'),
   };

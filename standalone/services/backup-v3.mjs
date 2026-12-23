@@ -35,7 +35,7 @@ const settings = new Set([
 ]);
 export const unrecognizedBackupSetting = key => !settings.has(key) && !excluded.has(key);
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
-function fail(code) { throw Object.assign(new Error(code), { code }); }
+function fail(code, field, cause) { throw Object.assign(new Error(code, { cause }), { code, ...(field ? { field } : {}) }); }
 
 // Count the same UTF-8 JSON bytes as the logical-size guard without keeping
 // a second, full-size byte array alongside the record chunks.
@@ -72,23 +72,40 @@ const amount = value => Number.isSafeInteger(value) && value >= 0;
 const legacyForestKeys = ['LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward'];
 function parseBackupObject(text) { return readLegacyJson(text, { strict: true }).data; }
 
+function portableSettings(snapshot) {
+    const local = Object.fromEntries(Object.entries(snapshot).filter(([name]) => settings.has(name)));
+    // Old clients could leave a stale, invalid balance mirror even after the
+    // versioned ledger became authoritative. Reconstruct that mirror from the
+    // ledger in the archive only. Full content validation below still checks
+    // the authoritative ledger and every other setting and reference.
+    if (typeof local.Sunlight === 'string' && (!local.Sunlight.trim() || !amount(Number(local.Sunlight))) &&
+        Object.hasOwn(local, 'FocusTodo.forestState')) {
+        let forest;
+        try { forest = parseBackupObject(local['FocusTodo.forestState']); }
+        catch { fail('v3-content'); }
+        const balance = forest?.fields?.Sunlight;
+        if (typeof balance === 'string' && balance.trim() && amount(Number(balance))) local.Sunlight = balance;
+    }
+    return local;
+}
+
 function inspectForest(storage, indexedDB) {
-    function legacy(fields) {
+    function legacy(fields, prefix) {
         if (fields.Sunlight !== undefined && (typeof fields.Sunlight !== 'string' ||
-            !fields.Sunlight.trim() || !amount(Number(fields.Sunlight)))) fail('v3-content');
+            !fields.Sunlight.trim() || !amount(Number(fields.Sunlight)))) fail('v3-content', prefix + '.Sunlight');
         for (const key of legacyForestKeys) {
             if (fields[key] === undefined) continue;
-            if (typeof fields[key] !== 'string') fail('v3-content');
+            if (typeof fields[key] !== 'string') fail('v3-content', prefix + '.' + key);
             const rows = parseBackupObject(fields[key] || '[]');
-            if (!Array.isArray(rows) || rows.some(row => !record(row))) fail('v3-content');
+            if (!Array.isArray(rows) || rows.some(row => !record(row))) fail('v3-content', prefix + '.' + key);
         }
     }
-    legacy(storage);
+    legacy(storage, 'localStorage');
     if (!Object.hasOwn(storage, 'FocusTodo.forestState')) return { entries: 0, pending: 0 };
     const forest = parseBackupObject(storage['FocusTodo.forestState']);
     if (!record(forest) || ![1, 2].includes(forest.version) || !record(forest.fields) ||
         !Object.hasOwn(forest.fields, 'Sunlight') || !amount(forest.awarded)) fail('v3-content');
-    legacy(forest.fields);
+    legacy(forest.fields, 'localStorage.FocusTodo.forestState.fields');
     if (forest.makeupCards !== undefined && (forest.version !== 2 || !amount(forest.makeupCards))) fail('v3-content');
     if (forest.version === 1) return { entries: 0, pending: 0 };
     const { fields, lifetime, badges, baseline, pending, focus, calendar, log, achievements } = forest;
@@ -130,7 +147,7 @@ function inspectContent(payload, validate, parsedJson = false) {
     const { indexedDB, localStorage } = payload;
     const data = { meta: { app: 'FocusTodo', exportVersion: 2, dbVersion: 3, exportDate: payload.created }, indexedDB, localStorage };
     // Validate source rows and timer semantics without modifying the candidate.
-    try { validate(data, parsedJson ? { inspectParsedJson: true } : undefined); } catch { fail('v3-content'); }
+    try { validate(data, parsedJson ? { inspectParsedJson: true } : undefined); } catch (error) { fail('v3-content', undefined, error); }
     const projects = new Set(indexedDB.Project.map(row => row.id));
     const tasks = new Set(indexedDB.Task.map(row => row.id));
     const subtasks = new Map(indexedDB.Subtask.map(row => [row.id, row]));
@@ -210,7 +227,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
         } catch (error) {
             if (signal?.aborted) signal.throwIfAborted();
             if (bytes[9] === chunkEncoding && ['v3-size','v3-chunks','v3-format','v3-checksum','v3-gzip-unavailable'].includes(error?.code)) throw error;
-            fail('v3-content');
+            fail('v3-content', error?.field, error);
         }
     }
 
@@ -222,7 +239,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
             if (phase) await phase('encoding');
             signal?.throwIfAborted();
             const { indexedDB, meta } = snapshot;
-            const localStorage = Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name)));
+            const localStorage = portableSettings(snapshot.localStorage);
             const payload = { schema: meta.dbVersion, created: meta.exportDate, indexedDB, localStorage };
             const json = encoder.encode(JSON.stringify(payload));
             if (json.length + header.length + checksumSize > maxBytes) fail('v3-size');
@@ -244,7 +261,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
             if (phase) await phase('encoding');
             const payload = { schema: snapshot.meta.dbVersion, created: snapshot.meta.exportDate,
                 indexedDB: snapshot.indexedDB,
-                localStorage: Object.fromEntries(Object.entries(snapshot.localStorage).filter(([name]) => settings.has(name))) };
+                localStorage: portableSettings(snapshot.localStorage) };
             // Retain the existing logical-size guard in addition to the new
             // stored-file and decompressed-block budgets.
             checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);

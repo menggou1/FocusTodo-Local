@@ -154,11 +154,13 @@ test('defaults require a safety backup and rollback restores earlier settings an
     await h.app.settings.set('workInterval', 600);
     const before = (await h.app.backup.export({ format: 'json' })).data;
     assert.equal((await h.app.backup.inspectImport('{}')).recovery.kind, 'defaults');
-    await assert.rejects(h.app.backup.restoreImport('{}'), /disk unavailable/);
+    await assert.rejects(h.app.backup.restoreImport('{}'), error =>
+        /disk unavailable/.test(error.message) && error.restorePhase === 'safety-backup' && !error.recoveryRequired);
     assert.deepEqual((await h.app.backup.export({ format: 'json' })).data, before);
     denyBackup = false;
     failResource=true;
-    await assert.rejects(h.app.backup.restoreImport('{}'), /simulated quota/);
+    await assert.rejects(h.app.backup.restoreImport('{}'), error =>
+        /simulated quota/.test(error.message) && error.restorePhase === 'settings-and-resources' && error.rolledBack === true);
     assert(failed);
     assert.deepEqual((await h.app.backup.export({ format: 'json' })).data, before);
     await h.app.backup.restoreImport('{}');

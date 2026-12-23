@@ -47,7 +47,7 @@ export function inspectV3InWorker(file:Blob,signal?:AbortSignal,
                 requestRestore?.(data.data);
                 break;
             case 'error':
-                fail(Object.assign(new Error('V3 inspection failed'),{code:data.code}));
+                fail(Object.assign(new Error('V3 inspection failed'),{code:data.code,field:data.field,workerStack:data.workerStack}));
                 break;
             }
         };

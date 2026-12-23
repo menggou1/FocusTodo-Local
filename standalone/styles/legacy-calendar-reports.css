@@ -428,11 +428,6 @@
   transform:translate(-50%,-100%);padding:3px 8px;border-radius:6px;background:var(--workspace-panel);
   border:1px solid var(--workspace-line);color:var(--workspace-text);white-space:nowrap;
 }
-/* A write error must not move the timeline while a card rolls back. */
-.workspace-error:has(~ .workspace-shell .calendar-content){
-  position:fixed;inset:auto 16px 16px auto;z-index:20;max-width:min(460px,calc(100vw - 32px));
-  align-items:center;border:1px solid var(--workspace-line);border-radius:8px;
-}
 @media(prefers-reduced-motion:reduce){
   .legacy-calendar-main,.legacy-calendar-actions,.legacy-calendar-pane,.workspace-shell .legacy-calendar-pane-toggle,.legacy-calendar-pane-glyph,
   .legacy-calendar .domain-time-event.schedule:not(.legacy-calendar-selection){transition:none}

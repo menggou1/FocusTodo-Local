@@ -209,7 +209,8 @@ test('settings quota failure restores the original rows and settings; rollback f
     assert.equal(h.storage.getItem('Keep'), 'original');
     assert.equal(h.storage.getItem('FocusTodo.externalNetwork'), 'true');
     h.physicalStorage.fault = method => { if (method === 'set') throw new Error('quota persists'); };
-    await assert.rejects(h.data.replace(target), /恢复与回滚未完成/);
+    await assert.rejects(h.data.replace(target), error =>
+        /恢复与回滚未完成/.test(error.message) && error.restorePhase === 'rollback' && error.recoveryRequired === true);
     const journal = (await recoveryRows(h.data)).find(row => row.id === 'settings-journal');
     assert.equal(journal.phase, 'rollback');
     h.dispose(); h.physicalStorage.fault = () => {};

@@ -226,7 +226,10 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 transactions.add(tx);
                 tx.oncomplete = () => { transactions.delete(tx); if(mode==='readwrite'&&(typeof names==='string'?names==='Task':names.includes('Task')))tasksChanged();resolve(result); };
                 tx.onabort = () => { transactions.delete(tx); reject(failure || tx.error || new Error(translate('数据库事务已取消。'))); };
-                tx.onerror = () => { failure = tx.error || failure; };
+                tx.onerror = event => {
+                    failure ||= event.target?.error || tx.error;
+                    if (failure && event.target?.source?.name) failure.store = event.target.source.name;
+                };
                 fault('transaction-start', { stores: names, mode, transaction: tx });
                 const fail = error => {
                     failure ||= error;
@@ -553,12 +556,18 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         catch (error) {
             // Persist the rollback decision with the original rows. A crash or a
             // second settings failure must resume rollback, never replay target.
-            await replaceRows(db, journal.backup, journal, operation, 'rollback');
-            operation.lease.assert();
-            try { await withImageSettings(db,operation.lease,()=>applySettings(journal.backup.localStorage)); }
-            catch (rollbackError) { throw new Error(translate('设置恢复与回滚未完成，请刷新重试；恢复日志已保留：') + rollbackError.message); }
-            await clearOperation(db, operation, true);
-            const failure = new Error(translate('设置恢复失败，数据库与设置已回滚：') + error.message);
+            try {
+                await replaceRows(db, journal.backup, journal, operation, 'rollback');
+                operation.lease.assert();
+                await withImageSettings(db,operation.lease,()=>applySettings(journal.backup.localStorage));
+                await clearOperation(db, operation, true);
+            } catch (rollbackError) {
+                const failure = new Error(translate('设置恢复与回滚未完成，请刷新重试；恢复日志已保留：') + rollbackError.message, { cause: rollbackError });
+                failure.restorePhase = 'rollback';
+                failure.restoreFailure = error;
+                throw failure;
+            }
+            const failure = new Error(translate('设置恢复失败，数据库与设置已回滚：') + error.message, { cause: error });
             failure.rolledBack = true;
             throw failure;
         }
@@ -673,7 +682,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             localOperation = operation; maintenance = true;
             emit('maintenance');
             broadcast('maintenance', null, operation);
-            let succeeded = false, settled = false;
+            let succeeded = false, settled = false, restorePhase = 'safety-backup', restoreFailure;
             try {
                 fault('maintenance-marker');
                 const backup = await snapshotUnlocked(operation);
@@ -688,6 +697,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     Object.defineProperty(target.localStorage, key, { value, enumerable: true, writable: true, configurable: true });
                 }
                 if (options.backup !== false) await download(backup, options.reset ? 'FocusTodo-pre-reset-backup' : 'FocusTodo-pre-import-backup');
+                restorePhase = 'business-rows';
                 if (options.preserveForest) {
                     for (const key of ['FocusTodo.forestState', 'Sunlight', 'LaunchReward', 'DailyTaskReward', 'PomodoroReward', 'TaskReward']) {
                         if (Object.hasOwn(backup.localStorage, key)) target.localStorage[key] = backup.localStorage[key];
@@ -695,6 +705,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 }
                 const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup,reset:options.reset===true };
                 await replaceRows(db, target, journal, operation, 'settings', options.onProgress);
+                restorePhase = 'settings-and-resources';
                 fault('replacement-committed');
                 await finishJournal(db, journal, operation);
                 succeeded = settled = true;
@@ -702,16 +713,27 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 return backup;
             } catch (error) {
                 if (error.rolledBack) settled = true;
+                error.restorePhase ??= restorePhase;
+                restoreFailure = error;
                 throw error;
             } finally {
                 // Only clear our own marker when no recovery log exists. If
                 // settings/rollback failed the durable journal remains blocked
                 // until a new owner acquires the transaction lock and recovers.
-                if (!settled) settled = await clearOperation(db, operation, false);
-                localOperation = null;
-                maintenance = !settled || invalidated || !!remoteOperation;
-                emit('maintenance-end', { succeeded, recoveryRequired: !settled });
-                if (!succeeded && settled) broadcast('maintenance-failed', null, operation);
+                try {
+                    if (!settled) settled = await clearOperation(db, operation, false);
+                } catch (error) {
+                    error.restorePhase = 'journal-cleanup';
+                    error.recoveryRequired = true;
+                    if (restoreFailure) error.restoreFailure = restoreFailure;
+                    throw error;
+                } finally {
+                    if (!settled && restoreFailure) restoreFailure.recoveryRequired = true;
+                    localOperation = null;
+                    maintenance = !settled || invalidated || !!remoteOperation;
+                    emit('maintenance-end', { succeeded, recoveryRequired: !settled });
+                    if (!succeeded && settled) broadcast('maintenance-failed', null, operation);
+                }
             }
         }));
     }

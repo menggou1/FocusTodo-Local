@@ -255,11 +255,17 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
 
     async function restorePrepared(prepared, options, didCommit) {
         wallpaper.cancel(); network.cancel(); audio?.suspend();
+        let committed = false;
         try {
             const backup = await data.replace(prepared, options);
+            committed = true;
             didCommit?.();
             await refresh();
             return backup;
+        } catch (error) {
+            error.restorePhase ??= committed ? 'refresh' : 'preflight';
+            if (data.maintenance || committed) error.recoveryRequired = true;
+            throw error;
         } finally { if (!data.maintenance && !halted) audio?.resume(); }
     }
     const emergencySettingsFor=kind=>createEmergencySettingsService({kind,crypto:backupCrypto,now,storage,journal:presetJournal,decodeImage:decodeStoredImage,
@@ -397,7 +403,9 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
             inspectImport,
             async restoreImport(input, onProgress) {
-                const prepared = await inspectImport(input);
+                let prepared;
+                try { prepared = await inspectImport(input); }
+                catch (error) { error.restorePhase = 'preflight'; throw error; }
                 return restorePrepared(prepared.data, { backup: true, preserveForest: prepared.recovery?.preserveForest === true, onProgress });
             },
             async restore(input, options) { return restorePrepared((await codec.decode(input)).data, options); },

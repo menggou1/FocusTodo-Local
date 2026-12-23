@@ -38,7 +38,7 @@ export function Dialog({ title, close, children, className='',inline=false, moti
       {appTile&&<DialogTile/>}
       <h2 id={heading}>{title}</h2>{showClose&&<button type="button" aria-label={text.close} onClick={requestClose} disabled={busy}>×</button>}
     </header>
-    {error && <p className="danger" role="alert" data-selectable>{text[error as 'blocked' | 'conflict' | 'validation' | 'failed']}</p>}
+    {error && <p className="workspace-dialog-error" role="alert" data-selectable>{text[error]}</p>}
     {content}
   </dialog>, document.body);
 }
