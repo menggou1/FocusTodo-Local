@@ -90,9 +90,9 @@ function trashRestoreReview(values, ids,projectId) {
         const groupRecords=task?.trash?.version===4&&Array.isArray(task.trash.records)?task.trash.records.map(id=>records.get(id)):[];
         const reason = task?.state !== -1 ? 'gone' : !Object.hasOwn(task, 'trash') ? 'legacy' :
             !validTrashMarker(task.trash) || invalidTasks.has(task) || invalidGroups.has(task.trash.id) ||
-            owned.has(id)&&owned.get(id).id!==projectId||
             task.trash.version===4&&groupRecords.some(row=>!focusSettlementMatches(row,ledger))||
-            !tags.every(tag => tag?.type === 3000 && tag.state === 0) ? 'unsupported' : null;
+            !tags.every(tag => tag?.type === 3000 && tag.state === 0) ? 'unsupported' :
+            owned.has(id)&&owned.get(id).id!==projectId?'list-owned':null;
         return { id, task: task ?? null, original, members, tags, records:groupRecords, reason };
     });
     const needsDestination = entries.some(entry => !entry.reason && !trashDestination(entry.original));

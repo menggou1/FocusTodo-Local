@@ -31,10 +31,11 @@ function quickDeadline(kind: 'today' | 'tomorrow' | 'nextWeek' | 'someday') {
   return endOfLocalDay(date);
 }
 
-export function TaskContextMenu({ task, x, y, close, remove, restore, inspectDeletion }: {
+export function TaskContextMenu({ task, x, y, close, remove, restore, inspectDeletion, listOwned=false }: {
   task: Entity; x: number; y: number; close(): void; remove(task:Entity):void;
   restore?: (task:Entity)=>void;
   inspectDeletion?: (task:Entity)=>void;
+  listOwned?:boolean;
 }) {
   const { services, text, queue } = useWorkspace();
   const menu = useRef<HTMLDivElement>(null), buttons = useRef<Array<HTMLButtonElement | null>>([]);
@@ -205,7 +206,8 @@ export function TaskContextMenu({ task, x, y, close, remove, restore, inspectDel
     <div ref={menu} role="menu" aria-label={services.language.locale.startsWith('zh') ? '任务操作' : 'Task actions'} className={'legacy-context-menu' + (ready ? ' ready' : '') + (open ? ' is-open' : '') + (closing ? ' is-closing' : '')}
       style={{ left: position.left, top: position.top, transformOrigin: position.originX + ' ' + position.originY }} onKeyDown={navigate}>
       {restore?<div className="legacy-context-group legacy-menu-actions">{validTrashMarker(task.trash)
-        ?<><button type="button" role="menuitem" onClick={()=>requestClose(()=>restore(task))}>{text.trashRestore}</button>
+        ?<><button type="button" role="menuitem" disabled={listOwned} onClick={()=>requestClose(()=>restore(task))}>{listOwned?
+          (services.language.locale.startsWith('zh')?'随所属清单恢复':'Restore with its list'):text.trashRestore}</button>
           {inspectDeletion&&<button type="button" role="menuitem" onClick={()=>requestClose(()=>inspectDeletion(task))}>{text.trashInspectDeletion}</button>}</>
         :<button type="button" role="menuitem" disabled>{text.trashLegacy}</button>}</div>:<>
       {!task.isFinished&&<><div className="legacy-context-group">

@@ -246,7 +246,7 @@ export interface CoreServices {
             confirm?:()=>Promise<number>;
         }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{
-            entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|null; original: Entity|null}>[];
+            entries: readonly Readonly<{id: string; name: string; reason: 'gone'|'legacy'|'unsupported'|'list-owned'|null; original: Entity|null}>[];
             destinations: readonly Entity[];
             needsDestination: boolean;
             focusRewards: readonly Readonly<{id:string;restored:number;forfeited:number;endDate:number}>[];

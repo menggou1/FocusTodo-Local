@@ -232,6 +232,8 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   const active = searchResults ?? (project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id))) : project && isTasks
     ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
   const trashRows = trashView ? [...active] : [];
+  const listTrashMembers=useMemo(()=>new Set(snapshot.projects.filter(isRecycledProject)
+    .flatMap(row=>row.projectTrash.tasks.map(task=>task.id))),[snapshot.projects]);
   const allDeletedItems=useMemo(()=>snapshot.schedules.filter(isRecycledSchedule).length+
     snapshot.records.filter(isRecycledFocus).length+snapshot.subtasks.filter(isRecycledSubtask).length+snapshot.projects.filter(isRecycledProject).length,[snapshot]);
   const deletedItemCount=trashView?allDeletedItems:0;
@@ -380,7 +382,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   }
 
   function canDropTask(task: Entity, project: Entity) {
-    if (task.state === -1) return validTrashMarker(task.trash) && task.trash.version!==4 && trashDestination(project);
+    if (task.state === -1) return !listTrashMembers.has(task.id)&&validTrashMarker(task.trash) && task.trash.version!==4 && trashDestination(project);
     return task.state === 0 && (project.state===0&&project.id===trashProjectId&&project.type===trashProjectType || !!sidebarTaskDropKind(project));
   }
 
@@ -711,7 +713,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
       restoreFocus.current={id:inspectingTrashTask.id,restored:false};
       setInspectingTrashTask(null);
     }}/>}
-    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} inspectDeletion={trashView?setInspectingTrashTask:undefined} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
+    {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} inspectDeletion={trashView?setInspectingTrashTask:undefined} listOwned={listTrashMembers.has(menuTask.id)} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
   {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}
   </div>;

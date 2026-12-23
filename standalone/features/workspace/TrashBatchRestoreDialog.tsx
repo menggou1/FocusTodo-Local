@@ -35,7 +35,8 @@ export function TrashBatchRestoreDialog({selection,close}:{selection:readonly En
         setAcceptExcluded(false);
         setAttempt(value=>value+1);
     };
-    const reasons={gone:text.trashBatchGone,legacy:text.trashBatchLegacy,unsupported:text.trashBatchUnsupported};
+    const reasons={gone:text.trashBatchGone,legacy:text.trashBatchLegacy,unsupported:text.trashBatchUnsupported,
+      'list-owned':services.language.locale.startsWith('zh')?'请在已删除清单及分类中恢复所属清单。':'Restore its list under Deleted lists and categories.'};
     return <Dialog title={text.trashBatchRestore} className="legacy-backup-dialog task-trash-restore task-trash-batch"
         close={()=>{if(!pending)close()}}>{dismiss=>
         <form onSubmit={async event=>{

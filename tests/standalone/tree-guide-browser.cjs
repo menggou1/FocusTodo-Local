@@ -43,7 +43,7 @@ async function measure(tree) {
 const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != '+expected);
 
 (async()=>{
-    const server=createAppServer();
+    const server=createAppServer({root:process.env.FOCUS_TREE_GUIDE_APP_ROOT});
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
     const browser=await launch(process.env.FOCUS_TREE_GUIDE_ENGINE||'chromium');

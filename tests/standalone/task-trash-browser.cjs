@@ -291,6 +291,9 @@ async function linkedTrash(browser,origin,url){
         };
         await removeList();
         const section=page.getByRole('region',{name:'Deleted lists and categories'});
+        await page.locator(`[data-task-id="${id}"]`).click({button:'right'});
+        assert(await menu(page,'Restore with its list').isDisabled());
+        await page.keyboard.press('Escape');await page.getByRole('menu').waitFor({state:'detached'});
         await section.getByRole('button',{name:'Restore',exact:true}).click();
         const listReview=page.getByRole('dialog',{name:'Restore list and related items'});
         await listReview.getByText(/Restore 2 tasks/).waitFor();await shot('linked-list-restore');
@@ -791,10 +794,13 @@ async function batchRestore(browser,origin,url,locale,colorScheme,width){
         await accept.check();await submit.click();await dialog.waitFor({state:'detached'});
         await page.waitForFunction(()=>document.activeElement===document.querySelector('main h1'));
         await page.getByText(local('Restored: 2','已恢复 3 项'),{exact:true}).waitFor();
-        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),'1');
+        const expectedTrash=zh?'2':'3';
+        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),expectedTrash);
         await page.reload();await ready(page);await page.setViewportSize({width:1280,height:900});await select(page,trashLabel);
         await task(page,'Historical tombstone').waitFor();
-        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),'1');
+        assert.equal((await page.getByTestId('trash-total').innerText()).trim(),expectedTrash);
+        const projects=page.getByRole('region',{name:local('Deleted lists and categories','已删除清单及分类')});
+        assert.equal(await projects.getByRole('listitem').count(),zh?1:2);
         const stored=new Map((await read(page,'Task')).map(row=>[row.id,row]));
         for(const id of ids){
             assert.equal(stored.get(id).projectId,zh?'destination':'id-task-tasks');

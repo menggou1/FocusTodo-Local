@@ -787,7 +787,7 @@ test('lists restore their exact task groups and folder and tag restore only thei
     assert.deepEqual(new Set(deleted.projectTrash.tasks.map(item=>item.id)),new Set([one.id,two.id]));
     const childTask=(await rows(data,'Task')).find(row=>row.id===two.id);
     await assert.rejects(restore(app,childTask,listId),{code:'conflict'});
-    assert.equal((await app.business.prepareTrashRestore([two.id])).entries[0].reason,'unsupported');
+    assert.equal((await app.business.prepareTrashRestore([two.id])).entries[0].reason,'list-owned');
     const file=await app.backupV3.export();
     await (await target.app.backupV3.prepareRestore(file)).restore();
     assert.deepEqual((await rows(target.data,'Project')).find(row=>row.id===list.id),deleted);

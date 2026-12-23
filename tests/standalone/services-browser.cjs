@@ -191,7 +191,7 @@ async function main() {
                         await startServices();
                         let blocked=false;try{await verifyOldIsolation()}catch(_){blocked=true}if(!blocked)throw new Error('Old client accepted C persistence');
                         await coreServices.business.command({type:'addTask',values:{id:'sentinel',name:'Keep'}});
-                        await coreServices.repository.write(['LocalMeta'],tx=>tx.objectStore('LocalMeta').put({id:'client-protocol',protocol:2,family:'FocusTodoStandalone'}));
+                        await coreServices.repository.write(['LocalMeta'],tx=>tx.objectStore('LocalMeta').put({id:'client-protocol',protocol:3,family:'FocusTodoStandalone'}));
                         try{await coreServices.business.command({type:'updateTask',id:'sentinel',changes:{name:'discard'}});throw new Error('New protocol was accepted')}
                         catch(error){if(error.code!=='incompatible-client')throw error}
                         coreServices.dispose();
@@ -203,7 +203,7 @@ async function main() {
                     await page.evaluate(async () => {
                         await startServices();
                         await coreServices.business.command({type:'addTask',values:{id:'sentinel',name:'Keep'}});
-                        await coreServices.repository.write(['LocalMeta'],tx=>tx.objectStore('LocalMeta').put({id:'client-protocol',protocol:2,family:'FocusTodoStandalone'}));
+                        await coreServices.repository.write(['LocalMeta'],tx=>tx.objectStore('LocalMeta').put({id:'client-protocol',protocol:3,family:'FocusTodoStandalone'}));
                         // A pending native success event can outlive disposal. Arrange
                         // the actual incompatible protocol request's listener order
                         // deterministically rather than racing two tabs on a timer.
@@ -213,7 +213,7 @@ async function main() {
                             const request = get.call(this,key);
                             if (!disposedDuringGuard && this.name === 'LocalMeta' && key === 'client-protocol') {
                                 request.addEventListener('success', () => {
-                                    if (request.result?.protocol !== 2 || disposedDuringGuard) return;
+                                    if (request.result?.protocol !== 3 || disposedDuringGuard) return;
                                     disposedDuringGuard = true;
                                     coreServices.dispose();
                                 }, {once:true});
@@ -236,7 +236,7 @@ async function main() {
                                 tx.onabort = () => { db.close(); reject(tx.error); };
                             };
                         });
-                        if (persisted[0] !== 'Keep' || persisted[1] !== 2) throw new Error('Disposed guard changed persisted data');
+                        if (persisted[0] !== 'Keep' || persisted[1] !== 3) throw new Error('Disposed guard changed persisted data');
                     });
                 });
                 await run(browser, engine, 'native fetch rejects redirects before the target is contacted; image conversion and theme persistence work', async ({page}) => {
