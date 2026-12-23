@@ -1,5 +1,5 @@
 import {useState,useSyncExternalStore} from 'react';
-import {isRecycledFocus,readFocusTrashLedger,focusTrashReason} from '../../domain/focus-trash.mjs';
+import {isRecycledFocus,readFocusTrashLedger,focusTrashReason,focusEntitlementReview} from '../../domain/focus-trash.mjs';
 import type {BusinessSnapshot,Entity} from '../../services/core.mjs';
 import {confirmInApp} from '../../services/confirmation';
 import {useWorkspace} from './Context';
@@ -21,11 +21,21 @@ export function FocusTrash({snapshot}:{snapshot:BusinessSnapshot}){
         unknown:t('未知字段需核对。','Unknown fields require review.'),invalid:t('回收标记无效。','Invalid trash marker.')};
     const reason=(row:Entity,purge:boolean)=>focusTrashReason(row,snapshot,ledger,purge);
     async function act(purge:boolean){
+        if(!ledger)return;
+        const rewardReview=focusEntitlementReview(selection,ledger,purge);
         const title=purge?t('永久删除专注记录','Permanently delete focus records'):t('恢复专注记录','Restore focus records');
-        const message=purge?t(`永久删除选中的 ${selection.length} 条专注记录？此操作不可撤销。`,`Permanently delete ${selection.length} selected focus records? This cannot be undone.`):
+        let message=purge?t(`永久删除选中的 ${selection.length} 条专注记录？此操作不可撤销。`,`Permanently delete ${selection.length} selected focus records? This cannot be undone.`):
             t('恢复所选专注记录及其原时间和关联。','Restore the selected focus records with their original times and links.');
+        if(rewardReview.length){
+            const restored=rewardReview.reduce((sum,row)=>sum+row.restored,0),forfeited=rewardReview.reduce((sum,row)=>sum+row.forfeited,0);
+            message+=' '+t(`恢复阳光 ${restored} g，永久放弃 ${forfeited} g。`,`Restore ${restored} g sunlight, permanently forfeit ${forfeited} g.`);
+            for(const entry of rewardReview){
+                const row=selection.find(item=>item.id===entry.id)!;
+                message+='\n'+new Date(Number(row.endDate)).toLocaleString(services.language.locale)+' · '+t(`恢复 ${entry.restored} g／放弃 ${entry.forfeited} g`,`Restore ${entry.restored} g / forfeit ${entry.forfeited} g`);
+            }
+        }
         if(!await confirmInApp(title,message,title))return;
-        if(await run(()=>services.business.command({type:purge?'purgeFocusRecords':'restoreFocusRecords',rows:selection})))setSelected(new Set());
+        if(await run(()=>services.business.command({type:purge?'purgeFocusRecords':'restoreFocusRecords',rows:selection,rewardReview})))setSelected(new Set());
     }
     return <section className="workspace-task-group" aria-label={t('已删除专注记录','Deleted focus records')}>
         <h2>{t('已删除专注记录','Deleted focus records')} · {rows.length}</h2>

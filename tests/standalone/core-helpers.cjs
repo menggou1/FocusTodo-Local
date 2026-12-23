@@ -53,7 +53,12 @@ const seed = (data, table, values) => data.write([table], tx => {
     for (const value of values) tx.objectStore(table).put(value);
 });
 
-module.exports = { MemoryStorage, createHarness, rows, seed };
+async function seedForest(data,storage,raw){
+    await seed(data,'LocalMeta',[{id:'forest-ledger',raw}]);
+    storage.setItem('FocusTodo.forestState',raw);
+    await data.refreshForestLedger();
+}
+module.exports = { MemoryStorage, createHarness, rows, seed, seedForest };
 module.exports.createApplication = async options => {
     const harness = await createHarness(options);
     const { createCoreServices } = await import('../../standalone/services/core.mjs');

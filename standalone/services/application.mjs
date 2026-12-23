@@ -85,6 +85,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const refresh = async () => {
         if (disposed || halted || !ready || data.maintenance) return;
         await data.refreshImageSettings();
+        await data.refreshForestLedger();
+        forest?.notifyChanged();
         settings.refresh(); presets.refresh();
         await refreshWorkspace();
     };
@@ -132,7 +134,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         onIntent(field, value) { if (field === 'externalNetwork' && !value) { network.cancel();wallpaper.cancel(); } } });
     const language = createLanguageService({ settings, catalog, languages, encodeBase64 });
     const notifications = createNotificationService({ api: notification, focus, onError: report, icon: notificationIcon });
-    business = createBusinessService({ data, core, now, randomUUID, settings, translate, onError: report, fault, readPurgeLedger:()=>storage.getItem('FocusTodo.forestState'), onTaskCompleted() {
+    business = createBusinessService({ data, core, now, randomUUID, settings, translate, onError: report, fault, readPurgeLedger:data.getForestSnapshot, onTaskCompleted() {
         if (settings.getSnapshot().completeSoundEnabled) audio?.effect('Complete.m4a');
     } });
     if (createAudio) audio = createAudioService({ createAudio, locks, settings, visible, onError: report, notice: message => onEvent('notice', message) });
@@ -173,8 +175,8 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     const wallpaper = createWallpaperService({ themes, settings, network, image, parseImage: themeFactory.bingImageFromResponse, now, randomUUID });
     reminders = createReminderService({ business, storage, data, notifications, now, setTimeout: schedule, clearTimeout: cancel, onError: report, title: () => language.locale.startsWith('zh') ? '任务到时提醒' : 'Task reminder' });
     const release = createReleaseService({ metadata: releases, storage, data, language });
-    forest = createForestService({ data, storage, now });
-    const refreshObserved = () => { forest.notifyChanged(); refresh().catch(report); if (!channel) void refreshConfirmedSave(); };
+    forest = createForestService({ data, now });
+    const refreshObserved = () => { refresh().catch(report); if (!channel) void refreshConfirmedSave(); };
     const unobserve = observe({ refresh: refreshObserved, suspend: () => audio?.suspend(),
         resume: () => { audio?.resume(); refreshObserved(); }, visibility: () => { audio?.update(); if (visible()) refreshObserved(); },
         interaction: () => audio?.update() });

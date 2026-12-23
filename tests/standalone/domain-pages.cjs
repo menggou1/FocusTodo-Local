@@ -1,7 +1,7 @@
 const {installV3ExportProbe}=require('./v3-export-probe.cjs');
 const {forestUI}=require('./forest-ui.cjs');
 /* End-to-end D04–D08 operations on generated data and ephemeral isolated origins. */
-const {logicalSettings,seedSettingsFixture,waitLogicalSetting,waitForestReady,readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,seedForestFixture,waitLogicalSetting,waitForestReady,readV3Archive,assert,fs,path,root,evidence,launch,contextFor,assertNoLegacyRuntime,downloadCompatibility}=require('./helpers.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {crc32,gzipSync}=require('node:zlib');
 const results=[],versions={};
@@ -738,14 +738,15 @@ function snapshot(page){return page.evaluate(async()=>{
     if(width===375){
      await page.getByTestId('close-page').click();
      await forest.waitFor({state:'detached'});
-     await page.evaluate(key=>{
+     const raw=await page.evaluate(key=>{
       const state=JSON.parse(localStorage.getItem(key));
       const rows=Array.from({length:16},(_,n)=>({kind:'collect',amount:1,time:Date.now()-60000*(n+1)}));
       state.log.unshift(...rows);
       state.fields.Sunlight=String(Number(state.fields.Sunlight)+rows.length);
       state.lifetime+=rows.length;
-      localStorage.setItem(key,JSON.stringify(state));
+      return JSON.stringify(state);
      },ledgerKey);
+     await seedForestFixture(page,'FocusTodoStandalone.data.',raw);
      await page.reload();await ready(page);
      await page.locator('[data-view=forest]').click();
      await forest.locator('.forest-capacity strong').waitFor();
@@ -846,11 +847,10 @@ function snapshot(page){return page.evaluate(async()=>{
    },ledgerKey);
    await closePage(page);await forest.waitFor({state:'detached'});
    async function seed(balance,id){
-    await page.evaluate(async({ledgerKey,balance,id})=>{
+    const raw=await page.evaluate(async({ledgerKey,balance,id})=>{
      const ledger=JSON.parse(localStorage.getItem(ledgerKey));
      ledger.fields.Sunlight=String(balance);ledger.lifetime=Math.max(ledger.lifetime,balance);
-     localStorage.setItem(ledgerKey,JSON.stringify(ledger));
-     if(!id)return;
+     if(!id)return JSON.stringify(ledger);
      await new Promise((resolve,reject)=>{
       const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
       request.onsuccess=()=>{
@@ -859,7 +859,9 @@ function snapshot(page){return page.evaluate(async()=>{
        tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error);
       };
      });
+     return JSON.stringify(ledger);
     },{ledgerKey,balance,id});
+    await seedForestFixture(page,'FocusTodoStandalone.data.',raw);
     await page.reload();await ready(page);await open();
    }
    await seed(1599,'stage-automatic-focus');
@@ -918,12 +920,13 @@ function snapshot(page){return page.evaluate(async()=>{
     const fixture=origin+'/forest-makeup-fixture.html';
     await page.route(fixture,route=>route.fulfill({contentType:'text/html',body:'<title>Makeup fixture</title>'}));
     await page.goto(fixture);
-    await page.evaluate(key=>{
+    const raw=await page.evaluate(key=>{
      const state=JSON.parse(localStorage.getItem(key));
      state.fields.Sunlight='100';state.lifetime=100;state.badges=2;state.calendar={'2026-11-08':'real'};
      state.log=[];delete state.makeupCards;
-     localStorage.setItem(key,JSON.stringify(state));
+     return JSON.stringify(state);
     },ledgerKey);
+    await seedForestFixture(page,'FocusTodoStandalone.data.',raw);
     const readyForest=async tab=>{
      await ready(tab);await tab.locator('[data-view=forest]').click();
      const forest=tab.getByTestId('forest-page');
@@ -1079,12 +1082,12 @@ function snapshot(page){return page.evaluate(async()=>{
    const collect=page.getByRole('button',{name:/Collect all \(6 g\)/});
    await collect.waitFor();
    await page.evaluate(()=>{
-    const set=Storage.prototype.setItem;
-    Storage.prototype.setItem=function(key,value){
-     if(key.endsWith('FocusTodo.forestState')&&JSON.parse(value).log.at(-1)?.kind==='collect'){
-      Storage.prototype.setItem=set;window.forestFault=true;throw Error('Injected quota failure');
+    const put=IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put=function(row){
+     if(this.name==='LocalMeta'&&row.id==='forest-ledger'&&JSON.parse(row.raw).log.at(-1)?.kind==='collect'){
+      IDBObjectStore.prototype.put=put;window.forestFault=true;throw Error('Injected quota failure');
      }
-     return set.call(this,key,value);
+     return put.apply(this,arguments);
     };
    });
    await collect.click();await page.waitForFunction(()=>window.forestFault&&!document.querySelector('.legacy-forest-sun.collecting'));
@@ -1218,8 +1221,8 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.route(fixture,r=>r.fulfill({contentType:'text/html',body:'<title>Forest fixture</title>'}));
    await page.goto(fixture);
    const day=86400000,time=await page.evaluate(()=>Date.now());
+   await seedForestFixture(page,'FocusTodoStandalone.data.',JSON.stringify({version:1,awarded:0,fields:{Sunlight:'100'}}));
    await page.evaluate(async({time,day})=>{
-    localStorage.setItem('FocusTodoStandalone.data.FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{Sunlight:'100'}}));
     const db=await new Promise(resolve=>{const q=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);q.onsuccess=()=>resolve(q.result)});
     await new Promise((resolve,reject)=>{const tx=db.transaction(['Pomodoro','Task'],'readwrite');
      for(const [id,delay] of [['first',8000],['second',3600000],['third',7200000],['clipped',7300000]])

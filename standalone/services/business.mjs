@@ -6,8 +6,10 @@ import { folderProjects, orderedProjects } from '../domain/project-order.mjs';
 import { orderedTasks, taskMoveOrders } from '../domain/task-order.mjs';
 import { sidebarTaskChanges } from '../domain/task-edits.mjs';
 import {isRecycledSchedule,isScheduleFence,scheduleRestoreAvailable,schedulePurgeAvailable} from '../domain/schedule-trash.mjs';
-import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason} from '../domain/focus-trash.mjs';
+import {isRecycledFocus,isFocusFence,readFocusTrashLedger,focusTrashReason,focusEntitlementReview} from '../domain/focus-trash.mjs';
 import {isRecycledSubtask,isSubtaskFence,subtaskTrashAvailability} from '../domain/subtask-trash.mjs';
+import {forestLedgerId,forestStorageKey,readForestState,reconcileForest,pauseFocusReward} from './forest.mjs';
+import {inspectForest} from './backup-v3.mjs';
 
 const tables = ['Project', 'Task', 'Subtask', 'Schedule', 'Pomodoro', 'TimerSession'];
 const names = ['projects', 'tasks', 'subtasks', 'schedules', 'records', 'sessions'];
@@ -31,13 +33,20 @@ function indexTaskSearch({ projects, tasks, subtasks }) {
     return [...index.values()];
 }
 
-function collect(tx, done, fail, apply, beforeCommit = () => {}) {
-    const values = {}; let pending = tables.length;
+function collect(tx, done, fail, apply, beforeCommit = () => {}, withForest=false) {
+    const values = {}; let pending = tables.length+Number(withForest);
+    const consume=()=>{
+        if (!--pending) { try { const result = apply(values); beforeCommit(tx); done(result); } catch (error) { fail(error); } }
+    };
+    if(withForest){
+        const ledger=tx.objectStore('LocalMeta').get(forestLedgerId);
+        ledger.onsuccess=()=>{values.ledger=ledger.result?.raw;consume()};
+    }
     for (let index = 0; index < tables.length; index++) {
         const request = tx.objectStore(tables[index]).getAll();
         request.onsuccess = () => {
             values[names[index]] = request.result;
-            if (!--pending) { try { const result = apply(values); beforeCommit(tx); done(result); } catch (error) { fail(error); } }
+            consume();
         };
     }
 }
@@ -203,7 +212,22 @@ function emptyTrashReview(values,readLedger){
         const reason=focusTrashReason(row,values,ledger,true);
         if(reason)return {counts,total,reason:reason==='pending'?'pending-rewards':reason==='ledger'?'unverified-rewards':'relations'};
     }
-    return {counts,total,reason:null,groups,independent,schedules,records};
+    return {counts,total,reason:null,groups,independent,schedules,records,focusRewards:focusEntitlementReview(records,ledger,true)};
+}
+
+
+function settleFocusTrash(state,rows,review){
+    const byId=new Map(rows.map(row=>[row.id,row]));
+    for(const entry of review){
+        const row=byId.get(entry.id),key='id:'+entry.id;
+        const entitlement=row.focusTrash.entitlement;
+        state.focus[key]=entry.restored;
+        if(entry.restored)state.pending.push({itemType:0,id:row.id,date:entitlement.date,powerValue:entry.restored});
+        if(entry.forfeited){
+            state.focusForfeited??={};
+            state.focusForfeited[key]=(state.focusForfeited[key]||0)+entry.forfeited;
+        }
+    }
 }
 
 const taskFence=id=>({id,state:-1,trash:permanentTrashMarker()});
@@ -254,10 +278,17 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         if (batch) invariant(Array.isArray(batch) && batch.length > 0 && batch.length <= 2000 && batch.every(item => ['updateTask','addSubtask','updateSubtask','removeSubtask','updateProject','removeProject'].includes(item.type)), 'Invalid atomic command batch');
         const write=['confirmPermanentTaskDeletion','confirmPermanentTaskBatch','purgeSchedules','restoreFocusRecords','purgeFocusRecords',
             'purgeSubtasks','confirmEmptyTrash'].includes(request.type)?data.writePermanentTrash:data.write;
-        const result = await write(tables, (tx, done, fail) => collect(tx, done, fail, values => {
+        const withForest=['removeRecord','restoreFocusRecords','purgeFocusRecords','confirmEmptyTrash'].includes(request.type);
+        let forestWrite;
+        const result = await write(tables, (tx, done, fail) => collect(tx, value=>done(value,forestWrite), fail, values => {
             const find = (name, id) => { const row = values[name].find(row => row.id === id && row.state !== -1); invariant(row, 'Record no longer exists', 'conflict'); return row; };
             const put = (table, row) => { tx.objectStore(table).put(row); const list = values[names[tables.indexOf(table)]]; const index = list.findIndex(item => item.id === row.id); if (index >= 0) list[index] = row; else list.push(row); return row; };
             const update = (table, row, changes) => put(table, { ...row, ...changes, id: row.id, sync: 0 });
+            const writeLedger=state=>{
+                const raw=JSON.stringify(state);
+                inspectForest({[forestStorageKey]:raw},{Task:values.tasks,Subtask:values.subtasks,Pomodoro:values.records});
+                tx.objectStore('LocalMeta').put({id:forestLedgerId,raw});forestWrite=raw;
+            };
             const eraseTaskGroup = review => {
                 for(const child of review.children){
                     const fence=groupChildFence(child.id,review.task.id);
@@ -418,6 +449,10 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 for(const row of review.independent)put('Subtask',subtaskFence(row.id,row.taskId));
                 for(const row of review.schedules)put('Schedule',scheduleFence(row.id));
                 for(const row of review.records)put('Pomodoro',focusFence(row.id));
+                if(review.focusRewards.length){
+                    const ledger=readForestState(values.ledger,true);
+                    settleFocusTrash(ledger,review.records,review.focusRewards);writeLedger(ledger);
+                }
                 return review.total;
             }
             case 'restoreTask': {
@@ -585,7 +620,14 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 invariant(visibleRecord({ ...next, state: 0 }) && next.interval <= 28800 && next.pomodoroInterval > 0 && next.pomodoroInterval <= 28800, 'Invalid focus record');
                 if(input.type==='removeRecord'){
                     invariant(row.state===undefined||[0,1].includes(row.state),'Unsupported focus state');
-                    next.focusTrash={version:1,deletedAt:now(),previousState:row.state??null};
+                    if(row.emergencyHistory===true)next.focusTrash={version:1,deletedAt:now(),previousState:row.state??null};
+                    else {
+                        const ledger=readForestState(values.ledger,true);
+                        if(ledger.version===1)reconcileForest(ledger,now(),{Task:values.tasks,Pomodoro:[...values.records]});
+                        next.focusTrash={version:3,deletedAt:now(),previousState:row.state??null,entitlement:pauseFocusReward(ledger,row)};
+                        invariant(isRecycledFocus(next),'Invalid focus trash marker');
+                        update('Pomodoro',row,next);writeLedger(ledger);return next;
+                    }
                     invariant(isRecycledFocus(next),'Invalid focus trash marker');
                 }
                 if (input.type !== 'removeRecord') assertOutsideTrash(next);
@@ -602,7 +644,10 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     invariant(!focusTrashReason(row,values,ledger,purge),'Focus trash operation unavailable','trash-unavailable');
                     return row;
                 });
-                return rows.map(row=>{
+                const rewardReview=focusEntitlementReview(rows,ledger,purge);
+                invariant(rows.every(row=>row.focusTrash.version===1)||sameValue(rewardReview,input.rewardReview),
+                    'Focus reward allocation changed; review again','conflict');
+                const restored=rows.map(row=>{
                     if(purge){
                         const fence=focusFence(row.id);
                         invariant(isFocusFence(fence),'Invalid focus fence');
@@ -613,10 +658,16 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                     else restored.state=focusTrash.previousState;
                     return put('Pomodoro',restored);
                 });
+                if(rewardReview.length){
+                    const state=readForestState(values.ledger,true);
+                    settleFocusTrash(state,rows,rewardReview);writeLedger(state);
+                }
+                return restored;
             }
             default: invariant(false, 'Unknown business command');
             }}; return batch ? batch.map(apply) : apply(input);
-        }, tx => fault('business-commit', { transaction: tx })));
+        }, tx => fault('business-commit', { transaction: tx }),withForest));
+        if(forestWrite)try{await data.publishForestLedger()}catch(error){onError?.(error)}
         try { committed?.(result); } catch (error) { onError?.(error); }
         if (request.type === 'completeTask') {
             try { onTaskCompleted(); } catch (error) { onError?.(error); }
@@ -685,6 +736,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 guard();return result;
             },{inspect:true,resourcePreparation:true}));
             return Object.freeze({counts:review.counts,total:review.total,reason:review.reason,
+                forfeitedSunlight:review.focusRewards?.reduce((sum,item)=>sum+item.forfeited,0)??0,
                 ...(!review.reason?{confirm:()=>command({type:'confirmEmptyTrash',review})}:{})});
         },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,

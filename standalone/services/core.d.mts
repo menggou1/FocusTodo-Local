@@ -103,7 +103,7 @@ export interface BusinessSnapshot {
 }
 export type BusinessCommand =
     | { type: 'restoreSchedules' | 'purgeSchedules'; rows: readonly Entity[] }
-    | { type: 'restoreFocusRecords' | 'purgeFocusRecords'; rows: readonly Entity[] }
+    | { type: 'restoreFocusRecords' | 'purgeFocusRecords'; rows: readonly Entity[]; rewardReview?: readonly {id:string;restored:number;forfeited:number}[] }
     | { type: 'restoreSubtasks' | 'purgeSubtasks'; rows: readonly Entity[] }
     | { type: 'addProject' | 'addSubtask' | 'addSchedule' | 'addRecord'; values: CompatibleRecord }
     | { type: 'addTask'; values: CompatibleRecord; folderId?: string }
@@ -239,6 +239,7 @@ export interface CoreServices {
         prepareEmptyTrash():Promise<Readonly<{
             counts:Readonly<{tasks:number;subtasks:number;schedules:number;focus:number;lists:number}>;
             total:number;reason:'empty'|'limit'|'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null;
+            forfeitedSunlight:number;
             confirm?:()=>Promise<number>;
         }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{

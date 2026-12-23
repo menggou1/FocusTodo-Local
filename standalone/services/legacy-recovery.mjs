@@ -81,6 +81,8 @@ export function prepareLegacyRecovery(input, { defaultBackup, defaultProjects, v
         (Array.isArray(indexedDB.Subtask)&&indexedDB.Subtask.some(row=>row?.trashGroup?.version===2||row?.subtaskTrash?.version===2))||
         (Array.isArray(indexedDB.Pomodoro)&&indexedDB.Pomodoro.some(row=>row?.focusTrash?.version===2)))
         throw new Error(translate('永久删除标记需要完整 V3 备份。','Permanent deletion markers require a complete V3 backup.'));
+    if(Array.isArray(indexedDB.Pomodoro)&&indexedDB.Pomodoro.some(row=>row?.focusTrash?.version===3))
+        throw new Error(translate('专注奖励结算标记需要完整 V3 备份。','Focus reward settlement markers require a complete V3 backup.'));
     const knownTables = Object.keys(indexedDB).filter(key => tables.includes(key));
     if (!knownTables.length && !(meta.app === 'FocusTodo' && [1, 2].includes(meta.exportVersion))) fail('format');
     const repairs = { defaulted: 0, linked: 0, removedInvalid: 0, missingTables: [], omitted: {}, ignoredSettings: 0,

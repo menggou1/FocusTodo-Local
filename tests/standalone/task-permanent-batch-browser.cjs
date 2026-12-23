@@ -1,5 +1,5 @@
 /* Permanent erasure is executed only in these isolated synthetic profiles. */
-const {assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {seedForestFixture,assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.argv.includes('--standalone'),zh=standalone,label=standalone?'standalone':'formal';
@@ -63,9 +63,10 @@ async function layout(dialog){
     await select(p,trash);
     await put(p,'Pomodoro',[{id:'keep-history',taskId:live,subtaskId:'',state:0,interval:60,pomodoroInterval:60,endDate:clock.valueOf()-3*86400000,sync:0}]);
     // Nonempty unrelated history and settlement/pending data must survive erasure.
-    await p.evaluate(({key,id})=>{const ledger=JSON.parse(localStorage.getItem(key));ledger.focus['id:keep-history']=1;
-        ledger.pending.push({itemType:1,id,date:Date.now()-86400000,powerValue:7});localStorage.setItem(key,JSON.stringify(ledger));
+    const seededLedger=await p.evaluate(({key,id})=>{const ledger=JSON.parse(localStorage.getItem(key));ledger.focus['id:keep-history']=1;
+        ledger.pending.push({itemType:1,id,date:Date.now()-86400000,powerValue:7});return JSON.stringify(ledger);
     },{key:prefix+'FocusTodo.forestState',id:near});
+    await seedForestFixture(p,prefix,seededLedger);
     await p.reload();await p.getByTestId('app-shell').waitFor();await select(p,trash);
     if(zh)await p.setViewportSize({width:375,height:740});
     const preview=p.getByRole('dialog',{name:reviewTitle,exact:true}),confirm=p.getByRole('dialog',{name:confirmTitle,exact:true});
@@ -83,11 +84,11 @@ async function layout(dialog){
     await shot(p,'mixed');await close();assert.deepEqual(await state(p),initial);await selectTask('Historical tombstone',false);
     const walletKey=prefix+'FocusTodo.forestState',wallet=initial.storage[walletKey],pending=JSON.parse(wallet);
     pending.pending.push({itemType:1,id:otherId,date:Date.now()-86400000,powerValue:5});
-    await p.evaluate(({key,value})=>localStorage.setItem(key,value),{key:walletKey,value:JSON.stringify(pending)});
+    await seedForestFixture(p,prefix,JSON.stringify(pending));
     await open();await preview.getByText(t(/Linked unclaimed rewards exist/,/仍有关联未领取奖励/)).waitFor();
     assert((await preview.getByRole('row').filter({hasText:second}).innerText()).includes('5 g'));
     assert.equal(await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).count(),0);await close();
-    await p.evaluate(({key,value})=>localStorage.setItem(key,value),{key:walletKey,value:wallet});
+    await seedForestFixture(p,prefix,wallet);
     await open();await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).waitFor();await layout(preview);await shot(p,'review');
     const body=preview.locator('[data-local-scroll]');
     assert(await body.evaluate(el=>{const first=el.querySelector('p').getBoundingClientRect(),r=el.getBoundingClientRect();return first.top>=r.top&&first.bottom<=r.bottom}));

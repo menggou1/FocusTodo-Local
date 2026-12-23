@@ -1,6 +1,6 @@
 const test = require('node:test'), assert = require('node:assert/strict');
 const vm = require('node:vm'), fs = require('node:fs');
-const { createApplication, rows, seed, MemoryStorage } = require('./core-helpers.cjs');
+const { createApplication, rows, seed, seedForest, MemoryStorage } = require('./core-helpers.cjs');
 const { localData } = require('../helpers/local-data.cjs');
 const { legacyOracle } = require('./legacy-oracle.cjs');
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -263,9 +263,10 @@ test('project visibility/folders/reordering and schedule/record edits preserve u
     assert.equal(h.app.business.getSnapshot().subtasks[0].state,-1);
 });
 test('forest migrates balances, clips pending once and posts actual collectible grams atomically',async t=>{
-    const h=await createApplication();t.after(h.dispose);
+    let failForest=false;
+    const storage=new MemoryStorage();storage.setItem('FocusTodoStandalone.data.Sunlight','700000');
+    const h=await createApplication({storage,application:{fault(point){if(failForest&&point==='forest-ledger-commit')throw Error('quota')}}});t.after(h.dispose);
     const forest=h.app.forest,now=h.clock.value,day=86400000;
-    h.storage.setItem('Sunlight','700000');
     const focus=(id,age,seconds)=>({id,interval:seconds,endDate:now-age,state:0});
     await seed(h.app.repository,'Pomodoro',[focus('expired',2*day,240),focus('small',day+1,59),...['a','b','c','d'].map(id=>focus(id,day,99999)),focus('fresh',1,120)]);
     const pending=await forest.rewards(),s=forest.read();
@@ -273,9 +274,9 @@ test('forest migrates balances, clips pending once and posts actual collectible 
     assert.deepEqual(pending.map(row=>row.powerValue),[1,480,480,479]);assert.equal(s.focus['id:d'],0);assert.equal(s.focus['id:expired'],0);
     await forest.purchase('badge');assert.equal(forest.get('Sunlight'),4200);assert.equal(forest.read().badges,3);assert.equal(forest.read().lifetime,700000);
     h.clock.value+=3*day;
-    const before=forest.read();h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    const before=forest.read();failForest=true;
     await assert.rejects(forest.collectAll(pending),/quota/);assert.deepEqual(forest.read(),before);
-    h.physicalStorage.fault=()=>{};assert.equal((await forest.collectAll(pending)).amount,1440);
+    failForest=false;assert.equal((await forest.collectAll(pending)).amount,1440);
     assert.equal((await forest.collectAll(pending)).amount,0);assert.deepEqual(await forest.rewards(),[]);
     await seed(h.app.repository,'Pomodoro',[focus('new',-3*day,119)]);
     const [immature]=await forest.rewards();assert.equal(immature.powerValue,1);
@@ -283,28 +284,67 @@ test('forest migrates balances, clips pending once and posts actual collectible 
     h.clock.value++;assert.equal((await forest.collect(immature)).amount,1);
 });
 test('invalid legacy sunlight and ambiguous ledger JSON block writes without discarding the original balance',async t=>{
-    const h=await createApplication();t.after(h.dispose);
-    const forest=h.app.forest,key='FocusTodo.forestState';
+    const key='FocusTodoStandalone.data.FocusTodo.forestState';
     for(const raw of ['NaN','','Infinity','-1','1.5']){
-        h.storage.setItem('Sunlight',raw);
-        await assert.rejects(forest.dailyLaunch(),/Invalid sunlight balance/);
-        assert.equal(h.storage.getItem('Sunlight'),raw);
-        assert.equal(h.storage.getItem(key),null);
+        const storage=new MemoryStorage();storage.setItem('FocusTodoStandalone.data.Sunlight',raw);
+        await assert.rejects(createApplication({storage}),{code:'v3-content'});
+        assert.equal(storage.getItem('FocusTodoStandalone.data.Sunlight'),raw);
+        assert.equal(storage.getItem(key),null);
     }
     const ambiguous='{"version":1,"awarded":0,"fields":{"Sunlight":"10","Sunlight":"20"}}';
-    h.storage.setItem(key,ambiguous);
-    await assert.rejects(forest.rewards());
-    assert.equal(h.storage.getItem(key),ambiguous);
-    h.storage.setItem(key,JSON.stringify({version:1,awarded:0,fields:{Sunlight:'700000'}}));
+    const storage=new MemoryStorage();storage.setItem(key,ambiguous);
+    await assert.rejects(createApplication({storage}));
+    assert.equal(storage.getItem(key),ambiguous);
+    storage.setItem(key,JSON.stringify({version:1,awarded:0,fields:{Sunlight:'700000'}}));
+    storage.setItem('FocusTodoStandalone.data.Sunlight','1.5');
+    const h=await createApplication({storage});t.after(h.dispose);const forest=h.app.forest;
     await forest.rewards();
     assert.equal(forest.read().lifetime,700000);
     assert.equal(forest.get('Sunlight'),40200);
     assert.equal(h.storage.getItem('Sunlight'),'1.5');
 });
+test('forest authority cutover is atomic, keeps the legacy source and ignores subsequent legacy writes',async t=>{
+    const {IDBFactory}=require('fake-indexeddb'),indexedDB=new IDBFactory();
+    const storage=new MemoryStorage(),prefix='FocusTodoStandalone.data.',key=prefix+'FocusTodo.forestState';
+    const source=JSON.stringify({version:2,awarded:0,fields:{Sunlight:'1234'},baseline:1794096000000,
+        lifetime:2234,badges:3,focus:{'id:paid':60,'id:pending':30},pending:[{itemType:0,id:'pending',date:1794009600000,powerValue:30}],
+        calendar:{},log:[]});
+    storage.setItem(key,source);storage.setItem(prefix+'Sunlight','invalid-shadow');
+    const fail={storage,indexedDB,capabilities:{fault(point){if(point==='forest-cutover')throw Error('cutover interrupted')}}};
+    await assert.rejects(createApplication(fail),/cutover interrupted/);
+    const db=await new Promise((resolve,reject)=>{const open=indexedDB.open('FocusTodoStandalone.PomodoroDB6');open.onsuccess=()=>resolve(open.result);open.onerror=()=>reject(open.error)});
+    const meta=await new Promise((resolve,reject)=>{const request=db.transaction('LocalMeta').objectStore('LocalMeta').getAll();request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error)});
+    db.close();
+    assert(!meta.some(row=>['forest-ledger','forest-ledger-source','client-protocol'].includes(row.id)));
+    assert.equal(storage.getItem(key),source);
+    const h=await createApplication({storage,indexedDB});t.after(h.dispose);
+    const records=await rows(h.data,'LocalMeta');
+    assert.equal(records.find(row=>row.id==='forest-ledger').raw,source);
+    assert.deepEqual(records.find(row=>row.id==='forest-ledger-source').settings,{Sunlight:'invalid-shadow','FocusTodo.forestState':source});
+    assert.equal(records.find(row=>row.id==='client-protocol').protocol,2);
+    storage.setItem(key,JSON.stringify({version:1,awarded:0,fields:{Sunlight:'999999'}}));
+    await h.app.repository.refreshForestLedger();
+    assert.equal(h.app.forest.get('Sunlight'),1234);
+    assert.equal((await h.data.snapshotForInspection()).localStorage['FocusTodo.forestState'],source);
+    const peer=await createApplication({storage,indexedDB,clock:h.clock});t.after(peer.dispose);
+    const pending=await peer.app.forest.rewards();
+    assert.equal((await peer.app.forest.collectAll(pending)).amount,30);
+    await h.app.repository.refreshForestLedger();
+    assert.equal(h.app.forest.get('Sunlight'),1264);
+    assert.equal(h.app.forest.read().lifetime,2264);
+    assert.equal(h.app.forest.read().badges,3);
+    assert.equal((await h.app.forest.collectAll(pending)).amount,0);
+    const v3=await h.app.backupV3.export();
+    const target=await createApplication();t.after(target.dispose);
+    await (await target.app.backupV3.prepareRestore(v3)).restore();
+    assert.deepEqual(target.app.forest.read(),h.app.forest.read());
+});
 test('real dates are unique across tabs and rollback, makeup cannot earn a real streak achievement',async t=>{
-    const h=await createApplication();t.after(h.dispose);
-    const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(other.dispose);
-    h.storage.setItem('Sunlight','100');const forest=h.app.forest,day=86400000,start=h.clock.value;
+    const storage=new MemoryStorage();storage.setItem('FocusTodoStandalone.data.Sunlight','100');
+    let failForest=false;const application={fault(point){if(failForest&&point==='forest-ledger-commit')throw Error('quota')}};
+    const h=await createApplication({storage,application});t.after(h.dispose);
+    const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock,application});t.after(other.dispose);
+    const forest=h.app.forest,day=86400000,start=h.clock.value;
     await Promise.all([forest.dailyLaunch(),other.app.forest.dailyLaunch()]);assert.equal(forest.get('Sunlight'),104);
     const {localDay}=await import('../../standalone/domain/forest.mjs');
     h.clock.value+=2*day;await forest.dailyLaunch();
@@ -313,6 +353,7 @@ test('real dates are unique across tabs and rollback, makeup cannot earn a real 
     assert.equal(await forest.redeemMakeup(missed),'no-card');
     const original=forest.read();
     assert.deepEqual(await Promise.all([forest.buyMakeupCard(),other.app.forest.buyMakeupCard()]),[true,true]);
+    await h.app.repository.refreshForestLedger();
     let current=forest.read();
     assert.equal(current.makeupCards,2);
     assert.equal(forest.get('Sunlight'),original.fields.Sunlight-60);
@@ -321,12 +362,13 @@ test('real dates are unique across tabs and rollback, makeup cannot earn a real 
     assert.equal(current.lifetime,original.lifetime);
     assert.deepEqual(current.log.slice(-2).map(({kind,amount})=>[kind,amount]),[['makeup',-30],['makeup',-30]]);
     const expense=current.log;
-    h.physicalStorage.fault=(method,key)=>{if(method==='set'&&key.endsWith('.FocusTodo.forestState'))throw Error('quota')};
+    failForest=true;
     await assert.rejects(forest.buyMakeupCard(),/quota/);
     await assert.rejects(forest.redeemMakeup(missed),/quota/);
     assert.deepEqual(forest.read(),current);
-    h.physicalStorage.fault=()=>{};
+    failForest=false;
     const both=await Promise.all([forest.redeemMakeup(missed),other.app.forest.redeemMakeup(missed)]);
+    await h.app.repository.refreshForestLedger();
     assert.deepEqual(both.sort(),['redeemed','unavailable']);
     current=forest.read();
     assert.equal(current.calendar[missed],'makeup');
@@ -351,11 +393,11 @@ test('old login and task entitlements retain maturity without funding a real str
     const h=await createApplication();t.after(h.dispose);
     h.clock.value=new Date(2026,10,8,0,0,0,0).getTime();
     const forest=h.app.forest,day=86400000,now=h.clock.value;
-    h.storage.setItem('LaunchReward',JSON.stringify([
+    const rewards=JSON.stringify([
         {date:now-2*day,count:99},{date:now-day,count:80,isGotDailyLoginReward:true},
         {date:now-1,count:81,isGotContinueLoginReward:true}
-    ]));
-    h.storage.setItem('TaskReward',JSON.stringify([{id:'claimed'}]));
+    ]);
+    await seedForest(h.app.repository,h.storage,JSON.stringify({version:1,awarded:0,fields:{Sunlight:'0',LaunchReward:rewards,TaskReward:JSON.stringify([{id:'claimed'}])}}));
     await seed(h.app.repository,'Task',['valid','claimed','expired'].map(id=>({id,isFinished:true,state:0,finishedDate:now-(id==='expired'?2:1)*day})));
     const pending=await forest.rewards();assert.deepEqual(pending.map(x=>x.powerValue),[5,480,30]);
     assert.equal((await forest.collectAll(pending)).amount,485);
@@ -371,7 +413,7 @@ test('migration freezes the half-open legacy reward window and defers new future
     const records=Object.entries(ends).map(([id,endDate])=>({id,endDate,interval:id==='future'?28800:60,state:0}));
     await seed(h.app.repository,'Pomodoro',records);
     await seed(h.app.repository,'Task',records.map(r=>({...r,isFinished:true,finishedDate:r.endDate})));
-    h.storage.setItem('FocusTodo.forestState',JSON.stringify({version:1,awarded:0,fields:{
+    await seedForest(h.app.repository,h.storage,JSON.stringify({version:1,awarded:0,fields:{
         Sunlight:'0',LaunchReward:JSON.stringify(records.map(r=>({date:r.endDate,count:1})))
     }}));
     const pending=await forest.rewards();

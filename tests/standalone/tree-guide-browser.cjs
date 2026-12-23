@@ -1,6 +1,6 @@
 const {forestUI}=require('./forest-ui.cjs');
 /* Real forest dialogs on isolated production origins. No user dataset is used. */
-const {assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
+const {seedForestFixture,assert,fs,path,evidence,launch,contextFor}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const now=Date.parse('2026-11-08T12:00:00+08:00');
 const thresholds=[0,500,1000,1600,2400,3400,4900,7000,10100,15100,23100,36000];
@@ -62,10 +62,8 @@ const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != 
             const guide=ui.settings.getByRole('region',{name:guideName});
             const tile=level=>guide.locator('[data-guide-level="'+level+'"]');
             const open=async(balance,options)=>{
-                await page.evaluate(({state,dark})=>{
-                    localStorage.setItem('FocusTodo.forestState',JSON.stringify(state));
-                    localStorage.setItem('DarkMode',String(dark));
-                },{state:initial(balance,options),dark:mode==='dark'});
+                await seedForestFixture(page,'',JSON.stringify(initial(balance,options)));
+                await page.evaluate(dark=>localStorage.setItem('DarkMode',String(dark)),mode==='dark');
                 await page.reload();await page.getByTestId('app-shell').waitFor();
                 await page.locator('[data-view=forest]').click();
                 await forest.locator('.forest-capacity strong').waitFor();

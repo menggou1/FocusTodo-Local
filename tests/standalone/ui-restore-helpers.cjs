@@ -1,5 +1,5 @@
 /* Test-only paired runtime. Never attaches to an installed browser profile. */
-const {seedSettingsFixture,assert,fs,path,root,launch,contextFor}=require('./helpers.cjs');
+const {seedSettingsFixture,seedForestFixture,assert,fs,path,root,launch,contextFor}=require('./helpers.cjs');
 const {createServer}=require('../helpers/legacy-runtime.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const {execFileSync}=require('node:child_process');
@@ -33,8 +33,10 @@ async function paired({engine='chromium',locale='zh-CN',dark=false,width=1280,he
 }
 async function copyFixture(pair){
  const backup=await pair.old.evaluate(()=>FocusLocalData.snapshot());
+ const {forestFromSettings}=await import('../../standalone/services/forest.mjs');
  await seedSettingsFixture(pair.new,'FocusTodoStandalone.data.',Object.fromEntries(Object.entries(backup.localStorage||{}).map(([key,value])=>[key,String(value)])));
  await pair.new.evaluate(async backup=>{await new Promise((resolve,reject)=>{const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);request.onerror=()=>reject(request.error);request.onsuccess=()=>{const db=request.result,names=Object.keys(backup.indexedDB).filter(name=>db.objectStoreNames.contains(name)),tx=db.transaction(names,'readwrite');for(const name of names){const store=tx.objectStore(name);store.clear();for(const row of backup.indexedDB[name])store.put(row)}tx.oncomplete=()=>{db.close();resolve()};tx.onerror=()=>reject(tx.error)}})},backup);
+ await seedForestFixture(pair.new,'FocusTodoStandalone.data.',forestFromSettings(backup.localStorage||{}));
  await pair.new.reload();await pair.new.getByTestId('app-shell').waitFor();await pair.new.evaluate(()=>document.fonts.ready);return backup;
 }
 async function metrics(page,selectors){return page.evaluate(async selectors=>{

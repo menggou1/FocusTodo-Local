@@ -2,7 +2,7 @@ const {assert,fs,path,evidence,launch,contextFor,readV3Download,waitForestReady}
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const clock=Date.parse('2026-12-22T08:00:00+08:00');
 const sample=['a-history','b-history','c-normal'].map((id,i)=>({id,objType:'POMODORO',state:0,taskId:'',subtaskId:'',
-    creationDate:clock,endDate:clock+(i+1)*3600000,interval:900,pomodoroInterval:1500,sync:0,
+    creationDate:clock,endDate:i===2?clock-3600000:clock+(i+1)*3600000,interval:900,pomodoroInterval:1500,sync:0,
     ...(i<2?{emergencyHistory:true}:{})}));
 
 async function rows(page,seed){
@@ -28,6 +28,7 @@ async function main(){
     const origin='http://127.0.0.1:'+server.address().port,browser=await launch(process.env.FOCUS_FOCUS_TRASH_ENGINE||'chromium');
     try{
         const page=await open(browser,origin);await rows(page,sample);await page.reload();await page.getByTestId('app-shell').waitFor();
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).pending.some(item=>item.id==='c-normal'));
         const ledger=await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState'));
         const section=page.getByRole('region',{name:'Deleted focus records'});
         async function recycle(ids){
@@ -41,30 +42,39 @@ async function main(){
             await page.getByRole('button',{name:'Trash',exact:true}).click();await section.waitFor();
         }
         await recycle(sample.map(row=>row.id));
-        const deleted=await rows(page);assert.deepEqual(deleted,sample.map(row=>({...row,state:-1,focusTrash:{version:1,deletedAt:clock,previousState:0}})));
+        const deleted=await rows(page);assert.deepEqual(deleted,sample.map((row,i)=>({...row,state:-1,focusTrash:i<2?
+            {version:1,deletedAt:clock,previousState:0}:{version:3,deletedAt:clock,previousState:0,entitlement:{kind:'paused',date:row.endDate,powerValue:15}}})));
+        const paused=JSON.parse(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')));
+        assert(!paused.pending.some(item=>item.id==='c-normal'));
         assert.equal(await page.getByTestId('trash-total').textContent(),'3');
         await section.getByRole('button',{name:'Select all focus records'}).click();
-        assert(await section.getByRole('button',{name:'Restore selected focus records'}).isDisabled());
-        assert(await section.getByRole('button',{name:'Permanently delete selected focus records'}).isDisabled());
-        await section.getByRole('button',{name:'Deselect all'}).click();
-        const eligible=()=>section.locator('li').filter({hasNotText:'This record is retained until reward settlement can be verified durably.'});
-        assert.equal(await eligible().count(),2);
-        for(const checkbox of await eligible().getByRole('checkbox').all())await checkbox.check();
+        assert(await section.getByRole('button',{name:'Restore selected focus records'}).isEnabled());
+        assert(await section.getByRole('button',{name:'Permanently delete selected focus records'}).isEnabled());
         await page.screenshot({path:path.join(evidence,'focus-trash-selection.png')});
         await section.getByRole('button',{name:'Restore selected focus records'}).click();
-        await page.getByRole('dialog',{name:'Restore focus records'}).getByRole('button',{name:'Restore focus records'}).click();
-        await section.getByText('Deleted focus records · 1').waitFor();
-        assert.deepEqual(await rows(page),[...sample.slice(0,2),deleted[2]]);
-        await recycle(sample.slice(0,2).map(row=>row.id));
-        for(const checkbox of await eligible().getByRole('checkbox').all())await checkbox.check();
+        const restoreReview=page.getByRole('dialog',{name:'Restore focus records'});
+        await restoreReview.getByText(/Restore 15 g sunlight, permanently forfeit 0 g/).waitFor();
+        await restoreReview.getByRole('button',{name:'Cancel'}).click();await restoreReview.waitFor({state:'detached'});assert.deepEqual(await rows(page),deleted);
+        await section.getByRole('button',{name:'Restore selected focus records'}).click();
+        await restoreReview.getByRole('button',{name:'Restore focus records'}).click();
+        await section.waitFor({state:'detached'});
+        assert.deepEqual(await rows(page),sample);
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).pending.some(item=>item.id==='c-normal'));
+        await recycle(sample.map(row=>row.id));
+        await section.getByRole('button',{name:'Select all focus records'}).click();
         await section.getByRole('button',{name:'Permanently delete selected focus records'}).click();
         const confirm=page.getByRole('dialog',{name:'Permanently delete focus records'});
+        await confirm.getByText(/permanently forfeit 15 g/).waitFor();
         await page.screenshot({path:path.join(evidence,'focus-trash-purge-confirm.png')});
         await confirm.getByRole('button',{name:'Cancel'}).click();await confirm.waitFor({state:'detached'});assert.deepEqual(await rows(page),deleted);
         await section.getByRole('button',{name:'Permanently delete selected focus records'}).click();
-        await confirm.getByRole('button',{name:'Permanently delete focus records'}).click();await section.getByText('Deleted focus records · 1').waitFor();
-        const expected=[...sample.slice(0,2).map(row=>({id:row.id,state:-1,focusTrash:{version:2,permanent:true}})),deleted[2]];
-        assert.deepEqual(await rows(page),expected);assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
+        await confirm.getByRole('button',{name:'Permanently delete focus records'}).click();await section.waitFor({state:'detached'});
+        const expected=sample.map(row=>({id:row.id,state:-1,focusTrash:{version:2,permanent:true}}));
+        assert.deepEqual(await rows(page),expected);
+        await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodo.forestState')).focusForfeited?.['id:c-normal']===15);
+        const settled=JSON.parse(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')));
+        assert.equal(settled.fields.Sunlight,JSON.parse(ledger).fields.Sunlight);
+        assert.equal(settled.lifetime,JSON.parse(ledger).lifetime);
         await page.reload();await page.getByTestId('app-shell').waitFor();
         await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
         await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
@@ -77,7 +87,7 @@ async function main(){
         const [safety]=await Promise.all([target.waitForEvent('download'),restore.getByRole('button',{name:'Replace data and restore V3'}).click()]);
         await readV3Download(safety);await target.locator('.legacy-task-delete button.primary').click();await restore.waitFor({state:'detached'});
         await target.reload();await target.getByTestId('app-shell').waitFor();assert.deepEqual(await rows(target),expected);
-        console.log('PASS actual focus deletion, restoration of reward-excluded history, ordinary-record gate, confirmation and cancellation, ID fences, unchanged ledger, V3 and reload.');
+        console.log('PASS actual focus deletion, restored ordinary and reward-excluded history, pause and forfeit, confirmation and cancellation, ID fences, balance, V3 and reload.');
     }finally{await browser.close();await new Promise(resolve=>server.close(resolve))}
 }
 main().catch(error=>{console.error(error);process.exitCode=1});

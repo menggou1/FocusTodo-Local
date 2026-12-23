@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const { webcrypto } = require('node:crypto');
-const { createApplication, rows, seed } = require('./core-helpers.cjs');
+const { createApplication, rows, seed, seedForest } = require('./core-helpers.cjs');
 
 const listId='id-task-tasks', trashId='id-task-trash';
 
@@ -338,7 +338,7 @@ test('permanent single-group deletion erases body but retains minimal ID fences 
     // Historical paid-task de-duplication entries survive body erasure.
     const paid=JSON.parse(storage.getItem('FocusTodo.forestState'));
     paid.fields.TaskReward=JSON.stringify([{id:task.id,date:h.clock.value-86400000}]);
-    storage.setItem('FocusTodo.forestState',JSON.stringify(paid));
+    await seedForest(app.repository,storage,JSON.stringify(paid));
     const second=await openProtected({indexedDB:h.indexedDB,clock:h.clock,storage:h.physicalStorage});t.after(second.dispose);
     const wallet=storage.getItem('FocusTodo.forestState'),before=await data.snapshotForInspection();
     const trial=await app.business.preparePermanentDeletion(task.id);
@@ -385,12 +385,12 @@ test('permanent deletion blocks unknown relations, pending or unreadable reward 
     const review=await app.business.preparePermanentDeletion(task.id),before=await data.snapshotForInspection();
     const originalWallet=storage.getItem('FocusTodo.forestState'),ledger=JSON.parse(originalWallet);
     ledger.pending.push({itemType:1,id:task.id,date:h.clock.value-86400000,powerValue:5});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(ledger));
+    await seedForest(app.repository,storage,JSON.stringify(ledger));
     const pending=await app.business.preparePermanentDeletion(task.id);
     assert.equal(pending.pendingSunlight,5);assert.equal(pending.reason,'pending-rewards');assert.equal(pending.confirm,undefined);
     await assert.rejects(review.confirm(),{code:'conflict'});
-    storage.setItem('FocusTodo.forestState','broken');assert.equal((await app.business.preparePermanentDeletion(task.id)).reason,'unverified-rewards');
-    storage.setItem('FocusTodo.forestState',originalWallet);
+    await seedForest(app.repository,storage,'broken');assert.equal((await app.business.preparePermanentDeletion(task.id)).reason,'unverified-rewards');
+    await seedForest(app.repository,storage,originalWallet);
     const member=(await rows(data,'Subtask')).find(row=>row.id===child.id);
     await seed(data,'Subtask',[{...member,name:'Changed group member'}]);
     await assert.rejects(review.confirm(),{code:'conflict'});
@@ -407,10 +407,10 @@ test('permanent deletion blocks unknown relations, pending or unreadable reward 
     const linkedLedger=JSON.parse(originalWallet);
     linkedLedger.focus['id:existing-deleted-history']=20;
     linkedLedger.pending.push({itemType:0,id:'existing-deleted-history',date:h.clock.value,powerValue:20});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(linkedLedger));
+    await seedForest(app.repository,storage,JSON.stringify(linkedLedger));
     const linkedReview=await app.business.preparePermanentDeletion(task.id);
     assert.equal(linkedReview.reason,'relations');assert.equal(linkedReview.pendingSunlight,20);assert.equal(linkedReview.confirm,undefined);
-    storage.setItem('FocusTodo.forestState',originalWallet);
+    await seedForest(app.repository,storage,originalWallet);
     const extra=await add(app),independent=await app.business.command({type:'addSubtask',values:{taskId:extra.id,name:'Independently removed'}});
     await app.business.command({type:'removeSubtask',id:independent.id});await remove(app,extra);
     assert.equal((await app.business.preparePermanentDeletion(extra.id)).reason,'relations');
@@ -436,11 +436,11 @@ test('permanent batch validates the complete bounded selection, rechecks stale g
     const review=await app.business.preparePermanentBatchDeletion(ids);assert.equal(review.children,2);assert(review.confirm);
     ids.pop(); // Captured identity is immutable; caller changes cannot shrink the batch.
     const pending=JSON.parse(wallet);pending.pending.push({id:b.id,itemType:1,date:h.clock.value-86400000,powerValue:5});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    await seedForest(app.repository,storage,JSON.stringify(pending));
     const rejected=await app.business.preparePermanentBatchDeletion([a.id,b.id]);
     assert.equal(rejected.entries[1].pendingSunlight,5);assert.equal(rejected.confirm,undefined);
     await assert.rejects(review.confirm(),{code:'conflict'});
-    storage.setItem('FocusTodo.forestState',wallet);
+    await seedForest(app.repository,storage,wallet);
     assert.deepEqual(await data.snapshotForInspection(),before);
     const member=(await rows(data,'Subtask')).find(row=>row.id===bc.id);
     await seed(data,'Subtask',[{...member,name:'New B child name'}]);
@@ -462,8 +462,8 @@ test('permanent batch validates the complete bounded selection, rechecks stale g
 test('late reward changes from outside the maintenance lock abort all permanent fences',async t=>{
     const ledgerKey='FocusTodo.forestState';
     let incoming,changeDuringWrite=false;
-    const h=await openProtected({application:{fault(phase){
-        if(changeDuringWrite&&phase==='business-commit')h.storage.setItem(ledgerKey,incoming);
+    const h=await openProtected({application:{fault(phase,{transaction}={}){
+        if(changeDuringWrite&&phase==='business-commit')transaction.objectStore('LocalMeta').put({id:'forest-ledger',raw:incoming});
     }}});
     t.after(h.dispose);
     const task=await add(h.app);
@@ -478,7 +478,8 @@ test('late reward changes from outside the maintenance lock abort all permanent 
     await assert.rejects(review.confirm(),{code:'conflict'});
     const after=await h.data.snapshotForInspection();
     assert.deepEqual(after.indexedDB,before.indexedDB);
-    assert.equal(after.localStorage[ledgerKey],incoming);
+    assert.deepEqual(after,before);
+    changeDuringWrite=false;await seedForest(h.app.repository,h.storage,incoming);
     assert.equal((await h.app.business.preparePermanentDeletion(task.id)).reason,'pending-rewards');
 });
 
@@ -524,7 +525,7 @@ test('schedule recycle groups retain time, block missing parents, and preserve p
     assert.deepEqual(await rows(target.data,'Schedule'),fences);
 });
 
-test('focus trash preserves history and only opens operations for durable reward exclusions',async t=>{
+test('focus trash preserves history and requires a confirmed reward review for ordinary focus records',async t=>{
     let failCommit=false;
     const h=await openProtected({application:{fault(phase,{transaction}={}){if(failCommit&&phase==='business-commit')transaction.abort()}}});
     const target=await openProtected();t.after(h.dispose);t.after(target.dispose);
@@ -533,15 +534,19 @@ test('focus trash preserves history and only opens operations for durable reward
         interval:900,pomodoroInterval:1500,sync:0,emergencyHistory:true};
     const normal={...historical,id:'normal-focus'};delete normal.emergencyHistory;
     await seed(data,'Pomodoro',[historical,normal]);await app.business.refresh();
-    await app.forest.rewards();const ledger=storage.getItem('FocusTodo.forestState');
+    await app.forest.rewards();
     const before=app.business.report(historical.endDate-1800000,h.clock.value+1);
     assert.equal(before.time,1800);
     for(const row of [historical,normal])await app.business.command({type:'removeRecord',id:row.id});
     const trashed=await rows(data,'Pomodoro'),one=trashed.find(row=>row.id===historical.id);
+    const ledger=storage.getItem('FocusTodo.forestState');
     assert.deepEqual(one,{...historical,state:-1,focusTrash:{version:1,deletedAt:h.clock.value,previousState:0}});
+    assert.deepEqual(trashed.find(row=>row.id===normal.id).focusTrash,{version:3,deletedAt:h.clock.value,previousState:0,
+        entitlement:{kind:'paused',date:normal.endDate,powerValue:15}});
+    assert.deepEqual(JSON.parse(ledger).pending,[]);
     assert.equal(app.business.report(historical.endDate-1800000,h.clock.value+1).time,0);
-    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:trashed}),{code:'trash-unavailable'});
-    await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:trashed}),{code:'trash-unavailable'});
+    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:trashed}),{code:'conflict'});
+    await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:trashed}),{code:'conflict'});
     await assert.rejects(data.putPomodoro(historical),{code:'conflict'});
     await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
     assert.deepEqual(await rows(target.data,'Pomodoro'),trashed);
@@ -559,10 +564,10 @@ test('focus trash preserves history and only opens operations for durable reward
     const again=(await rows(data,'Pomodoro')).find(row=>row.id===historical.id);
     const pending=JSON.parse(ledger);pending.focus['id:'+historical.id]=15;
     pending.pending.push({itemType:0,id:historical.id,date:historical.endDate,powerValue:15});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    await seedForest(app.repository,storage,JSON.stringify(pending));
     await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:[again]}),{code:'trash-unavailable'});
     assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),again);
-    storage.setItem('FocusTodo.forestState',ledger);
+    await seedForest(app.repository,storage,ledger);
     failCommit=true;await assert.rejects(app.business.command({type:'purgeFocusRecords',rows:[again]}));failCommit=false;
     assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id===historical.id),again);
     await app.business.command({type:'purgeFocusRecords',rows:[again]});
@@ -572,6 +577,57 @@ test('focus trash preserves history and only opens operations for durable reward
     assert.equal(storage.getItem('FocusTodo.forestState'),ledger);
     await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
     assert.deepEqual(await rows(target.data,'Pomodoro'),await rows(data,'Pomodoro'));
+});
+
+test('ordinary focus trash pauses the exact allocation, rechecks capacity and preserves paid and forfeited outcomes in V3',async t=>{
+    const h=await openProtected();t.after(h.dispose);
+    const {app,data}=h,{focusEntitlementReview,readFocusTrashLedger}=await import('../../standalone/domain/focus-trash.mjs');
+    const end=h.clock.value-86400000-1000;
+    const record=(id,minutes,offset=0)=>({id,state:0,taskId:'',subtaskId:'',interval:minutes*60,pomodoroInterval:1500,endDate:end+offset});
+    const a=record('A',480),existing=[a,record('C',480,1),record('D',480,2)];
+    await seed(data,'Pomodoro',existing);await app.forest.rewards();
+    const reserve=()=>app.forest.read().pending.reduce((sum,item)=>sum+(item.itemType===0?item.powerValue:0),0);
+    assert.equal(reserve(),1440);
+    const balance=app.forest.get('Sunlight'),lifetime=app.forest.read().lifetime;
+    await app.business.command({type:'removeRecord',id:'A'});
+    const deleted=(await rows(data,'Pomodoro')).find(row=>row.id==='A');
+    assert.equal(reserve(),960);assert.deepEqual(deleted.focusTrash.entitlement,{kind:'paused',date:a.endDate,powerValue:480});
+    const preview=()=>focusEntitlementReview([deleted],readFocusTrashLedger(app.forest.getSnapshot()),false);
+    const stale=preview();assert.deepEqual(stale,[{id:'A',restored:480,forfeited:0}]);
+    const peer=await openProtected({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(peer.dispose);
+    await seed(peer.data,'Pomodoro',[record('B',200,3)]);await peer.app.forest.rewards();await app.repository.refreshForestLedger();
+    assert.equal(reserve(),1160);
+    const unchanged=await data.snapshotForInspection();
+    await assert.rejects(app.business.command({type:'restoreFocusRecords',rows:[deleted],rewardReview:stale}),{code:'conflict'});
+    assert.deepEqual(await data.snapshotForInspection(),unchanged);
+    const checked=preview();assert.deepEqual(checked,[{id:'A',restored:280,forfeited:200}]);
+    assert.deepEqual(await data.snapshotForInspection(),unchanged);
+    await app.business.command({type:'restoreFocusRecords',rows:[deleted],rewardReview:checked});
+    assert.equal(reserve(),1440);assert.equal(app.forest.read().focusForfeited['id:A'],200);
+    const reward=app.forest.read().pending.find(row=>row.id==='A');
+    assert.deepEqual(reward,{itemType:0,id:'A',date:a.endDate,powerValue:280});
+    assert.equal((await app.forest.collect(reward)).amount,280);
+    assert.equal((await app.forest.collect(reward)).amount,0);
+    assert.equal(app.forest.get('Sunlight'),balance+280);assert.equal(app.forest.read().lifetime,lifetime+280);
+    await app.business.command({type:'removeRecord',id:'A'});
+    const paid=(await rows(data,'Pomodoro')).find(row=>row.id==='A');
+    assert.deepEqual(paid.focusTrash.entitlement,{kind:'paid'});
+    await app.business.command({type:'purgeFocusRecords',rows:[paid],rewardReview:[]});
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id==='A'),{id:'A',state:-1,focusTrash:{version:2,permanent:true}});
+    await assert.rejects(data.putPomodoro(a),{code:'conflict'});
+    const target=await openProtected();t.after(target.dispose);
+    await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
+    assert.deepEqual(await rows(target.data,'Pomodoro'),await rows(data,'Pomodoro'));
+    assert.deepEqual(target.app.forest.read(),app.forest.read());
+    await assert.rejects(target.data.putPomodoro(a),{code:'conflict'});
+    await app.business.command({type:'removeRecord',id:'B'});
+    const empty=await app.business.prepareEmptyTrash();
+    assert.equal(empty.reason,null);assert.equal(empty.forfeitedSunlight,200);
+    const beforeClear=await data.snapshotForInspection();
+    assert.deepEqual(await data.snapshotForInspection(),beforeClear);
+    assert.equal(await empty.confirm(),1);
+    assert.equal(app.forest.read().focusForfeited['id:B'],200);
+    assert.deepEqual((await rows(data,'Pomodoro')).find(row=>row.id==='B'),{id:'B',state:-1,focusTrash:{version:2,permanent:true}});
 });
 
 test('independent subtask restore retains active linked records and safe erasure preserves an ID fence',async t=>{
@@ -604,9 +660,9 @@ test('independent subtask restore retains active linked records and safe erasure
     assert.equal((await rows(data,'Task')).find(row=>row.id===parent.id).hasSubtask,true);
     await assert.rejects(app.business.command({type:'restoreSubtasks',rows:[linkedTrash]}),{code:'conflict'});
     const pending=JSON.parse(rewardState);pending.pending.push({itemType:1,id:clean.id,date:h.clock.value,powerValue:5});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(pending));
+    await seedForest(app.repository,storage,JSON.stringify(pending));
     await assert.rejects(app.business.command({type:'purgeSubtasks',rows:[cleanTrash]}),{code:'trash-unavailable'});
-    storage.setItem('FocusTodo.forestState',rewardState);
+    await seedForest(app.repository,storage,rewardState);
     failCommit=true;await assert.rejects(app.business.command({type:'purgeSubtasks',rows:[cleanTrash]}));failCommit=false;
     assert.deepEqual((await rows(data,'Subtask')).find(row=>row.id===clean.id),cleanTrash);
     await app.business.command({type:'purgeSubtasks',rows:[cleanTrash]});
@@ -660,7 +716,7 @@ test('empty Trash reviews every deleted row and commits mixed ID fences as one p
     let fail=false,foreign;
     const h=await openProtected({application:{fault(phase,{transaction}={}){
         if(phase==='business-commit'&&fail)transaction.abort();
-        if(phase==='business-commit'&&foreign)h.storage.setItem('FocusTodo.forestState',foreign);
+        if(phase==='business-commit'&&foreign)transaction.objectStore('LocalMeta').put({id:'forest-ledger',raw:foreign});
     }}}),target=await openProtected();t.after(h.dispose);t.after(target.dispose);
     const {app,data,storage}=h,parent=await add(app),group=await add(app);
     const child=await app.business.command({type:'addSubtask',values:{name:'Independent child',taskId:parent.id}});
@@ -689,8 +745,10 @@ test('empty Trash reviews every deleted row and commits mixed ID fences as one p
     pending.pending.push({itemType:1,id:group.id,date:h.clock.value,powerValue:5});foreign=JSON.stringify(pending);
     await assert.rejects(prepared.confirm(),{code:'conflict'});
     assert.deepEqual((await data.snapshotForInspection()).indexedDB,before.indexedDB);
+    assert.deepEqual(await data.snapshotForInspection(),before);
+    await seedForest(app.repository,storage,foreign);
     assert.equal((await app.business.prepareEmptyTrash()).reason,'pending-rewards');
-    foreign=null;storage.setItem('FocusTodo.forestState',original);
+    foreign=null;await seedForest(app.repository,storage,original);
     assert.equal(await prepared.confirm(),5);
     const after=await data.snapshotForInspection();
     assert.deepEqual(after.localStorage,before.localStorage);
@@ -705,9 +763,9 @@ test('empty Trash reviews every deleted row and commits mixed ID fences as one p
     const inconsistent=JSON.parse(original);
     inconsistent.focus['id:'+history.id]=15;
     inconsistent.pending.push({itemType:0,id:history.id,date:history.endDate,powerValue:15});
-    storage.setItem('FocusTodo.forestState',JSON.stringify(inconsistent));
+    await seedForest(app.repository,storage,JSON.stringify(inconsistent));
     await assert.rejects(app.backupV3.export(),{code:'v3-content'});
-    storage.setItem('FocusTodo.forestState',original);
+    await seedForest(app.repository,storage,original);
     await (await target.app.backupV3.prepareRestore(await app.backupV3.export())).restore();
     assert.deepEqual((await target.data.snapshotForInspection()).indexedDB,after.indexedDB);
 });

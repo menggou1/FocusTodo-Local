@@ -12,9 +12,10 @@ const generated = JSON.parse(await readFile('standalone/app-version.json', 'utf8
 if (generated.localVersion !== release.localVersion || generated.officialVersion !== release.officialVersion) {
   throw new Error('Release metadata is out of sync. Run npm run build:release.');
 }
-const [{ DB_VERSION }, { backupDbVersion }] = await Promise.all([
+const [{ DB_VERSION }, { backupDbVersion }, { storageProtocol }] = await Promise.all([
   import('../standalone/services/data.mjs'),
   import('../standalone/services/backup-validation.mjs'),
+  import('../standalone/services/storage-version.mjs'),
 ]);
 const layout = JSON.parse(await readFile(production ? 'scripts/app-layout.json' : 'scripts/standalone-layout.json', 'utf8'));
 const outputRoot = production ? 'app' : 'standalone';
@@ -80,7 +81,7 @@ await copyFile('THIRD-PARTY-NOTICES.txt', path.join(site, 'THIRD-PARTY-NOTICES.t
 await writeFile(path.join(site, production ? 'build-info.json' : 'prototype-build.json'), JSON.stringify({
   kind: production ? 'standalone-app' : 'isolated-prototype', ...(production ? { sourceDigest: (await import('./app-inputs.cjs')).default.inputDigest() } : {}), localVersion: release.localVersion, sourceVersion: release.officialVersion,
   schemaVersion: DB_VERSION, backupSchemaVersion: backupDbVersion, backupExportVersion: 2,
-  persistence: production ? 'legacy-compatible-v3' : 'isolated-namespaced-v3', serviceProtocol: 1, base: './',
+  persistence: production ? 'legacy-compatible-v3' : 'isolated-namespaced-v3', serviceProtocol: storageProtocol, base: './',
   syntaxTargets: ['Chrome 111', 'Edge 111', 'Firefox 114', 'Safari 16.4'],
   ...(production ? {} : {isolationCapabilities: ['scoped localStorage adapter', 'indexedDB.databases (Firefox 126+)', 'loopback server attestation']}),
 }, null, 2) + '\n');

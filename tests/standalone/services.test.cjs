@@ -5,7 +5,7 @@ const legacyTimer = require(require('../helpers/legacy-runtime.cjs').file('src/j
 const legacyBackup = require(require('../helpers/legacy-runtime.cjs').file('src/js/local-backup.js'));
 const { localData } = require('../helpers/local-data.cjs');
 const clone = value => JSON.parse(JSON.stringify(value));
-const recoveryRows = async data => (await rows(data, 'LocalMeta')).filter(row => row.id !== 'client-protocol');
+const recoveryRows = async data => (await rows(data, 'LocalMeta')).filter(row => !['client-protocol','forest-ledger','forest-ledger-source'].includes(row.id));
 
 test('migrated timer matches legacy states, records, events and errors for deterministic action traces', async () => {
     const { createTimerCore } = await import('../../standalone/domain/timer-core.mjs');

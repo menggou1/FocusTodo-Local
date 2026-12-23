@@ -1,5 +1,5 @@
 const {forestUI}=require('./forest-ui.cjs');
-const {readV3Archive,  assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
+const {seedForestFixture,readV3Archive,  assert, fs, path, evidence, contextFor, downloadCompatibility } = require('./helpers.cjs');
 const { gzipSync } = require('node:zlib');
 
 const v3Export = 'Download full V3 backup';
@@ -103,13 +103,14 @@ async function assertPicture(page, id, step) {
 async function assertMeadowLevels(page) {
     // Seed synthetic balances for all four level bands, leaving preferences to the UI.
     for (const [balance, level, step] of [[0, 0, 1], [1600, 3, 2], [4900, 6, 3], [15100, 9, 4]]) {
-        await page.evaluate(balance => {
+        const raw=await page.evaluate(balance => {
             const key = 'FocusTodo.forestState';
             const ledger = JSON.parse(localStorage.getItem(key));
             ledger.fields.Sunlight = String(balance);
             ledger.lifetime = balance;
-            localStorage.setItem(key, JSON.stringify(ledger));
+            return JSON.stringify(ledger);
         }, balance);
+        await seedForestFixture(page,'',raw);
         await page.reload();
         await waitReady(page);
         await openForest(page);

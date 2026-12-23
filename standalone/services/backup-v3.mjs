@@ -115,7 +115,8 @@ function portableSettings(snapshot) {
     return local;
 }
 
-function inspectForest(storage, indexedDB) {
+export function inspectForest(storage, indexedDB) {
+    const settledTrash=indexedDB.Pomodoro.filter(row=>row.focusTrash?.version===3);
     function legacy(fields, prefix) {
         if (fields.Sunlight !== undefined && (typeof fields.Sunlight !== 'string' ||
             !fields.Sunlight.trim() || !amount(Number(fields.Sunlight)))) fail('v3-content', prefix + '.Sunlight');
@@ -127,13 +128,19 @@ function inspectForest(storage, indexedDB) {
         }
     }
     legacy(storage, 'localStorage');
-    if (!Object.hasOwn(storage, 'FocusTodo.forestState')) return { entries: 0, pending: 0 };
+    if (!Object.hasOwn(storage, 'FocusTodo.forestState')) {
+        if(settledTrash.length)fail('v3-content');
+        return { entries: 0, pending: 0 };
+    }
     const forest = parseBackupObject(storage['FocusTodo.forestState']);
     if (!record(forest) || ![1, 2].includes(forest.version) || !record(forest.fields) ||
         !Object.hasOwn(forest.fields, 'Sunlight') || !amount(forest.awarded)) fail('v3-content');
     legacy(forest.fields, 'localStorage.FocusTodo.forestState.fields');
     if (forest.makeupCards !== undefined && (forest.version !== 2 || !amount(forest.makeupCards))) fail('v3-content');
-    if (forest.version === 1) return { entries: 0, pending: 0 };
+    if (forest.version === 1) {
+        if(settledTrash.length)fail('v3-content');
+        return { entries: 0, pending: 0 };
+    }
     const { fields, lifetime, badges, baseline, pending, focus, calendar, log, achievements } = forest;
     if (!date(baseline) || !amount(lifetime) || lifetime < Number(fields.Sunlight) || !amount(badges) ||
         !record(focus) || !record(calendar) || !Array.isArray(pending) || !Array.isArray(log) ||
@@ -141,6 +148,12 @@ function inspectForest(storage, indexedDB) {
         Object.entries(calendar).some(([key, value]) => !/^\d{4,}-\d{2}-\d{2}$/.test(key) || !['real', 'makeup', 'legacy'].includes(value)) ||
         (achievements !== undefined && (!record(achievements) || Object.values(achievements).some(value => !date(value)))) ||
         log.some(row => !record(row) || typeof row.kind !== 'string' || !row.kind || !Number.isSafeInteger(row.amount) || !date(row.time))) fail('v3-content');
+    for(const map of [forest.focusPaid,forest.focusForfeited])if(map!==undefined&&(!record(map)||
+        Object.entries(map).some(([key,value])=>!Object.hasOwn(focus,key)||!amount(value)||value===0||value>480)))fail('v3-content');
+    for(const [key,value] of Object.entries(focus)){
+        if(Object.hasOwn(forest.focusPaid||{},key)&&forest.focusPaid[key]!==value||
+            value+(forest.focusForfeited?.[key]??0)>480)fail('v3-content');
+    }
     const identifiers = new Set();
     const permanentFocus=new Set(indexedDB.Pomodoro.filter(isFocusFence).map(row=>row.id));
     const permanentTasks=new Set(indexedDB.Task.filter(permanentTaskFence).map(row=>row.id));
@@ -154,9 +167,17 @@ function inspectForest(storage, indexedDB) {
         identifiers.add(key);
         if(row.itemType===0&&permanentFocus.has(row.id)||row.itemType===1&&permanentTasks.has(row.id))fail('v3-content');
         if (row.itemType === 0) {
-            if (!row.id || !row.powerValue || focus['id:' + row.id] !== row.powerValue) fail('v3-content');
+            if (!row.id || !row.powerValue || focus['id:' + row.id] !== row.powerValue||Object.hasOwn(forest.focusPaid||{},'id:' + row.id)) fail('v3-content');
             reserved += row.powerValue;
         }
+    }
+    for(const row of settledTrash){
+        const key='id:'+row.id,entitlement=row.focusTrash.entitlement;
+        if(!Object.hasOwn(focus,key)||pending.some(item=>item.itemType===0&&item.id===row.id)||
+            entitlement.kind==='paused'&&(focus[key]!==entitlement.powerValue||Object.hasOwn(forest.focusPaid||{},key))||
+            entitlement.kind==='paid'&&forest.focusPaid?.[key]!==focus[key]||
+            entitlement.kind==='excluded'&&focus[key]!==0||
+            entitlement.kind==='unknown'&&Object.hasOwn(forest.focusPaid||{},key))fail('v3-content');
     }
     if (reserved > 1440) fail('v3-content');
     return { entries: log.length, pending: pending.length };

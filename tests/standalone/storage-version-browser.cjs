@@ -18,7 +18,7 @@ async function metadata(page, databaseName, entries) {
 
 async function exerciseStorageVersion(browser, origin, url, databaseName, mode) {
     const { storageClientVersion:version }=await import('../../standalone/services/storage-version.mjs');
-    const record=(id,appVersion,schemaVersion=4)=>({id,appVersion,schemaVersion,protocol:1,family:'FocusTodoStandalone'});
+    const record=(id,appVersion,schemaVersion=4)=>({id,appVersion,schemaVersion,protocol:2,family:'FocusTodoStandalone'});
     const key='storage-version';
     const shell=page=>page.getByTestId('app-shell');
     const blocked=page=>page.locator('#prototype-startup[data-state=error]');

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash, webcrypto } = require('node:crypto');
-const { createApplication, createHarness } = require('./core-helpers.cjs');
+const { createApplication, createHarness, seedForest } = require('./core-helpers.cjs');
 
 
 test('ordinary V3 export reports fallback stages, can abort before checksum, and preserves the snapshot', async t => {
@@ -28,7 +28,7 @@ test('V3 safety and ordinary exports repair only an invalid legacy Sunlight mirr
     await h.app.business.command({ type: 'addTask', values: { id: 'retained-task', name: 'Retained task' } });
     const ledger = JSON.stringify({ version: 1, awarded: 0, fields: { Sunlight: '123', LaunchReward: '[]',
         DailyTaskReward: '[]', PomodoroReward: '[]', TaskReward: '[]' } });
-    h.storage.setItem('FocusTodo.forestState', ledger);
+    await seedForest(h.app.repository,h.storage,ledger);
     h.storage.setItem('Sunlight', 'NaN');
     const before = await h.app.backup.export({ format: 'json' });
     const { createV3Backup } = await import('../../standalone/services/backup-v3.mjs');

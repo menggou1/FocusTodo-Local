@@ -1,7 +1,7 @@
 const {createHash}=require('node:crypto');
 const {v3ExportAcceptance}=require('./v3-export-browser.cjs');
 const {forestUI}=require('./forest-ui.cjs');
-const {logicalSettings,seedSettingsFixture,readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
+const {logicalSettings,seedSettingsFixture,seedForestFixture,readV3Archive,readV3Download,  assert, fs, path, evidence, launch, contextFor } = require('./helpers.cjs');
 const { forestBackupPreferences } = require('./forest-backup-preferences.cjs');
 const { createAppServer } = require('../../scripts/app-server.cjs');
 
@@ -129,9 +129,9 @@ async function failNextSafety(page,kind) {
             ledger.lifetime = Math.max(ledger.lifetime, 100);
             ledger.focus['id:v3-focus'] = 1;
             ledger.pending.push({ itemType: 0, id: 'v3-focus', date: now - 86400000, powerValue: 1 });
-            localStorage.setItem('FocusTodo.forestState', JSON.stringify(ledger));
-            return {original:image(9,6,'maroon'),portrait,presets,themes};
+            return {original:image(9,6,'maroon'),portrait,presets,themes,ledger:JSON.stringify(ledger)};
         });
+        await seedForestFixture(sender,'',sourceSettings.ledger);
         const {retainAvatarSource}=await import('../../standalone/services/avatar-source.mjs');
         const cropped=retainAvatarSource(sourceSettings.portrait,Buffer.from(sourceSettings.original.split(',')[1],'base64'));
         await seedSettingsFixture(sender,'',{Portrait:cropped,Theme:'custom_synthetic','lexible-active-custom-theme':'custom_synthetic','lexible-custom-themes':sourceSettings.themes,'FocusTodo.settingPresets':sourceSettings.presets});

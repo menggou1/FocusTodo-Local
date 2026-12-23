@@ -25,6 +25,8 @@ FocusTodo 从 standalone/ 的完整 React / TypeScript 源码经 Vite 构建。s
 
 数据库物理版本为 4，可从受支持的 1、2、3 版本升级。Project、Task、Subtask、Pomodoro、Schedule 保存业务数据；Group、GroupUser、Message 保留旧备份兼容；TimerSession 保存计时；LocalMeta 保存客户端协议、维护及恢复日志。Group 的主键为 groupId，Message 为 messageId，其余为 id。Group 索引包括 membersNum。锁库独立于业务数据库。ImageResource 存内容摘要标识、MIME、长度和二进制字节；ImageReference 存各头像、壁纸及预设的角色关系；ImageSettings 存图片设置、预设、资源引用和迁移状态。数据库 schema、V3 备份容器和旧格式的 exportVersion 2、兼容偏好 Version='6.5' 分别维护。V3 仍使用逻辑快照 schema 3 表示业务数据及可移植图片，恢复时重建物理资源表。
 
+LocalMeta 的 `forest-ledger` 是唯一权威阳光账本，`forest-ledger-source` 保留切换时的源设置快照。启动在维护保护下核验来源、复制结果并同一事务发布协议 2；旧协议 1 客户端停止业务和设置写入。成功覆盖或清空后移除历史迁移源正文。V3 继续使用同名逻辑设置 `FocusTodo.forestState` 携带权威账本，本地存储中同名键仅供兼容观察。领取、普通专注删除及付费状态的恢复由业务库事务共同提交。
+
 资源迁移持现有维护锁，在数据库内写入资源图并在提交前逐字节校验读回，保存来源指纹。提交后仅移除仍匹配指纹的旧设置键；中断从已验证的复制状态继续，完成后由资源设置表作为读写来源。已发布 2.2.0、2.2.1 的打开标签在同源升级后拒绝计时设置写入，重新打开 schema 3 也失败。切换后发现旧图片设置键重新出现时停写并保留冲突值。更早客户端及不经过应用保护的同源 localStorage 写入仍按 BACKLOG 跟踪。预设通过稳定自定义主题 ID 引用图片，资源表保留独立预设角色；主题移除后若有预设引用仍保留图片。孤立资源经确认、事务内复核后清理，完整重置通过已有安全备份门禁删除正式资源；独立暂存不进入 V3。
 
 正式资源行的新写入载荷为 Uint8Array。Windows WebKit 实测无法稳定向 IndexedDB 持久化 Blob，因此正式表使用原始字节数组，并继续兼容早期候选的有效 Blob 行。读取检验 MIME、长度及摘要，引用角色和 V3 内容语义保持一致。独立暂存的 Blob 契约继续单独维护。构建元信息将 schemaVersion（物理版本）和 backupSchemaVersion（快照版本）分别写为 4 与 3。

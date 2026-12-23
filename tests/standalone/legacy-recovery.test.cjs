@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { gzipSync } = require('node:zlib');
 const { webcrypto } = require('node:crypto');
-const { createApplication } = require('./core-helpers.cjs');
+const { createApplication, MemoryStorage } = require('./core-helpers.cjs');
 
 const date = 1796000000000;
 function fixture() {
@@ -251,9 +251,9 @@ test('cross-table competing evidence reports both positions and never chooses a 
 });
 
 test('uncertain forest settlement preserves the ledger and restores history without focus rewards', async t => {
-    const h = await createApplication();
+    const storage=new MemoryStorage();storage.setItem('FocusTodoStandalone.data.Sunlight','456');
+    const h = await createApplication({storage});
     t.after(h.dispose);
-    h.storage.setItem('Sunlight', '456');
     const input = JSON.stringify(fixture()).replace('"Sunlight":"0"', '"Sunlight":"0","Sunlight":"900"');
     const preview = await h.app.backup.inspectImport(input);
     assert.equal(preview.recovery.preserveForest, true);

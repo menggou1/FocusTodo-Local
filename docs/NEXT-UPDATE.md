@@ -20,6 +20,7 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-24 · 权威阳光账本迁入业务库 LocalMeta。维护事务核验源账本、保留源快照、切换协议并迁移旧普通专注回收标记；失败回滚全部写入。Windows Chromium、Firefox、WebKit 从实际协议 1 构建同源切换，验证原余额、累计、奖章、待领及来源 ID，旧标签不能提交，后续本地存储镜像写入不影响权威状态。普通专注待领暂停、恢复预览、取消、永久放弃、ID 防护及 V3 往返通过三引擎实测。服务合同覆盖 1,440 g 满池、跨标签增加 200 g 后拒绝旧预览、恢复 280 g／放弃 200 g、一次领取及已付记录永久去重。 The authoritative ledger now commits in IndexedDB with protocol 2. All three Windows browser engines exercised the same-origin protocol upgrade and ordinary focus trash, including cancellation and V3 round trips.
 - 2026-12-24 · 用户确认上一批 V07 旧备份覆盖失败及 E28-1、E28-2 已修复。核对开发提交 `cf708b1` 与 `c6cd9d9`；后者对应 [完整 CI](https://github.com/menggou1/FocusTodo-Local/actions/runs/51282214026)。冻结 3.0.0 现有 12 级原始树木与图鉴，森林装饰延期到 3.1.0，保留原设计和持久化契约。完整长期库验收仍按 BACKLOG 的独立授权范围执行。
 - 2026-12-24 · V3 逻辑大小校验按记录和设置分段计算 UTF-8 字节，避免整份 JSON 文本。标记 3 按单条记录严格解析，gzip 解压按块读取，保持声明大小、校验和、原始嵌套限制及完整记录校验；确认恢复仅复制会规范化的设置和计时会话，其它已校验记录保持原始图。回归验证代理对、逐块转义、非法 UTF-8、重复键、错误分隔符和重试。初轮同机 Chromium 近上限实际文件未压缩 32,776,320 字节、gzip 1,078,646 字节，两种格式各自 SHA-256 前后一致。 Logical byte counting and restore normalization avoid full JSON copies. Marker 3 record blocks are strictly decoded one row at a time; archive limits and integrity checks remain in effect.
 - 2026-12-24 · 应急声音设置新增独立 4 KiB 批次，支持任务完成提示音、专注及休息铃声、白噪音及两项音量；复用预设白名单和事务恢复日志。正式 Chromium 实测启动失败只读下载、导入预览、写入故障整批回滚及重新确认，保留缺项、原活动计时和其余数据库。 Sound rescue now supports a separate bounded batch with exact missing-field and rollback semantics.

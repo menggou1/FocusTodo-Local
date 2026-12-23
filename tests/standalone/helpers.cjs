@@ -119,6 +119,24 @@ async function seedSettingsFixture(page,prefix,fields){
     },{prefix,ordinary,settings:graph.settings,references:graph.references,resources});
 }
 
+// Synthetic fixture only: write the same authoritative record as the
+// current application, with the legacy mirror for older visual probes.
+async function seedForestFixture(page,prefix,raw){
+    await page.evaluate(async({prefix,raw})=>{
+        const name=prefix?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
+        const db=await new Promise((resolve,reject)=>{const r=indexedDB.open(name);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error)});
+        try{
+            await new Promise((resolve,reject)=>{
+                const tx=db.transaction('LocalMeta','readwrite');
+                tx.objectStore('LocalMeta').put({id:'forest-ledger',raw});
+                tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+            });
+            localStorage.setItem(prefix+'FocusTodo.forestState',raw);
+            const channel=new BroadcastChannel(name+':services');channel.postMessage({type:'achievements'});channel.close();
+        }finally{db.close()}
+    },{prefix,raw});
+}
+
 async function contextFor(browser, origin, options = {}) {
     const { volumeTipFixture = false, ...browserOptions } = options;
     const context = await browser.newContext({
@@ -247,4 +265,4 @@ async function readV3Download(file) {
     return readV3Archive(fs.readFileSync(await file.path()));
 }
 
-module.exports = { logicalSettings, waitLogicalSetting, waitForestReady, seedSettingsFixture, readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };
+module.exports = { logicalSettings, waitLogicalSetting, waitForestReady, seedSettingsFixture, seedForestFixture, readV3Archive, readV3Download, downloadCompatibility, assert, fs, path, root, evidence, deferred, launch, contextFor, collectFiles, assertNoLegacyRuntime, diagnoseClick };

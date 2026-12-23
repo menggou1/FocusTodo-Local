@@ -49,6 +49,7 @@ function EmptyTrashDialog({close}:{close(count:number):void}){
             {t('任务','Tasks')} {review.counts.tasks} · {t('子任务','Subtasks')} {review.counts.subtasks} · {t('日程','Schedules')} {review.counts.schedules}<br/>
             {t('专注记录','Focus records')} {review.counts.focus} · {t('清单','Lists')} {review.counts.lists}<br/>
             {review.reason?reasons[review.reason]:t('将永久删除全部回收项目，仅保留防止旧编辑写回所需的 ID。此操作不可撤销。','All items in Trash will be permanently deleted. ID fences prevent stale edits. This cannot be undone.')}
+            {!review.reason&&review.forfeitedSunlight>0&&<><br/>{t(`将永久放弃 ${review.forfeitedSunlight} g 暂停阳光。`,`${review.forfeitedSunlight} g of paused sunlight will be permanently forfeited.`)}</>}
             {review.reason&&review.reason!=='empty'&&<><br/>{t('清空须一次处理全部项目，本次会保留回收站中的所有项目。','Empty Trash requires every item to qualify. All items will stay in Trash.')}</>}
         </>}
     </>} extra={changed?<p role="alert">{t('清空未提交，已重新核对当前资料。','Emptying did not commit. Review the current items before retrying.')}</p>:undefined}>{dismiss=><>

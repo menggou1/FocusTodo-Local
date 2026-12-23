@@ -3,3 +3,5 @@ export function isFocusFence(row:unknown):boolean;
 export function isRecycledFocus(row:unknown):boolean;
 export function readFocusTrashLedger(raw:unknown):unknown;
 export function focusTrashReason(row:Entity,values:BusinessSnapshot,ledger:unknown,purge:boolean):string|null;
+export type FocusEntitlementReview={id:string;restored:number;forfeited:number};
+export function focusEntitlementReview(rows:readonly Entity[],ledger:unknown,purge:boolean):FocusEntitlementReview[];

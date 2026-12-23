@@ -1,14 +1,17 @@
-import { checkProtocol, checkStoredVersion, protocolKey, readVersionRecords, siteVersionKey, versionError, versionRecord } from './storage-version.mjs';
+import { checkProtocol, checkStoredVersion, protocolKey, readVersionRecords, siteVersionKey, storageProtocol, versionError, versionRecord } from './storage-version.mjs';
 import { trashProjectId, trashProjectType, isPermanentTrashMarker } from '../domain/task-trash.mjs';
 import { presetJournalKey } from './preset-journal.mjs';
 import { ServiceError } from './errors.mjs';
 import { preferenceDefinitions } from './preferences.mjs';
 import { backupDbVersion, backupBaseTables as BASE, backupRowKeys as keys, validDate, validateBackup } from './backup-validation.mjs';
 import { imageResourceStores } from './image-resources.mjs';
+import { forestFromSettings, forestLegacyFields, forestStorageKey, forestLedgerId, migrateRecycledFocus } from './forest.mjs';
+import { inspectForest } from './backup-v3.mjs';
 export const DB_VERSION=4;
 const DATA = BASE.concat('TimerSession');
 const LEGACY_STORES=DATA.concat('LocalMeta');
 const ALL = LEGACY_STORES.concat(imageResourceStores);
+const forestSourceId='forest-ledger-source';
 const indexes = {
     Project: ['state', 'sync', 'parentId'], Task: ['projectId', 'deadline', 'reminderDate', 'finishedDate', 'sync'],
     Subtask: ['taskId', 'sync', 'finishedDate'], Pomodoro: ['taskId', 'subtaskId', 'endDate', 'sync'],
@@ -122,6 +125,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     const nativeTransaction = function (...args) { return this.transaction(...args); };
     let versionPublished = false, versionFailure;
     let imagesReady=false;
+    let forestReady=false, forestCache=null;
     let dbPromise, lockPromise, tail = Promise.resolve(), maintenance = false;
     let localOperation = null, remoteOperation = null, invalidated = false, initializing = true, disposed = false;
     const connections = new Set();
@@ -249,6 +253,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     const guard = (protocol, site) => {
                         try {
                             checkProtocol(protocol);
+                            if(forestReady&&protocol?.protocol!==storageProtocol)throw versionError('unverified');
                             if (storageVersion) {
                                 checkStoredVersion(protocol, storageVersion, db.version);
                                 checkStoredVersion(site, storageVersion, db.version, versionPublished);
@@ -369,12 +374,13 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                     });
                     return;
                 }
-                const query=meta.getAll();
-                query.onsuccess=()=>query.result.some(row=>['maintenance','settings-journal'].includes(row.id))
+                const maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
+                journal.onsuccess=()=>maintenance.result!==undefined||journal.result!==undefined
                     ?fail(new Error(translate('存在待恢复的数据维护，请刷新。'))):done();
             });
             lease.assert();
             await refreshImages(db);
+            if(resourcePreparation)await refreshForestLedger();
             if ((inspect||resourcePreparation) && localStorage.getItem(presetJournalKey)!==null)
                 throw new ServiceError('preset-recovery', 'A preset update needs recovery. Reload to retry.');
             if (!inspect&&!resourcePreparation) await recoverPresetSettings(db,lease);
@@ -409,6 +415,102 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         }
         return result;
     }
+    function requireForest(row){
+        if(row?.id!==forestLedgerId||typeof row.raw!=='string')throw new ServiceError('forest-ledger','The authoritative forest ledger is unavailable.');
+        return row.raw;
+    }
+    function projectForest(raw){
+        forestCache=raw;
+        // Legacy keys are retained as a compatibility projection. Failure to
+        // write a mirror cannot invalidate the already committed database row.
+        try{if(localStorage.getItem(forestStorageKey)!==raw)rawSet(forestStorageKey,raw)}catch{/* Authority is the database. */}
+    }
+    async function initializeForest(db,lease){
+        const raw=await transaction(db,['LocalMeta','Task','Subtask','Pomodoro'],'readwrite',(tx,done,fail)=>{
+            const meta=tx.objectStore('LocalMeta'),ledger=meta.get(forestLedgerId),source=meta.get(forestSourceId),protocol=meta.get(protocolKey);
+            protocol.onsuccess=()=>{
+                try{
+                    lease.assert();
+                    if(ledger.result){
+                        if(!source.result||protocol.result?.protocol!==storageProtocol)throw versionError('unverified');
+                        const raw=requireForest(ledger.result);
+                        inspectForest({[forestStorageKey]:raw},{Task:[],Subtask:[],Pomodoro:[]});
+                        done(raw);return;
+                    }
+                    if(source.result||protocol.result?.protocol===storageProtocol)throw versionError('unverified');
+                    const legacy=Object.fromEntries([forestStorageKey,...forestLegacyFields].flatMap(key=>{
+                        const value=localStorage.getItem(key);return value===null?[]:[[key,value]];
+                    }));
+                    const raw=forestFromSettings(legacy);
+                    const tables={};
+                    for(const name of ['Task','Subtask','Pomodoro'])tables[name]=tx.objectStore(name).getAll();
+                    tables.Pomodoro.onsuccess=()=>{
+                        try{
+                            lease.assert();
+                            const records=Object.fromEntries(Object.entries(tables).map(([name,request])=>[name,request.result]));
+                            inspectForest({[forestStorageKey]:raw},records);
+                            const migrated=migrateRecycledFocus(raw,records,clockNow());
+                            inspectForest({[forestStorageKey]:migrated.raw},{...records,Pomodoro:migrated.records});
+                            // Copy the original bytes and publish the new protocol in
+                            // the same transaction. Older protected clients reject
+                            // protocol 2 before their next write.
+                            meta.add({id:forestSourceId,settings:legacy});
+                            meta.add({id:forestLedgerId,raw:migrated.raw});
+                            for(const row of migrated.changed)tx.objectStore('Pomodoro').put(row);
+                            meta.put(versionRecord(protocolKey,storageVersion||appVersion,DB_VERSION));
+                            const verify=meta.get(forestLedgerId);
+                            verify.onsuccess=()=>{
+                                try{
+                                    if(requireForest(verify.result)!==migrated.raw)throw versionError('unverified');
+                                    fault('forest-cutover',{transaction:tx});
+                                    done(migrated.raw);
+                                }catch(error){fail(error)}
+                            };
+                        }catch(error){fail(error)}
+                    };
+                }catch(error){fail(error)}
+            };
+        });
+        forestReady=true;
+        forestCache=raw;
+        if(localStorage.getItem(forestStorageKey)!==null)projectForest(raw);
+    }
+    async function refreshForestLedger(project=false){
+        if(maintenance||invalidated)return;
+        const raw=await transaction(await open(),['LocalMeta'],'readonly',(tx,done,fail)=>{
+            const request=tx.objectStore('LocalMeta').get(forestLedgerId);
+            request.onsuccess=()=>{try{done(requireForest(request.result))}catch(error){fail(error)}};
+        });
+        if(project)projectForest(raw);else forestCache=raw;
+    }
+    async function mutateForestLedger(withRecords,action){
+        return exclusive(()=>maintenanceLock(async lease=>{
+            if(maintenance||invalidated)throw new ServiceError('conflict','Data maintenance is pending.');
+            const result=await transaction(await open(),withRecords?['LocalMeta','Task','Pomodoro']:['LocalMeta'],'readwrite',(tx,done,fail)=>{
+                const meta=tx.objectStore('LocalMeta'),maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal'),ledger=meta.get(forestLedgerId);
+                const records={};
+                if(withRecords)for(const name of ['Task','Pomodoro'])records[name]=tx.objectStore(name).getAll();
+                const last=withRecords?records.Pomodoro:ledger;
+                last.onsuccess=()=>{
+                    try{
+                        lease.assert();
+                        if(maintenance.result!==undefined||journal.result!==undefined)throw new ServiceError('conflict','Data maintenance is pending.');
+                        const before=requireForest(ledger.result);
+                        const {raw,value}=action(before,Object.fromEntries(Object.entries(records).map(([name,request])=>[name,request.result])));
+                        if(raw!==before){
+                            inspectForest({[forestStorageKey]:raw},{Task:records.Task?.result||[],Pomodoro:records.Pomodoro?.result||[],Subtask:[]});
+                            meta.put({id:forestLedgerId,raw});
+                            fault('forest-ledger-commit',{transaction:tx});
+                        }
+                        done({raw,value,changed:raw!==before});
+                    }catch(error){fail(error)}
+                };
+            });
+            projectForest(result.raw);
+            if(result.changed){emit('achievements-changed');broadcast('achievements')}
+            return result.value;
+        }));
+    }
     function applySettings(data) {
         fault('settings-apply');
         const old = storageSnapshot();
@@ -441,6 +543,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             await withImageSettings(db,lease,()=>recoverTheme?.());
         }
         signal?.throwIfAborted();
+        let committedForest;
         const indexedDBData = await transaction(db, DATA.concat('LocalMeta'), 'readonly', (tx, done, fail) => {
             signal?.throwIfAborted();
             if (signal) {
@@ -451,6 +554,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 tx.addEventListener('abort', cleanup, {once:true});
             }
             const result = {}; let remaining = DATA.length;
+            const ledger=tx.objectStore('LocalMeta').get(forestLedgerId);
+            ledger.onsuccess=()=>{try{committedForest=requireForest(ledger.result)}catch(error){fail(error)}};
             ['maintenance', 'settings-journal'].forEach(id => {
                 const check = tx.objectStore('LocalMeta').get(id);
                 check.onsuccess = () => { if (check.result && (!operation || !sameOperation(check.result, operation))) fail(new Error(translate('存在进行中或待恢复的数据维护，请等待或刷新。'))); };
@@ -463,7 +568,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         signal?.throwIfAborted();
         return {
             meta: { app: 'FocusTodo', exportVersion: 2, exportDate: new Date(clockNow()).toISOString(), dbName: DB_NAME, dbVersion: backupDbVersion, patch: appVersion },
-            indexedDB: indexedDBData, localStorage: storageSnapshot()
+            indexedDB: indexedDBData, localStorage: {...storageSnapshot(),[forestStorageKey]:committedForest}
         };
     }
     function portableSettings(settings) {
@@ -512,11 +617,16 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                         };
                         return;
                     }
-                    const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal');
-                    request.onsuccess = () => {
+                    const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal'), forest=meta.get(forestLedgerId);
+                    forest.onsuccess = () => {
                         try {
                             operation.lease.assert();
                             if (request.result) journalOwned(request.result, operation);
+                            if(forest.result){
+                                const raw=forestFromSettings(dataset.localStorage);
+                                inspectForest({[forestStorageKey]:raw},dataset.indexedDB);
+                                meta.put({id:forestLedgerId,raw});
+                            }
                             meta.put({ ...journal, phase });
                             meta.put({ ...marker, phase });
                             fault('replacement-rows', { transaction: tx, phase });
@@ -528,14 +638,15 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             writeBatch();
         });
     }
-    async function clearOperation(db, operation, allowJournal) {
+    async function clearOperation(db, operation, allowJournal, replaceForestSource=false) {
         return ownedTransaction(db, operation, ['LocalMeta'], (tx, done, fail) => {
-            const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal');
-            request.onsuccess = () => {
+            const meta = tx.objectStore('LocalMeta'), request = meta.get('settings-journal'), forestSource=meta.getKey(forestSourceId);
+            forestSource.onsuccess = () => {
                 try {
                     if (request.result) {
                         journalOwned(request.result, operation);
                         if (!allowJournal) { done(false); return; }
+                        if(replaceForestSource&&forestSource.result!==undefined)meta.put({id:forestSourceId,settings:{}});
                         meta.delete('settings-journal');
                     }
                     meta.delete('maintenance'); done(true);
@@ -571,7 +682,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             failure.rolledBack = true;
             throw failure;
         }
-        await clearOperation(db, operation, true);
+        await clearOperation(db, operation, true, true);
     }
     async function recoverLocked(db, lease) {
         // Reaching this transaction proves that the previous lock transaction
@@ -625,6 +736,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             await recoverLocked(db, lease);
             await withImageSettings(db,lease,()=>recoverTheme?.());
             if(imageResources&&!imagesReady){await imageResources.initialize(imageTransaction(db),lease);imagesReady=true;}
+            await initializeForest(db,lease);
             await ensureSystemProjects(db);
             if (!storageVersion) await transaction(db, ['LocalMeta'], 'readwrite', tx => {
                 tx.objectStore('LocalMeta').put(versionRecord(protocolKey, appVersion, DB_VERSION));
@@ -667,9 +779,9 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             const operation = { operationId: randomUUID(), ownerId, lease };
             const stores = options.requireIdleTimer ? ['LocalMeta', 'TimerSession'] : ['LocalMeta'];
             await transaction(db, stores, 'readwrite', (tx, done, fail) => {
-                const meta = tx.objectStore('LocalMeta'), request = meta.getAll();
-                request.onsuccess = () => {
-                    if (request.result.some(row => ['maintenance', 'settings-journal'].includes(row.id))) { fail(new Error(translate('存在待恢复的数据维护，请刷新。'))); return; }
+                const meta = tx.objectStore('LocalMeta'), maintenance = meta.getKey('maintenance'), journal = meta.getKey('settings-journal');
+                journal.onsuccess = () => {
+                    if (maintenance.result!==undefined||journal.result!==undefined) { fail(new Error(translate('存在待恢复的数据维护，请刷新。'))); return; }
                     const mark = () => meta.put({ id: 'maintenance', operationId: operation.operationId, ownerId, phase: 'snapshot', startedAt: clockNow() });
                     if (!options.requireIdleTimer) { mark(); return; }
                     const timer = tx.objectStore('TimerSession').get('active');
@@ -704,11 +816,15 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                         if (Object.hasOwn(backup.localStorage, key)) target.localStorage[key] = backup.localStorage[key];
                     }
                 }
+                const forestMigration=migrateRecycledFocus(forestFromSettings(target.localStorage),target.indexedDB,clockNow());
+                target.localStorage[forestStorageKey]=forestMigration.raw;
+                target.indexedDB.Pomodoro=forestMigration.records;
                 const journal = { id: 'settings-journal', operationId: operation.operationId, ownerId, phase: 'settings', target: target.localStorage, backup,reset:options.reset===true };
                 await replaceRows(db, target, journal, operation, 'settings', options.onProgress);
                 restorePhase = 'settings-and-resources';
                 fault('replacement-committed');
                 await finishJournal(db, journal, operation);
+                projectForest(target.localStorage[forestStorageKey]);
                 succeeded = settled = true;
                 broadcast('replaced', null, operation);
                 return backup;
@@ -869,7 +985,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                 if(maintenance||invalidated)throw new ServiceError('conflict','Data maintenance is pending');
                 const db=await open();
                 result=await transaction(db,[...new Set([...stores,'LocalMeta'])],'readwrite',(tx,done,fail)=>{
-                    const meta=tx.objectStore('LocalMeta'),maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
+                    const meta=tx.objectStore('LocalMeta'),maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal'),forest=meta.get(forestLedgerId);
                     readVersionRecords(meta,(protocol,site)=>{
                         try{
                             lease.assert();
@@ -878,15 +994,16 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
                                 maintenance.result!==undefined||journal.result!==undefined||
                                 localStorage.getItem('FocusTodo.themeJournal')!==null||localStorage.getItem(presetJournalKey)!==null)
                                 throw new ServiceError('conflict','Current protected data version or maintenance state changed');
-                            const reviewedLedger=localStorage.getItem('FocusTodo.forestState');
-                            body(tx,value=>{
-                                // Queue the final ledger check after all fence writes,
-                                // while a foreign localStorage write can still abort them.
-                                const checked=meta.getKey('maintenance');
-                                checked.onsuccess=()=>{
+                            const reviewedLedger=requireForest(forest.result);
+                            forestCache=reviewedLedger;
+                            body(tx,(value,expectedLedger=reviewedLedger)=>{
+                                // Verify the ledger inside the committing transaction.
+                                // A stale legacy mirror has no authority here.
+                                const checked=meta.getKey('maintenance'),ledger=meta.get(forestLedgerId);
+                                ledger.onsuccess=()=>{
                                     try {
                                         lease.assert();
-                                        if(checked.result!==undefined||localStorage.getItem('FocusTodo.forestState')!==reviewedLedger)
+                                        if(checked.result!==undefined||requireForest(ledger.result)!==expectedLedger)
                                             throw new ServiceError('conflict','Reward state changed during permanent deletion');
                                         done(value);
                                     } catch(error){fail(error)}
@@ -979,7 +1096,7 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             if (invalidated) emit('invalidated');
             emit('maintenance'); notify(translate('数据已在另一个标签页更新，请刷新本页。'));
         } else if (message.type === 'calendar') emit('calendar-changed');
-        else if (message.type === 'achievements') emit('achievements-changed');
+        else if (message.type === 'achievements') void exclusive(refreshForestLedger).then(()=>emit('achievements-changed')).catch(()=>{});
         else if (message.type === 'tasks') emit('tasks-changed');
         else if (message.type === 'settings') emit('settings-changed');
         else if (message.type === 'image-stage') emit('image-stage-changed');
@@ -999,9 +1116,9 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
             // Recovery diagnostics may inspect LocalMeta. Business readers
             // cannot observe replacement rows paired with the old settings.
             if (stores.every(name => name === 'LocalMeta')) { body(tx, done, fail); return; }
-            const request = tx.objectStore('LocalMeta').getAll();
-            request.onsuccess = () => {
-                if (request.result.some(row => ['maintenance', 'settings-journal'].includes(row.id))) {
+            const meta=tx.objectStore('LocalMeta'),maintenance=meta.getKey('maintenance'),journal=meta.getKey('settings-journal');
+            journal.onsuccess = () => {
+                if (maintenance.result!==undefined||journal.result!==undefined) {
                     fail(new Error(translate('存在进行中或待恢复的数据维护，请等待或刷新。'))); return;
                 }
                 try { body(tx, done, fail); } catch (error) { fail(error); }
@@ -1028,6 +1145,12 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
     return Object.freeze({ DB_NAME, DB_VERSION, BASE: Object.freeze(BASE), DATA: Object.freeze(DATA), ALL: Object.freeze(ALL),
         initialize, publishStorageVersion: initialized(publishStorageVersion), defaultProjects, validate, inspectLocalRecords,
         changed(type) { emit(type + '-changed'); broadcast(type); },
+        getForestSnapshot:()=>forestCache,
+        refreshForestLedger:initialized(()=>exclusive(refreshForestLedger)),
+        publishForestLedger:initialized(()=>exclusive(async()=>{
+            await refreshForestLedger(true);emit('achievements-changed');broadcast('achievements');
+        })),
+        mutateForestLedger:initialized(mutateForestLedger),
         // Only domain services receive this repository capability. All writes
         // include the maintenance/journal check in their committing transaction.
         read: initialized(read), write: initialized(calendarWrite), writePermanentTrash: initialized(writePermanentTrash),

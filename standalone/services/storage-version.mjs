@@ -8,9 +8,10 @@ export const storageClientVersion = release.localVersion === '2.2.1' ? '3.0.0' :
 export const siteVersionKey = 'storage-version';
 export const protocolKey = 'client-protocol';
 const family = 'FocusTodoStandalone';
+export const storageProtocol = 2;
 
 export function versionRecord(id, appVersion, schemaVersion) {
-    return { id, protocol: 1, family, appVersion, schemaVersion };
+    return { id, protocol: storageProtocol, family, appVersion, schemaVersion };
 }
 
 export function versionError(reason, requiredVersion) {
@@ -21,7 +22,7 @@ export function versionError(reason, requiredVersion) {
 }
 
 export function checkProtocol(record) {
-    if (record !== undefined && (record?.protocol !== 1 || record.family !== family)) throw versionError('unsupported');
+    if (record !== undefined && (![1,storageProtocol].includes(record?.protocol) || record.family !== family)) throw versionError('unsupported');
 }
 
 export function checkStoredVersion(marker, current, schemaVersion, required = false) {

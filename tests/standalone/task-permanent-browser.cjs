@@ -1,5 +1,5 @@
 /* Permanent erasure is executed only in these isolated synthetic profiles. */
-const {assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
+const {seedForestFixture,assert,fs,path,root,evidence,launch,contextFor,readV3Download}=require('./helpers.cjs');
 const {createAppServer}=require('../../scripts/app-server.cjs');
 const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.argv.includes('--standalone'),zh=standalone,label=standalone?'standalone':'formal';
@@ -69,12 +69,12 @@ async function layout(dialog){
     // Legacy unclaimed task reward is explicitly excluded, not silently lost.
     const walletKey=prefix+'FocusTodo.forestState',wallet=initial.storage[walletKey],pending=JSON.parse(wallet);
     pending.pending.push({itemType:1,id,date:Date.now()-86400000,powerValue:5});
-    await p.evaluate(({key,value})=>localStorage.setItem(key,value),{key:walletKey,value:JSON.stringify(pending)});
+    await seedForestFixture(p,prefix,JSON.stringify(pending));
     await action(p,name,reviewTitle);await preview.getByText(t(/Linked unclaimed rewards exist/,/仍有关联未领取奖励/)).waitFor();
     assert.equal(await preview.getByRole('rowheader',{name:t('Unclaimed linked sunlight','关联未领取阳光')}).locator('..').getByRole('cell').textContent(),'5 g');
     assert.equal(await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).count(),0);await shot(p,'pending-blocked');
     await p.keyboard.press('Escape');await preview.waitFor({state:'detached'});
-    await p.evaluate(({key,value})=>localStorage.setItem(key,value),{key:walletKey,value:wallet});
+    await seedForestFixture(p,prefix,wallet);
     assert.deepEqual(await state(p),initial);
     await open();assert.equal(await preview.getByRole('rowheader',{name:t('Original list','原清单')}).locator('..').getByRole('cell').textContent(),tasks);
     await layout(preview);await shot(p,'review');
@@ -108,22 +108,21 @@ async function layout(dialog){
     const lateLedger=JSON.parse(changed.storage[walletKey]);
     lateLedger.pending.push({itemType:1,id,date:clock.valueOf(),powerValue:5});
     const foreignLedger=JSON.stringify(lateLedger);
-    await p.evaluate(({walletKey,foreignLedger})=>{
+    await p.evaluate(foreignLedger=>{
         const native=IDBObjectStore.prototype.put;
         IDBObjectStore.prototype.put=function(value,...args){
             const request=native.call(this,value,...args);
             if(this.name==='Task'&&value?.trash?.version===2){
                 IDBObjectStore.prototype.put=native;
-                request.addEventListener('success',()=>localStorage.setItem(walletKey,foreignLedger),{once:true});
+                native.call(this.transaction.objectStore('LocalMeta'),{id:'forest-ledger',raw:foreignLedger});
             }
             return request;
         };
-    },{walletKey,foreignLedger});
+    },foreignLedger);
     await purge();await confirm.waitFor({state:'detached'});
     await preview.getByRole('alert').getByText(t(/related data changed/,/相关资料已变化/)).waitFor();
-    assert.deepEqual(await state(p),{...changed,storage:{...changed.storage,[walletKey]:foreignLedger}});
+    assert.deepEqual(await state(p),changed);
     await shot(p,'late-ledger-rollback');
-    await p.evaluate(({walletKey,value})=>localStorage.setItem(walletKey,value),{walletKey,value:changed.storage[walletKey]});
     await p.keyboard.press('Escape');await preview.waitFor({state:'detached'});await open();
     await preview.getByRole('button',{name:t('Permanently delete…','永久删除…'),exact:true}).waitFor();await arm();await purge();
     await preview.waitFor({state:'detached'});await task(p,name).waitFor({state:'detached'});

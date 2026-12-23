@@ -48,7 +48,7 @@ test('recurring completion aborts parent, next task and copied subtasks as one t
 test('newer client protocol and legacy database names reject writers before mutation',async t=>{
     const h=await createApplication();t.after(h.dispose);
     await h.app.business.command({type:'addTask',values:{id:'keep',name:'Original'}});
-    await seed(h.app.repository,'LocalMeta',[{id:'client-protocol',protocol:2,family:'FocusTodoStandalone',schemaVersion:3}]);
+    await seed(h.app.repository,'LocalMeta',[{id:'client-protocol',protocol:3,family:'FocusTodoStandalone',schemaVersion:3}]);
     await assert.rejects(h.app.business.command({type:'updateTask',id:'keep',changes:{name:'discard'}}),error=>error.code==='incompatible-client');
     await assert.rejects(h.app.inspectLocalRecords(),error=>error.code==='incompatible-client');
     await assert.rejects(createHarness({indexedDB:h.indexedDB,storage:h.physicalStorage}),error=>error.code==='incompatible-client');
