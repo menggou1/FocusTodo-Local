@@ -209,9 +209,8 @@ async function instrument(h){
         await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
         const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
         async function preview(bytes){
-            await q.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
-            await inspect.locator('input[type=file]').setInputFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
-            await inspect.getByRole('button',{name:'Inspect file',exact:true}).click();
+            const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
+            await chooser.setFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
             await inspect.getByRole('region',{name:'Backup summary'}).waitFor({timeout:60000});
         }
         await preview(standalone?files.plain:files.gzip);await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});

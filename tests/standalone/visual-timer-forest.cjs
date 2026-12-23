@@ -39,13 +39,41 @@ for(const locale of (process.env.FOCUS_VISUAL_LOCALES?.split(',')||['zh-CN','en'
 await run('widget editor draft cancel, pointer/keyboard order, visibility, collapse and reload preserve real legacy preferences',{locale:'en'},async pair=>{
  const page=pair.new;await expand(page);const editor=page.locator('.legacy-widget-editor'),layout=()=>page.evaluate(()=>({order:localStorage.getItem('FocusTodoStandalone.data.AllWidgets'),visible:localStorage.getItem('FocusTodoStandalone.data.Widgets'),expanded:localStorage.getItem('FocusTodoStandalone.data.WidgetExpanded')})),original=await layout();
  await page.getByRole('button',{name:'Edit Widgets',exact:true}).click();await editor.getByRole('checkbox',{name:'Today',exact:true}).uncheck();await editor.locator('[data-widget-type="2"] button').focus();await page.keyboard.press('ArrowUp');assert.deepEqual(await editor.locator('li').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[0,2,1]);await editor.getByRole('button',{name:'Cancel',exact:true}).click();await editor.waitFor({state:'hidden'});assert.deepEqual(await layout(),original);
- await page.getByRole('button',{name:'Edit Widgets',exact:true}).click();await editor.locator('[data-widget-type="0"]').dragTo(editor.locator('[data-widget-type="2"]'));const order=await editor.locator('li').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType)));assert.deepEqual(order,[1,2,0]);await editor.getByRole('checkbox',{name:'Today',exact:true}).uncheck();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.deepEqual(await layout(),{order:'1,2,0',visible:'2,0',expanded:null});assert.deepEqual(await page.locator('.legacy-timer-widgets>section').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[2,0]);
- await page.getByRole('button',{name:'Toggle widgets',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.legacy-timer-widgets'));assert.equal((await layout()).expanded,'false');await page.reload();await page.getByTestId('app-shell').waitFor();await expand(page);assert.equal(await page.locator('.legacy-timer-widgets').count(),0);await page.getByRole('button',{name:'Toggle widgets',exact:true}).click();await page.locator('.legacy-timer-widgets').waitFor();assert.equal((await layout()).expanded,'true');assert.deepEqual(await page.locator('.legacy-timer-widgets>section').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[2,0]);
+ await page.getByRole('button',{name:'Edit Widgets',exact:true}).click();
+ const widgets=editor.locator('ul:not(.workspace-drag-preview)>li[data-widget-type]');
+ const start=await widgets.first().boundingBox(),end=await widgets.last().boundingBox();
+ await page.mouse.move(start.x+start.width/2,start.y+start.height/2);
+ await page.mouse.down();
+ await page.mouse.move(end.x+end.width/2,end.y+end.height*.8,{steps:7});
+ const ghost=page.locator('.workspace-drag-preview');await ghost.waitFor();
+ await page.mouse.up();await ghost.waitFor({state:'detached'});
+ assert.deepEqual(await widgets.evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[1,2,0]);
+ await editor.getByRole('checkbox',{name:'Today',exact:true}).uncheck();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.deepEqual(await layout(),{order:'1,2,0',visible:'2,0',expanded:null});assert.deepEqual(await page.locator('.legacy-timer-widgets>section').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[2,0]);
+ await page.getByRole('button',{name:'Toggle widgets',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.legacy-timer-widgets'));assert.equal((await layout()).expanded,'false');await page.reload();await page.getByTestId('app-shell').waitFor();await expand(page);assert.equal(await page.locator('.legacy-timer-widgets').count(),0);await page.getByRole('button',{name:'Toggle widgets',exact:true}).click();await page.locator('.legacy-timer-widgets').waitFor();
+ await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.WidgetExpanded')==='true');
+ assert.equal((await layout()).expanded,'true');assert.deepEqual(await page.locator('.legacy-timer-widgets>section').evaluateAll(elements=>elements.map(element=>Number(element.dataset.widgetType))),[2,0]);
  await page.getByRole('button',{name:'Edit Widgets',exact:true}).click();for(const box of await editor.getByRole('checkbox').all())if(await box.isChecked())await box.uncheck();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.equal((await layout()).visible,'');await page.getByRole('button',{name:'Add Widgets',exact:true}).click();assert.equal(await editor.locator('input:checked').count(),0);await editor.getByRole('checkbox',{name:'Focus Time of Today',exact:true}).check();await editor.locator('footer button').last().click();await editor.waitFor({state:'hidden'});assert.equal((await layout()).visible,'0');return{order:'1,2,0',collapsedSurvivesReload:true,emptyVisibleListPreserved:true,restoredVisible:'0'}
 });
 
 await run('forest pending tooltip, mature individual/bulk collection, one-time persistence and growth animation',{locale:'en'},async pair=>{
- await seed(pair);await pair.new.locator('[data-view=forest]').click();await pair.new.locator('.legacy-forest-sun').first().waitFor();const pending=pair.new.locator('.legacy-forest-sun[data-mature=false]').first();await pending.click();await pair.new.locator('.legacy-forest-tip').waitFor();assert.match(await pair.new.locator('.legacy-forest-tip').innerText(),/24|hour|mature/i);assert.equal(await pair.new.locator('.legacy-forest-sun[data-mature=true]').count(),2);const before=await pair.new.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight));await pair.new.locator('.legacy-forest-sun[data-mature=true]').first().click();await pair.new.waitForFunction(()=>!document.querySelector('.legacy-forest-sun[aria-busy=true]'));const after=await pair.new.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight));assert(after>before);const collect=pair.new.getByRole('button',{name:/Collect all \(/});await collect.click();await pair.new.waitForFunction(()=>document.querySelector('[data-forest-action="collect"]').disabled);const final=await pair.new.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight));assert.equal(final-before,36);await pair.new.reload();await pair.new.getByTestId('app-shell').waitFor();await pair.new.locator('[data-view=forest]').click();await pair.new.waitForTimeout(200);assert.equal(await pair.new.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState')).fields.Sunlight)),final);assert.equal(await pair.new.locator('.legacy-forest-sun[data-mature=true]').count(),0);return{before,after,final}
+ const page=pair.new,forestKey='FocusTodoStandalone.data.FocusTodo.forestState';
+ const balance=()=>page.evaluate(key=>Number(JSON.parse(localStorage.getItem(key)).fields.Sunlight),forestKey);
+ await seed(pair);await page.locator('[data-view=forest]').click();await page.locator('.legacy-forest-sun').first().waitFor();
+ await page.locator('.legacy-forest-sun[data-mature=false]').first().click();
+ const tip=page.locator('.legacy-forest-tip');await tip.waitFor();assert.match(await tip.innerText(),/24|hour|mature/i);
+ const mature=page.locator('.legacy-forest-sun[data-mature=true]');assert.equal(await mature.count(),2);
+ const before=await balance();
+ await mature.first().click();await page.waitForFunction(()=>!document.querySelector('.legacy-forest-sun[aria-busy=true]'));
+ const after=await balance();assert(after>before);
+ const collect=page.getByRole('button',{name:/Collect all \(/});await collect.click();
+ // The control is also disabled during settlement and flight. Verify the commit.
+ await page.waitForFunction(({key,expected})=>Number(JSON.parse(localStorage.getItem(key)).fields.Sunlight)===expected,{key:forestKey,expected:before+36});
+ await mature.first().waitFor({state:'detached'});assert(await collect.isDisabled());
+ const final=await balance();assert.equal(final-before,36);
+ await page.reload();await page.getByTestId('app-shell').waitFor();await page.locator('[data-view=forest]').click();
+ await page.locator('.forest-capacity strong').waitFor();
+ assert.equal(await balance(),final);assert.equal(await mature.count(),0);
+ return{before,after,final};
 });
 
 await run('timer noise draft/cancel/confirm, audition, volume and reload persistence',{locale:'en'},async pair=>{
