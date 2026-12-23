@@ -164,6 +164,7 @@
 /* Actual DailyGoalInput: anchored 260x270 popup and five visible hour-wheel rows. */
 .legacy-goal-popover{position:fixed;z-index:50;width:260px;padding:16px;border:1px solid transparent;border-radius:8px;background:var(--workspace-panel);box-shadow:0 4px 24px #0002;text-align:center;font:14px/20px "Helvetica Neue",Helvetica,Arial,sans-serif;color:var(--workspace-text)}
 .legacy-goal-popover:before{content:'';position:absolute;width:12px;height:12px;left:calc(50% - 6px);top:-6px;transform:rotate(45deg);background:var(--workspace-panel)}
+.legacy-goal-popover[data-above]:before{top:auto;bottom:-6px}
 .legacy-goal-popover>h3{font:inherit;margin:0;height:20px;line-height:20px;font-weight:400}
 .legacy-goal-popover>.legacy-scroll-wheel{margin:16px 0}
 .legacy-goal-popover>footer{display:flex;justify-content:center;gap:8px;padding:0;margin:0;height:34px}

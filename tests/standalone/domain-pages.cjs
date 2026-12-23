@@ -330,6 +330,13 @@ function snapshot(page){return page.evaluate(async()=>{
    assert(await body.evaluate(el=>el.scrollLeft>0));
    assert.deepEqual(await overlay.locator('header').first().boundingBox(),before);
    await page.screenshot({path:path.join(evidence,engine+'-narrow-report-period.png')});
+   await page.getByRole('button',{name:'Goal: 3H',exact:true}).click();
+   const goal=page.locator('.legacy-goal-popover');
+   assert(await goal.evaluate(element=>{
+    const bounds=element.getBoundingClientRect();
+    return bounds.top>=0&&bounds.bottom<=innerHeight&&bounds.left>=0&&bounds.right<=innerWidth;
+   }));
+   await goal.getByRole('button',{name:'Cancel',exact:true}).click();
    await page.getByTestId('close-page').click();
    await overlay.waitFor({state:'detached'});
   },{viewport:{width:900,height:760}});

@@ -329,6 +329,14 @@ function ReportBar({kind}:{kind:'focus'|'tasks'}){
 function GoalPopover({value,anchor,change,cancel,confirm,disabled}:{value:number;anchor:RecordAnchor;change(value:number):void;cancel():void;confirm():Promise<void>;disabled:boolean}){
  const{services}=useWorkspace(),ref=useRef<HTMLDivElement>(null),latest=useRef({cancel,disabled});latest.current={cancel,disabled};
  useEffect(()=>{const dismiss=()=>{if(!latest.current.disabled)latest.current.cancel()},outside=(event:PointerEvent)=>{if(!ref.current?.contains(event.target as Node))dismiss()},scroll=(event:Event)=>{if(event.target===document||(event.target as Element)?.matches?.('.legacy-report-overlay>.domain-overlay-body'))dismiss()},escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();dismiss()}};document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape,true);document.addEventListener('scroll',scroll,true);window.addEventListener('resize',dismiss);return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape,true);document.removeEventListener('scroll',scroll,true);window.removeEventListener('resize',dismiss)}},[]);
- const left=Math.max(4,Math.min(innerWidth-264,anchor.x+anchor.width/2-130));
- return <div ref={ref} className="legacy-goal-popover" role="dialog" aria-label={services.language.legacyText('rpt_goal')} style={{left,top:anchor.y+anchor.height+10}}><h3>{services.language.legacyText('rpt_goal')}</h3><ScrollWheel value={Math.round(value/60)} min={0} max={24} label={services.language.legacyText('rpt_goal')} change={n=>{if(!disabled)change(n*60)}} format={n=>services.language.legacyText('cmm_local_hour',n)}/><footer><button type="button" disabled={disabled} onClick={cancel}>{services.language.legacyText('cmm_cancel')}</button><button type="button" className="primary" disabled={disabled} onClick={()=>{void confirm()}}>{services.language.legacyText('cmm_ok')}</button></footer></div>;
+ useLayoutEffect(()=>{
+  const element=ref.current;
+  if(!element)return;
+  const {width,height}=element.getBoundingClientRect(),below=anchor.y+anchor.height+10;
+  const above=below+height>innerHeight-4;
+  element.toggleAttribute('data-above',above);
+  element.style.left=Math.max(4,Math.min(innerWidth-width-4,anchor.x+anchor.width/2-width/2))+'px';
+  element.style.top=Math.max(4,Math.min(innerHeight-height-4,above?anchor.y-height-10:below))+'px';
+ },[anchor]);
+ return <div ref={ref} className="legacy-goal-popover" role="dialog" aria-label={services.language.legacyText('rpt_goal')}><h3>{services.language.legacyText('rpt_goal')}</h3><ScrollWheel value={Math.round(value/60)} min={0} max={24} label={services.language.legacyText('rpt_goal')} change={n=>{if(!disabled)change(n*60)}} format={n=>services.language.legacyText('cmm_local_hour',n)}/><footer><button type="button" disabled={disabled} onClick={cancel}>{services.language.legacyText('cmm_cancel')}</button><button type="button" className="primary" disabled={disabled} onClick={()=>{void confirm()}}>{services.language.legacyText('cmm_ok')}</button></footer></div>;
 }
