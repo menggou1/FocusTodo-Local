@@ -91,6 +91,7 @@ async function emptyTrash(browser,origin){
     const confirm=dialog.getByRole('button',{name:'Permanently empty Trash',exact:true});
     const blocked=await data(page);
     await button.click();await dialog.getByText(/Older records lack verified trash markers/).waitFor();
+    assert.match(await dialog.innerText(),/All items will stay in Trash/);
     assert(await confirm.isDisabled());await page.screenshot({path:path.join(evidence,'empty-trash-blocked.png')});
     await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
     assert.deepEqual(await data(page),blocked);
