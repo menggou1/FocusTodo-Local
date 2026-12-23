@@ -29,6 +29,17 @@ type Preview=TimeRange & {title?:string;task?:Entity};
 type EventEdit=TimeRange & {event:CalendarEvent;pointer?:{x:number;y:number}};
 type Editor={row?:Entity;start?:number;interval?:number;quick?:boolean;anchored?:boolean;kind:'schedule'|'record'};
 
+const minuteMs=60000,dayMs=1440*minuteMs;
+const wallDate=(day:number)=>Date.parse(dateInput(day)+'T00:00Z');
+const wallTime=(at:number)=>at-new Date(at).getTimezoneOffset()*minuteMs;
+const wallMinutes=(at:number)=>{const date=new Date(at);return date.getHours()*60+date.getMinutes()};
+
+function shiftWallTime(at:number,delta:number){
+  const target=wallTime(at)+delta;
+  const sameOffset=at+delta;
+  // Keep the original occurrence when the target wall time is repeated.
+  return wallTime(sameOffset)===target?sameOffset:+new Date(new Date(target).toISOString().slice(0,-1));
+}
 
 /** Pointer previews remain local; services receive only the final committed gesture. */
 export function Calendar({startTask}:{startTask(id:string,child?:string):void;openTask(id:string):void}) {
@@ -94,7 +105,7 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
   function blank(){if(suppressClick.current>performance.now()){suppressClick.current=0;return}closeEditor();setPane(false);setMenu(null)}
   function quick(start:number,end:number,anchored=false){setPane(false);setMenu(null);setPreview({start,end});setEditor({kind:'schedule',start,interval:(end-start)/1000,quick:true,anchored})}
   function inspect(event:CalendarEvent){if(suppressClick.current>performance.now()){suppressClick.current=0;return}setPane(false);setPreview(null);setMenu(null);setEditor({kind:event.type==='schedule'?'schedule':'record',row:event.record})}
-  function point(x:number,y:number,planned=true,inside=false){
+  function point(x:number,y:number,planned=true,inside=false,onWallClock=false){
     const viewport=scroll.current?.getBoundingClientRect();
     if(!viewport)return null;
     if(inside&&(x<viewport.left||x>=viewport.right||y<viewport.top||y>=viewport.bottom||
@@ -104,6 +115,7 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
       if(x<rect.left||x>=rect.right)continue;
       if(planned&&dual&&x>rect.left+rect.width/2)return null;
       const minutes=Math.max(0,Math.min(1439,Math.round((y-rect.top)/rect.height*1440)));
+      if(onWallClock)return Date.parse(column.dataset.date+'T00:00Z')+minutes*minuteMs;
       const at=new Date(column.dataset.date+'T00:00');at.setMinutes(minutes);return +at;
     }
     return null;
@@ -134,14 +146,14 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
   }
   function dragEvent(e:ReactPointerEvent,event:CalendarEvent,day:number,resize=false){
     if(e.button!==0||event.type!=='schedule'||busy||blocked||edit)return;
-    const origin=point(e.clientX,e.clientY,false);if(origin===null)return;
+    const origin=point(e.clientX,e.clientY,false,false,true);if(origin===null)return;
     const card=e.currentTarget.closest<HTMLElement>('.domain-time-event')!;
     e.preventDefault();e.stopPropagation();
     let latest:EventEdit|null=null,paintedDelta:number|null=null,moved=false;
     track(e,p=>{
       if(!moved&&Math.abs(p.clientY-e.clientY)<4&&Math.abs(p.clientX-e.clientX)<4)return;
       moved=true;
-      const position=point(p.clientX,p.clientY,true,true);
+      const position=point(p.clientX,p.clientY,true,true,true);
       if(position===null){
         if(latest){latest=null;setEdit(null)}
         return;
@@ -152,10 +164,10 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
         const pixelsPerMinute=axis.height/1440;
         const painted=resize?bounds.height:bounds.top-axis.top;
         const target=parseFloat(resize?card.style.height:card.style.top)*pixelsPerMinute/(hourHeight/60);
-        paintedDelta=Math.round((painted-target)/pixelsPerMinute)*60000+(resize?0:range(origin).start-day);
+        paintedDelta=Math.round((painted-target)/pixelsPerMinute)*minuteMs+(resize?0:Math.floor(origin/dayMs)*dayMs-wallDate(day));
       }
-      const delta=position-origin+paintedDelta,start=resize?event.start:event.start+delta;
-      const end=resize?Math.max(start+60000,Math.min(start+28800000,event.end+delta)):start+event.end-event.start;
+      const delta=position-origin+paintedDelta,start=resize?event.start:shiftWallTime(event.start,delta);
+      const end=resize?Math.max(start+minuteMs,Math.min(start+28800000,shiftWallTime(event.end,delta))):start+event.end-event.start;
       latest={event,start,end,pointer:{x:p.clientX,y:p.clientY}};setEdit(latest);
     },async()=>{
       if(!moved)return;
@@ -218,7 +230,7 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
   const visibleEvents=edit?[...events.filter(event=>event.id!==editedId||event.type!=='schedule'),{...edit.event,start:edit.start,end:edit.end}]
     :added&&!events.some(event=>event.id===added.id)?[...events,added]:events;
   const eventNode=(event:CalendarEvent,day:number,dayIndex:number,column:number,columns:number,side?:'schedule'|'focus',draft=false)=>{
-    const clippedStart=Math.max(day,event.start),start=new Date(clippedStart),wall=start.getHours()*60+start.getMinutes();
+    const clippedStart=Math.max(day,event.start),wall=wallMinutes(clippedStart);
     const height=Math.max(18,(Math.min(shift(day,1,'day'),event.end)-clippedStart)/60000*hourHeight/60);
     const task=draft?preview?.task:tasksById.get(String(event.record.taskId)),color=cardAccent(task);
     const title=draft?preview?.title||services.language.text('未指定任务'):eventTitle(event.record);
@@ -245,8 +257,18 @@ export function Calendar({startTask}:{startTask(id:string,child?:string):void;op
   };
   function timedEvents(day:number,dayIndex:number){
     const end=shift(day,1,'day'),rows=visibleEvents.filter(row=>row.start<end&&row.end>day&&!row.record.isAllDay);
-    const layout=(type?:'schedule'|'focus')=>services.calendar.layoutEvents(type?rows.filter(row=>row.type===type):rows,day,end,hourHeight/60)
-      .map(({event,column,columns})=>eventNode(event as CalendarEvent,day,dayIndex,number(column),number(columns),type));
+    const layout=(type?:'schedule'|'focus')=>{
+      const selected=type?rows.filter(row=>row.type===type):rows;
+      if(end-day===dayMs)return services.calendar.layoutEvents(selected,day,end,hourHeight/60)
+        .map(({event,column,columns})=>eventNode(event as CalendarEvent,day,dayIndex,number(column),number(columns),type));
+      // Both occurrences share a ruler. Group by painted position so each card remains clickable.
+      const projected=selected.map(record=>{
+        const clippedStart=Math.max(day,record.start),top=wallMinutes(clippedStart)*minuteMs;
+        return {id:record.id,start:top,end:top+Math.min(end,record.end)-clippedStart,record};
+      });
+      return services.calendar.layoutEvents(projected,0,dayMs,hourHeight/60)
+        .map(({event,column,columns})=>eventNode((event as typeof projected[number]).record,day,dayIndex,number(column),number(columns),type));
+    };
     const draft=preview&&preview.start<end&&preview.end>day?{id:'calendar-preview',type:'schedule',start:preview.start,end:preview.end,record:{id:'calendar-preview'}}:null;
     return [...(dual?[...layout('schedule'),...layout('focus')]:layout()),
       draft&&eventNode(draft,day,dayIndex,0,1,dual?'schedule':undefined,true)];

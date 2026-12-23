@@ -260,6 +260,41 @@ function snapshot(page){return page.evaluate(async()=>{
    assert.equal(record.interval,1800);
    assert.equal(record.endDate-record.interval*1000,start,'editing a focus record preserves its exact start');
   },{timezoneId:'America/New_York'});
+  await run(browser,engine,'fall-back timeline separates repeated-hour cards and dragging follows the wall clock',async({page})=>{
+   const firstStart=Date.parse('2026-11-01T01:20:00-04:00'),secondStart=Date.parse('2026-11-01T01:20:00-05:00');
+   const regularStart=Date.parse('2026-11-01T02:10:00-05:00'),interval=1500;
+   await page.evaluate(async({firstStart,secondStart,regularStart,interval})=>{
+    const db=await new Promise((resolve,reject)=>{
+     const request=indexedDB.open('FocusTodoStandalone.PomodoroDB6',4);
+     request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+    });
+    try{await new Promise((resolve,reject)=>{
+     const tx=db.transaction('Schedule','readwrite');
+     tx.oncomplete=resolve;tx.onabort=()=>reject(tx.error);
+     for(const [id,start] of [['fold-first',firstStart],['fold-second',secondStart],['fold-regular',regularStart]]){
+      tx.objectStore('Schedule').add({id,state:0,creationDate:start,endDate:start+interval*1000,interval,taskId:'',subtaskId:'',sync:0,objType:'SCHEDULE',isAllDay:false});
+     }
+    })}finally{db.close()}
+   },{firstStart,secondStart,regularStart,interval});
+   await page.reload();await ready(page);
+   await page.getByRole('button',{name:'Schedule',exact:true}).click();
+   const first=page.locator('[data-event-id="fold-first"]'),second=page.locator('[data-event-id="fold-second"]'),regular=page.locator('[data-event-id="fold-regular"]');
+   await second.locator('.legacy-event-title').scrollIntoViewIfNeeded();
+   const [early,late,after]=await Promise.all([first.boundingBox(),second.boundingBox(),regular.boundingBox()]);
+   assert(Math.abs(late.y-early.y)<1,'both 01:20 records align to the same wall time');
+   assert(Math.abs(after.y-late.y-50*124/60)<1,'02:10 aligns to its wall-clock slot');
+   assert.match(await first.getAttribute('title'),/GMT-4/);
+   assert.match(await second.getAttribute('title'),/GMT-5/);
+   await page.screenshot({path:path.join(evidence,engine+'-calendar-fold-two-cards.png')});
+   const x=late.x+late.width/2,y=late.y+12;
+   await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+124,{steps:8});await page.mouse.up();
+   await page.waitForFunction(()=>!document.querySelector('[data-calendar-edit]'));
+   const [saved]= (await store(page,'Schedule')).filter(row=>row.id==='fold-second');
+   assert.equal(saved.endDate-saved.interval*1000,Date.parse('2026-11-01T02:20:00-05:00'),'moving one visual hour advances from 01:20 to 02:20');
+   assert.equal(saved.interval,interval);
+   assert(early.x+early.width<=late.x||late.x+late.width<=early.x,'both repeated-hour cards must be independently reachable');
+   await page.screenshot({path:path.join(evidence,engine+'-calendar-fall-back.png')});
+  },{timezoneId:'America/New_York',fixedTime:'2026-11-01T12:00:00-05:00'});
   await run(browser,engine,'calendar schedule starts timer, returns to calendar and writes a reportable record',async({page})=>{
    await page.clock.install({time:new Date('2026-11-12T08:00:00+08:00')});await page.getByRole('button',{name:'Schedule',exact:true}).click();
    const slot=page.getByRole('button',{name:'New schedule 2026-11-12 09:00',exact:true});await slot.dblclick({position:{x:60,y:1}});
