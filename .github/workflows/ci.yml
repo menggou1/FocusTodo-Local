@@ -270,10 +270,12 @@ jobs:
           node tests/standalone/settings-regression.cjs
           FOCUS_RESOURCE_PRODUCTION=1 node tests/standalone/resource-migration-browser.cjs
           node tests/standalone/emergency-avatar-browser.cjs
+          node tests/standalone/emergency-wallpaper-browser.cjs
           node tests/standalone/emergency-startup-browser.cjs
           node tests/standalone/schedule-trash-browser.cjs
           node tests/standalone/focus-trash-browser.cjs
           node tests/standalone/subtask-trash-browser.cjs
+          FOCUS_TRASH_LINKED_ONLY=1 node tests/standalone/task-trash-browser.cjs
         env:
           FOCUS_TEST_BUNDLED_BROWSER: '1'
           FOCUS_STANDALONE_ENGINES: chromium
@@ -298,6 +300,8 @@ jobs:
             FOCUS_RESOURCE_PRODUCTION=1 FOCUS_RESOURCE_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/resource-$engine" node tests/standalone/resource-migration-browser.cjs
             FOCUS_FOCUS_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/focus-trash-$engine" node tests/standalone/focus-trash-browser.cjs
             FOCUS_SUBTASK_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/subtask-trash-$engine" node tests/standalone/subtask-trash-browser.cjs
+            FOCUS_WALLPAPER_RESCUE_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/wallpaper-rescue-$engine" node tests/standalone/emergency-wallpaper-browser.cjs
+            FOCUS_TASK_TRASH_ENGINE="$engine" FOCUS_TRASH_LINKED_ONLY=1 FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/linked-trash-$engine" node tests/standalone/task-trash-browser.cjs
           done
         env:
           HOME: /root

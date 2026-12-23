@@ -20,6 +20,10 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-24 · 关联任务与清单回收。事务先结算关联计时，旧日程和独立删除保留，任务组只包含本次删除的子任务及专注。清单恢复实际成员，文件夹和标签只复接仍适用的原边。完整清空预览显示保留记录解绑和暂停阳光放弃，确认事务统一写入最小 ID 防护。Windows Chromium／Firefox／WebKit 从正式入口验证关联重复任务、清单回收和恢复、清空取消、注入故障整批回滚、重试、逐笔账本及 V3 往返。
+- 2026-12-24 · 只读应急救援的独立角色读取。损坏显示图时，原图和缩略图仍能按原始字节下载；其它完整自定义壁纸可导出可校验批次，恢复时新增副本，保留当前主题。三引擎检查部分损坏、校验和拒绝、取消、配额失败回滚、重新确认、刷新及 V3 导出。首个无系列 ID 的重复任务可随合格清单恢复，已有系列待扩展。正式 Chromium 实际下载 8 个分卷，累计 1,600 条记录，保留缺批并在取得文件后补入，核对跨标签冲突、批中故障整批回滚、统计历史和 V3 往返。
+- 2026-12-24 · Windows Chromium 同环境近上限对照以 `cf708b1` 与 `f9cc192` 各交替运行三轮。文件字节完全一致。gzip 预览的最大渲染进程工作集中位数 786.6 → 602.8 MiB（970.5 → 973.6 ms），非压缩预览 1,232.5 → 1,207.2 MiB（4,318.8 → 4,312.2 ms），非压缩确认恢复至重载 2,056.3 → 2,016.0 MiB（1,788.4 → 1,754.5 ms）。普通／gzip 导出耗时中位数分别为 760 → 706 ms 和 746 → 821 ms。候选另外在锁定 Chromium、V8 old space 限定 320 MiB 时完成实际恢复，浏览器报告 JS 堆上限 416 MiB，渲染峰值约 1,236 MiB。真实低系统内存门禁仍按 BACKLOG 跟踪。
+
 - 2026-12-24 · 权威阳光账本迁入业务库 LocalMeta。维护事务核验源账本、保留源快照、切换协议并迁移旧普通专注回收标记；失败回滚全部写入。Windows Chromium、Firefox、WebKit 从实际协议 1 构建同源切换，验证原余额、累计、奖章、待领及来源 ID，旧标签不能提交，后续本地存储镜像写入不影响权威状态。普通专注待领暂停、恢复预览、取消、永久放弃、ID 防护及 V3 往返通过三引擎实测。服务合同覆盖 1,440 g 满池、跨标签增加 200 g 后拒绝旧预览、恢复 280 g／放弃 200 g、一次领取及已付记录永久去重。 The authoritative ledger now commits in IndexedDB with protocol 2. All three Windows browser engines exercised the same-origin protocol upgrade and ordinary focus trash, including cancellation and V3 round trips.
 - 2026-12-24 · 用户确认上一批 V07 旧备份覆盖失败及 E28-1、E28-2 已修复。核对开发提交 `cf708b1` 与 `c6cd9d9`；后者对应 [完整 CI](https://github.com/menggou1/FocusTodo-Local/actions/runs/51282214026)。冻结 3.0.0 现有 12 级原始树木与图鉴，森林装饰延期到 3.1.0，保留原设计和持久化契约。完整长期库验收仍按 BACKLOG 的独立授权范围执行。
 - 2026-12-24 · V3 逻辑大小校验按记录和设置分段计算 UTF-8 字节，避免整份 JSON 文本。标记 3 按单条记录严格解析，gzip 解压按块读取，保持声明大小、校验和、原始嵌套限制及完整记录校验；确认恢复仅复制会规范化的设置和计时会话，其它已校验记录保持原始图。回归验证代理对、逐块转义、非法 UTF-8、重复键、错误分隔符和重试。初轮同机 Chromium 近上限实际文件未压缩 32,776,320 字节、gzip 1,078,646 字节，两种格式各自 SHA-256 前后一致。 Logical byte counting and restore normalization avoid full JSON copies. Marker 3 record blocks are strictly decoded one row at a time; archive limits and integrity checks remain in effect.

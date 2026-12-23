@@ -3,6 +3,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DialogTile} from '../features/workspace/Dialog';
 import {EmergencyBatchPanel,emergencyExportLabel,emergencyFocusExportLabel} from '../features/workspace/EmergencyListDialog';
 import {EmergencySettingsPanel,emergencySettingsExportLabel,emergencyAppearanceExportLabel,emergencyBehaviorExportLabel,emergencyAvatarExportLabel,emergencySoundExportLabel} from '../features/workspace/EmergencySettingsDialog';
+import {WallpaperRescueExport,wallpaperExportLabel} from '../features/workspace/EmergencyWallpaperDialog';
 import {decodeStoredImage} from '../services/image-decode';
 import {createEmergencyReader} from '../services/emergency-reader.mjs';
 import {storageClientVersion} from '../services/storage-version.mjs';
@@ -27,7 +28,7 @@ function explanation(error:unknown){
 function Rescue(){
   const reader=useRef<ReturnType<typeof createEmergencyReader>|null>(null), job=useRef<AbortController|null>(null);
   const [status,setStatus]=useState<'checking'|'ready'|'stopped'>('checking'),[error,setError]=useState('');
-  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'timer'|'appearance'|'behavior'|'avatar'|'sound'|null>(null);
+  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'timer'|'appearance'|'behavior'|'avatar'|'sound'|'wallpaper'|null>(null);
   const choices=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{boot.finishRescue()},[]);
   async function check(){
@@ -56,7 +57,8 @@ function Rescue(){
   const dataKind=kind==='list'||kind==='focus';
   const settingsSources=reader.current&&{timer:reader.current.settings,appearance:reader.current.appearance,behavior:reader.current.behavior,avatar:reader.current.avatar,sound:reader.current.sound};
   return <main className="rescue-startup" data-testid="startup-rescue">
-    {kind&&!dataKind&&settingsSources?<EmergencySettingsPanel scope={kind} source={settingsSources[kind]} locale={locale} close={()=>setKind(null)}/>:dataKind&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
+    {kind==='wallpaper'&&reader.current?<WallpaperRescueExport source={reader.current.wallpaper} locale={locale} close={()=>setKind(null)}/>:
+    kind&&kind!=='wallpaper'&&!dataKind&&settingsSources?<EmergencySettingsPanel scope={kind} source={settingsSources[kind]} locale={locale} close={()=>setKind(null)}/>:dataKind&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
       close={()=>setKind(null)} listAccess={reader.current.list} focusAccess={reader.current.focus}
       locale={locale} text={{cancel:t('取消','Cancel'),close:t('关闭','Close')}}/>:
     <section className="workspace-dialog legacy-backup-dialog v3-backup-dialog rescue-card" aria-labelledby="rescue-heading">
@@ -75,6 +77,7 @@ function Rescue(){
             <button type="button" onClick={()=>setKind('behavior')}>{t(...emergencyBehaviorExportLabel)}</button>
             <button type="button" onClick={()=>setKind('sound')}>{t(...emergencySoundExportLabel)}</button>
             <button type="button" onClick={()=>setKind('avatar')}>{t(...emergencyAvatarExportLabel)}</button>
+            <button type="button" onClick={()=>setKind('wallpaper')}>{t(...wallpaperExportLabel)}</button>
             <button type="button" onClick={()=>setKind('appearance')}>{t(...emergencyAppearanceExportLabel)}</button>
           </div></>}
         {status==='stopped'&&<p role="alert" className="legacy-backup-error">{error}</p>}

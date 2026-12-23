@@ -234,6 +234,63 @@ export async function recoverPortraitGraph(snapshot,crypto){
     return portrait;
 }
 
+const rescueThemeId=id=>typeof id==='string'&&(id==='__bing_daily__'||/^custom_[\w-]{1,100}$/.test(id));
+
+export function captureWallpaperGraph(tx,legacy,selection,done,abort){
+    function readLibrary(state){
+        try{
+            let setting;
+            if(state){
+                if(state.phase!=='active'||legacy!==null||!Array.isArray(state.references))throw fail('Wallpaper migration state cannot be verified');
+                setting=state.settings[themeLibraryKey];
+            }else if(legacy!==null)setting={kind:'raw',value:legacy};
+            if(!setting){done(selection?null:[]);return}
+            const library=setting.kind==='library'?setting.value:setting.kind==='raw'&&
+                readLegacyJson(setting.value,{strict:true}).data;
+            if(!record(library))throw fail('Wallpaper inventory is damaged');
+            if(!selection){
+                done(Object.keys(library).filter(id=>rescueThemeId(id)&&record(library[id])).slice(0,128).map(id=>({
+                    id,name:typeof library[id].name==='string'?library[id].name.slice(0,120):id,
+                })));
+                return;
+            }
+            const {id,field}=selection;
+            if(!rescueThemeId(id)||!Object.hasOwn(library,id)||!record(library[id])){done(null);return}
+            const row=library[id];
+            if(setting.kind==='raw'){done({row:field?{[field]:row[field]}:row});return}
+            const fields=field?[field]:Object.keys(themeFields);
+            const ids=fields.map(name=>JSON.stringify([id,name]));
+            const expected=state.references.filter(ref=>ids.includes(ref?.id)||
+                ref?.owner===id&&fields.includes(ref.field));
+            if(fields.some(name=>Object.hasOwn(row,name)&&row[name]===null&&!expected.some(ref=>ref.field===name)))
+                throw fail('Missing wallpaper reference');
+            const queries=ids.map(key=>tx.objectStore('ImageReference').get(key));
+            queries.at(-1).onsuccess=()=>{
+                try{
+                    const references=queries.map(query=>query.result).filter(Boolean);
+                    const resourceIds=[...new Set(references.map(ref=>ref.resourceId))];
+                    const subset={...state,settings:{[themeLibraryKey]:{kind:'library',value:{[id]:field?{[field]:row[field]}:row}}},references:expected};
+                    const finish=rows=>done({state:subset,references,rows,id});
+                    if(!resourceIds.length){finish([]);return}
+                    const reads=resourceIds.map(key=>tx.objectStore('ImageResource').get(key));
+                    reads.at(-1).onsuccess=()=>finish(reads.map(query=>query.result));
+                }catch(error){abort(error)}
+            };
+        }catch(error){abort(error)}
+    }
+    if(!tx.objectStoreNames.contains('ImageSettings')){readLibrary(null);return}
+    const request=tx.objectStore('ImageSettings').get(imageSettingsId);
+    request.onsuccess=()=>request.result?readLibrary(request.result):abort(fail('Wallpaper storage state is missing'));
+}
+
+export async function recoverWallpaperGraph(snapshot,crypto){
+    if(!snapshot)return null;
+    if(Object.hasOwn(snapshot,'row'))return snapshot.row;
+    if(snapshot.rows.some(row=>!row||row.byteLength>3*1024*1024))throw fail('Wallpaper resource exceeds rescue scope');
+    const values=await hydrate(snapshot.state,snapshot.references,snapshot.rows,crypto);
+    return JSON.parse(values[themeLibraryKey])[snapshot.id];
+}
+
 // Keep the actual IndexedDB transaction active during Blob reads and SHA-256.
 function keepActive(tx,work,done,abort){
     let pending=true;

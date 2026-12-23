@@ -8,7 +8,9 @@ import {ServiceError} from './errors.mjs';
 import {createEmergencyListService} from './emergency-list.mjs';
 import {createEmergencyFocusService} from './emergency-focus.mjs';
 import {createEmergencySettingsService} from './emergency-settings.mjs';
-import {imageResourceStores,capturePortraitGraph,recoverPortraitGraph} from './image-resources.mjs';
+import {createEmergencyWallpaper} from './emergency-wallpaper.mjs';
+import {imageResourceStores,capturePortraitGraph,recoverPortraitGraph,captureWallpaperGraph,recoverWallpaperGraph} from './image-resources.mjs';
+import {themeLibraryKey} from './preset-model.mjs';
 
 const allStores=[...backupBaseTables,'TimerSession','LocalMeta'];
 const fail=code=>new ServiceError(code,code);
@@ -148,6 +150,11 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
                 signal.throwIfAborted();
                 return capture(()=>portrait);
             }}),
+        wallpaper:createEmergencyWallpaper({crypto,now,decode:decodeImage,async read(selection,signal){
+            const captured=await read(signal,(tx,done,failTx)=>
+                captureWallpaperGraph(tx,storage.getItem(storagePrefix+themeLibraryKey),selection,done,failTx));
+            return selection?recoverWallpaperGraph(captured,crypto):captured;
+        }}),
         discover:signal=>read(signal,(tx,done,failTx)=>{
             const req=tx.objectStore('Project').index('parentId').openCursor();
             const projects=[],folders=new Map();let scanned=0;

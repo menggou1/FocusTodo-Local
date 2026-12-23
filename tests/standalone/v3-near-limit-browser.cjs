@@ -14,6 +14,7 @@ const benchmark=process.env.FOCUS_NEAR_WINDOWS_PEAK==='1';
 const restoreBenchmark=process.env.FOCUS_NEAR_RESTORE_PEAK==='1';
 const benchmarkCompression=process.env.FOCUS_NEAR_COMPRESSION;
 const customRoot=process.env.FOCUS_NEAR_APP_ROOT;
+const restoreHeapMiB=Number(process.env.FOCUS_NEAR_RESTORE_HEAP_MIB||0);
 const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
 function t(zh,en,cn){return zh?cn:en}
@@ -133,13 +134,15 @@ async function instrument(h){
  fs.mkdirSync(evidence,{recursive:true});
  assert(!benchmark||process.platform==='win32'&&measureOnly);
  assert(!restoreBenchmark||process.platform==='win32'&&!measureOnly);
+ assert(!restoreHeapMiB||restoreBenchmark&&Number.isSafeInteger(restoreHeapMiB)&&restoreHeapMiB>=128&&restoreHeapMiB<=1024);
  assert(!benchmarkCompression||measureOnly&&['plain','gzip'].includes(benchmarkCompression));
  const server=standalone?createStandaloneServer({root:customRoot||path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({root:customRoot,basePath:'/FocusTodo-Local/'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
  const zh=standalone,tr=(en,cn)=>t(zh,en,cn);
  const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
- const restoreBrowser=restoreBenchmark?await launch('chromium'):browser;
+ const heapArgs=restoreHeapMiB?['--enable-precise-memory-info','--js-flags=--max-old-space-size='+restoreHeapMiB]:[];
+ const restoreBrowser=restoreBenchmark?await launch('chromium',heapArgs):browser;
  const target=await contextFor(restoreBrowser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
  try{
     const p=source.page,q=target.page;await ready(p,url);
@@ -209,8 +212,13 @@ async function instrument(h){
     fs.writeFileSync(path.join(evidence,stage+'-'+label+'-near-metrics.json'),JSON.stringify(metrics,null,2));
     console.log(label,stage,JSON.stringify(metrics));
     if(!measureOnly){
-        await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
         const restoreMetrics={};
+        if(restoreHeapMiB){
+            const limit=await q.evaluate(()=>performance.memory.jsHeapSizeLimit);
+            assert(Number.isFinite(limit)&&limit>0&&limit<=(restoreHeapMiB+128)*MiB,'Chromium reported heap limit '+limit);
+            restoreMetrics.rendererHeap={oldSpaceLimitMiB:restoreHeapMiB,reportedLimitBytes:limit};
+        }
+        await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
         if(restoreBenchmark)restoreMetrics.beforePreview=await processPeaks(restoreBrowser);
         const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
         async function preview(bytes){

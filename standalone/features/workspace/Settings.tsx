@@ -6,6 +6,7 @@ import { LocalDataCheck } from './LocalDataCheck';
 import { MigrationStorageCheck, storageHealthLabel } from './MigrationStorageCheck';
 import { HistoricalBackupCheck } from './HistoricalBackupCheck';
 import {EmergencySettingsDialog,emergencySettingsRestoreLabel,emergencyAppearanceRestoreLabel,emergencyBehaviorRestoreLabel,emergencyAvatarRestoreLabel,emergencySoundRestoreLabel} from './EmergencySettingsDialog';
+import {EmergencyWallpaperDialog,wallpaperRestoreLabel} from './EmergencyWallpaperDialog';
 import { EmergencyListDialog, emergencyExportLabel, emergencyRestoreLabel, emergencyFocusExportLabel, emergencyFocusRestoreLabel } from './EmergencyListDialog';
 import { V3BackupDialog } from './V3BackupDialog';
 import { Avatar } from './Avatar';
@@ -90,6 +91,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   const [checking,setChecking]=useState(false);
   const [checkingBackup,setCheckingBackup]=useState(false);
   const [emergencySettings,setEmergencySettings]=useState<'timer'|'appearance'|'behavior'|'avatar'|'sound'|null>(null);
+  const [wallpaperRescue,setWallpaperRescue]=useState(false);
   const [emergency,setEmergency]=useState<'export'|'restore'|null>(null),[emergencyFocus,setEmergencyFocus]=useState<'export'|'restore'|null>(null);
   const [v3Backup,setV3Backup]=useState<'export'|'inspect'|null>(null);
   const [checkingStorage,setCheckingStorage]=useState(false);
@@ -128,6 +130,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       {label:t(...emergencyBehaviorRestoreLabel),action:()=>setEmergencySettings('behavior')},
       {label:t(...emergencySoundRestoreLabel),action:()=>setEmergencySettings('sound')},
       {label:t(...emergencyAvatarRestoreLabel),action:()=>setEmergencySettings('avatar')},
+      {label:t(...wallpaperRestoreLabel),action:()=>setWallpaperRescue(true)},
       {label:t(...emergencyAppearanceRestoreLabel),action:()=>setEmergencySettings('appearance')}]}
   } satisfies Record<string,{title:string;items:{label:string;action():void;testId?:string}[]}>;
   return <section data-testid="settings-page" className="domain-settings legacy-settings" data-tab={tab}><nav aria-label={text.settings}><input type="search" className="settings-page-search" value={draft}
@@ -245,6 +248,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   {checkingBackup&&<HistoricalBackupCheck close={()=>setCheckingBackup(false)}/>}
   {emergency&&<EmergencyListDialog mode={emergency} projects={data.projects} close={()=>setEmergency(null)}/>}
   {emergencySettings&&<EmergencySettingsDialog scope={emergencySettings} close={()=>setEmergencySettings(null)}/>}
+  {wallpaperRescue&&<EmergencyWallpaperDialog close={()=>setWallpaperRescue(false)}/>}
   {emergencyFocus&&<EmergencyListDialog kind="focus" mode={emergencyFocus} projects={data.projects} close={()=>setEmergencyFocus(null)}/>}
   {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+(modal==='compat'?'export':modal)} title={modal==='compat'?t('导出旧版兼容备份（V2，有损）','Export legacy compatibility backup (V2, lossy)'):modal==='restore'?lt('导入数据备份'):t('重置应用数据','Reset app data')} close={()=>setModal(null)}>{dismiss=>{
   const scrollable=modal==='restore'||modal==='compat';

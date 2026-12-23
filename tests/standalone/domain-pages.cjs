@@ -1364,7 +1364,8 @@ function snapshot(page){return page.evaluate(async()=>{
     t('Emergency focus history export','应急导出专注历史'),t('Restore emergency focus history','恢复应急专注历史'),
     t('Restore emergency timer defaults','恢复应急基础计时设置'),t('Restore emergency timer behavior','恢复应急计时行为设置'),
     t('Restore emergency sound settings','恢复应急声音设置'),
-    t('Restore emergency avatar','恢复应急头像'),t('Restore emergency appearance','恢复应急基础外观设置'),
+    t('Restore emergency avatar','恢复应急头像'),t('Restore emergency wallpaper','恢复应急壁纸'),
+    t('Restore emergency appearance','恢复应急基础外观设置'),
    ]);
    phase='capture emergency menu';
    await page.screenshot({path:path.join(evidence,engine+'-data-rescue-'+locale+'.png')});

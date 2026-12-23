@@ -58,6 +58,7 @@ export type EmergencySettingField='workInterval'|'shortBreakInterval'|'longBreak
 export type EmergencySettingValue=number|boolean|string;
 export type EmergencySettingsSummary={created:string;values:Partial<Record<EmergencySettingField,EmergencySettingValue>>;missing:EmergencySettingField[]};
 export type EmergencySettingsExport={supported:boolean;exportSettings(signal?:AbortSignal):Promise<{file:Blob;summary:EmergencySettingsSummary}>};
+export type EmergencyWallpaperSummary={name:string;original:boolean;thumbnail:boolean};
 export type EmergencyFocusSummary = {first:string;last:string;start:number;end:number;zone:string;created:string;records:number;deleted:number;taskRefs:number;subtaskRefs:number};
 export type EmergencyFocusSelectionSummary = {batches:readonly EmergencyFocusSummary[];records:number;deleted:number};
 export type EmergencyListSummary = {name:string; created:string; lists:number; tasks:number; subtasks:number; folder?:string; schedules?:number; focusRecords?:number; tags?:number};
@@ -310,6 +311,10 @@ export interface CoreServices {
     readonly emergencyTimerBehavior:CoreServices['emergencySettings'];
     readonly emergencySound:CoreServices['emergencySettings'];
     readonly emergencyAvatar:CoreServices['emergencySettings'];
+    readonly emergencyWallpaper:{
+        readonly supported:boolean;
+        prepare(file:Blob,signal?:AbortSignal):Promise<{summary:EmergencyWallpaperSummary;restore():Promise<unknown>}>;
+    };
     readonly emergencyFocus: {
         readonly supported:boolean; readonly maxBytes:number;
         exportRange(first:string,last:string,signal?:AbortSignal):Promise<{file:Blob;summary:EmergencyFocusSummary}>;

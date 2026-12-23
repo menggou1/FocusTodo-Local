@@ -13,13 +13,13 @@ function deferred() {
     return { promise, resolve };
 }
 
-async function launch(engine) {
+async function launch(engine, args=[]) {
     const executablePath = engine === 'chromium' && (process.env.FOCUS_TEST_BROWSER ||
         (!process.env.FOCUS_TEST_BUNDLED_BROWSER && [
             'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
             'C:/Program Files/Google/Chrome/Application/chrome.exe'
         ].find(fs.existsSync)));
-    return playwright[engine].launch({ headless: true, ...(engine==='chromium'?{args:['--mute-audio']}:{ }), ...(executablePath ? { executablePath } : {}) });
+    return playwright[engine].launch({ headless: true, ...(engine==='chromium'?{args:['--mute-audio',...args]}:{ }), ...(executablePath ? { executablePath } : {}) });
 }
 
 // Test-only projection of persisted settings. No application APIs are mocked;

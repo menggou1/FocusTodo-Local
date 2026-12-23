@@ -59,7 +59,8 @@ function reseal(bytes){
     const h=await createApplication();let records,unsupported;
     try{
         const project=await h.app.business.command({type:'addProject',values:{name:'Rescue sample',type:1000}});
-        const task=await h.app.business.command({type:'addTask',values:{name:'Rescue task',projectId:project.id,remark:'Synthetic 中文 note',priority:2,estimatePomoNum:3}});
+        const task=await h.app.business.command({type:'addTask',values:{name:'Rescue task',projectId:project.id,remark:'Synthetic 中文 note',priority:2,estimatePomoNum:3,
+            rCycle:1,rUnit:'weeks',rValue:'1,3,5',deadline:clock.getTime(),rFirstDeadline:clock.getTime()}});
         const child=await h.app.business.command({type:'addSubtask',values:{name:'Rescue child',taskId:task.id}});
         records=[['Project',project],['Task',task],['Subtask',child]];
         const other=await h.app.business.command({type:'addProject',values:{name:'Unsupported sample',type:1000}});

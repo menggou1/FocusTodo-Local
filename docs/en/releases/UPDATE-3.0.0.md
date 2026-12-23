@@ -6,18 +6,18 @@ Date: 2026-12-22. Author: Lexible.
 
 ## Delivered behavior
 
-- Add task trash and verified individual and batch permanent deletion.
+- Add recovery for tasks, subtasks, focus records, schedules and lists. Empty Trash commits verified items, permanent ID fences, detached links on retained records and paused sunlight forfeiture in one transaction.
 - Move the authoritative sunlight ledger into the business database. Ordinary focus trash pauses proven unclaimed sunlight, preserves maturity, and supports confirmed restoration or forfeiture with V3 source protection.
 - Extend chunked V3 backups, restore inspection and emergency data rescue after read-only startup.
 - Add image integrity checks, isolated resource preparation and storage capacity checks.
 - Improve settings presets, raw focus-record export and history loading performance.
 - Add storage version protection and concurrent startup verification, and repair task and report interactions.
-- Improve V3 row-by-row decoding, logical size validation, and restore handling; add standalone emergency sound-settings backup and recovery.
+- Improve V3 row-by-row decoding, logical size validation and restore handling. Emergency rescue supports sound settings, custom wallpapers and their originals and thumbnails, eligible first repeating occurrences and separate date-range batches.
 - Retain the existing 12 original tree levels and static gallery. Forest decorations are planned for 3.1.0; see the [version plan](../plan/3.0.0.md).
 
 ## Technical and verification account
 
-See the shipped behavior above and the linked public evidence.
+Windows Chromium, Firefox and WebKit exercised the ledger migration, linked task and list recovery, emptying Trash and V3 round trips with synthetic libraries. Chromium also restored 1,600 focus records from separate date ranges. Release gates remain open for an authorized long-lived library in isolation, machine-wide memory constraints and device-specific checks. See the [backlog](../../BACKLOG.md).
 
 ## Evidence
 

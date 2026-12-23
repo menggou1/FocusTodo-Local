@@ -7,6 +7,7 @@ import { createTimerCore } from '../domain/timer-core.mjs';
 import { createEmergencyFocusService } from './emergency-focus.mjs';
 import { createEmergencyListService } from './emergency-list.mjs';
 import { createEmergencySettingsService } from './emergency-settings.mjs';
+import { createEmergencyWallpaper,prepareWallpaperCopy } from './emergency-wallpaper.mjs';
 import { createV3Backup, unrecognizedBackupSetting, v3Version } from './backup-v3.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
 import { prepareLegacyRecovery } from './legacy-recovery.mjs';
@@ -357,6 +358,18 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         emergencyTimerBehavior:emergencySettingsFor('timer-behavior'),
         emergencySound:emergencySettingsFor('sound-settings'),
         emergencyAvatar:emergencySettingsFor('profile-avatar'),
+        emergencyWallpaper:createEmergencyWallpaper({crypto:backupCrypto,decode:decodeStoredImage,
+            add:row=>prepareWallpaperCopy({
+                read:()=>themes.read().themes,randomUUID,
+                async write(before,next){
+                    await data.themeStorageOperation(()=>{
+                        invariant(journal.read().themes===before,'Wallpaper library changed; review again','rescue-conflict');
+                        journal.commit({themes:next});
+                    });
+                    data.changed('settings');
+                },
+            },row),
+        }),
         emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
         emergencyFocus: createEmergencyFocusService({data,crypto:backupCrypto,now,keyRange}),
         backupV3: Object.freeze({ supported: v3.supported, maxBytes: v3.maxBytes,

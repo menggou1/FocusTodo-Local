@@ -2,6 +2,7 @@ import { readLegacyJson } from './legacy-json-keys.mjs';
 import { sameValue, ServiceError } from './errors.mjs';
 import { normalizeEmergencyFocusRow } from './emergency-focus.mjs';
 import { taskTagIds } from '../domain/task-trash.mjs';
+import { nextRepetitionDate } from '../domain/recurrence.mjs';
 
 const header = new Uint8Array([70,84,82,69,83,67,85,69,1]); // FTRESCUE, version 1
 const maxBytes = 1024 * 1024, maxTasks = 50, maxSubtasks = 100, maxSchedules = 100, maxHistory = 200;
@@ -43,13 +44,29 @@ function projectRow(value,source,type=1000) {
         typeof p.color!=='string' || !/^[a-f0-9]{6}$/i.test(p.color) || !int(p.orderingRule,0,3) || !boolean(p.expanded)) fail('rescue-scope');
     return p;
 }
+function recurrenceValid(task){
+    // A first recurrence has no series ID. An existing series can have
+    // occurrences outside this bounded list and needs a complete V3 backup.
+    if(task.rId!==''||task.rStartDate!==0||task.rEndDate!==0)return false;
+    if(task.rCycle===0)return task.rFirstDeadline===0&&task.rUnit===''&&task.rValue==='';
+    if(!int(task.rCycle,1,10000)||!date(task.rFirstDeadline)||task.rFirstDeadline===0||
+        !date(task.deadline)||task.deadline<task.rFirstDeadline||!['days','weeks','months','years'].includes(task.rUnit))return false;
+    if(task.rUnit==='weeks'){
+        if(typeof task.rValue!=='string'||!/^[0-6](,[0-6]){0,6}$/.test(task.rValue))return false;
+        const days=task.rValue.split(',').map(Number);
+        if(days.some((day,i)=>i>0&&days[i-1]>=day))return false;
+    }else if(task.rValue!=='')return false;
+    try{
+        const next=nextRepetitionDate(task,task.deadline);
+        return date(next)&&next>task.deadline;
+    }catch{return false}
+}
 function taskRow(value,projectId,source,withHistory=false,allowTags=false) {
     const t=row(value,taskFields,'TASK',source);
     const tags=typeof t.tags==='string'&&t.tags.length<=maxTags*129?taskTagIds(t):null;
     if(t.projectId!==projectId || t.isFinished!==false || t.finishedDate!==0 || !int(t.actualPomoNum,0,withHistory?Number.MAX_SAFE_INTEGER:0) ||
         (!allowTags?t.tags!=='':!tags||tags.join(',')!==t.tags||tags.length>maxTags||!tags.every(id)||new Set(tags).size!==tags.length) ||
-        t.rCycle!==0 || t.rFirstDeadline!==0 || t.rUnit!=='' || t.rValue!=='' || t.rId!=='' ||
-        t.rStartDate!==0 || t.rEndDate!==0 || t.reminderDate!==0 || t.reminders!=='' ||
+        !recurrenceValid(t) || t.reminderDate!==0 || t.reminders!=='' ||
         !date(t.deadline) || !int(t.priority,0,3) || !int(t.estimatePomoNum,0,1000) ||
         !int(t.pomodoroInterval,1,28800) || typeof t.remark!=='string' || t.remark.length>16000 ||
         !boolean(t.hasSubtask) || !boolean(t.isExpanded)) fail('rescue-scope');

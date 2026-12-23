@@ -105,7 +105,8 @@ test('tagged list preserves only referenced tags and restores them atomically',a
     const {project,task,child}=await fixture(source);
     const tag=await source.app.business.command({type:'addProject',values:{name:'Rescue tag',type:3000}});
     const other=await source.app.business.command({type:'addProject',values:{name:'Unrelated tag',type:3000}});
-    const tagged=await source.app.business.command({type:'updateTask',id:task.id,changes:{tags:tag.id}});
+    const tagged=await source.app.business.command({type:'updateTask',id:task.id,changes:{tags:tag.id,
+        rCycle:1,rUnit:'weeks',rValue:'1,3,5',rFirstDeadline:task.deadline}});
     const before=await source.data.snapshotForInspection();
     const {file,summary}=await source.app.emergencyList.exportList(project.id);
     const payload=JSON.parse(Buffer.from(await file.arrayBuffer()).subarray(9,-32));
@@ -115,7 +116,8 @@ test('tagged list preserves only referenced tags and restores them atomically',a
     assert.deepEqual(payload.tasks,[tagged]);
     assert(!JSON.stringify(payload).includes(other.id));
     assert.deepEqual(await source.data.snapshotForInspection(),before);
-    for(const tamper of [p=>p.tasks[0].tags='absent',p=>p.tags[0].type=1000,p=>{p.tags.push(other);p.counts.tags++}]){
+    for(const tamper of [p=>p.tasks[0].tags='absent',p=>p.tags[0].type=1000,p=>{p.tags.push(other);p.counts.tags++},
+        p=>p.tasks[0].rId='unverified-series',p=>p.tasks[0].rValue='1,1,3']){
         await assert.rejects(destination.app.emergencyList.prepare(await mutate(file,tamper)), error=>
             ['rescue-scope','rescue-links'].includes(error.code));
     }
