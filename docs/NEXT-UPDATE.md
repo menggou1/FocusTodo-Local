@@ -20,6 +20,12 @@
 
 ## 历史开发与验收记录
 
+- 2026-12-24 · 用户确认上一批 V07 旧备份覆盖失败及 E28-1、E28-2 已修复。核对开发提交 `cf708b1` 与 `c6cd9d9`；后者对应 [完整 CI](https://github.com/menggou1/FocusTodo-Local/actions/runs/51282214026)。冻结 3.0.0 现有 12 级原始树木与图鉴，森林装饰延期到 3.1.0，保留原设计和持久化契约。完整长期库验收仍按 BACKLOG 的独立授权范围执行。
+- 2026-12-24 · V3 逻辑大小校验按记录和设置分段计算 UTF-8 字节，避免整份 JSON 文本。标记 3 按单条记录严格解析，gzip 解压按块读取，保持声明大小、校验和、原始嵌套限制及完整记录校验；确认恢复仅复制会规范化的设置和计时会话，其它已校验记录保持原始图。回归验证代理对、逐块转义、非法 UTF-8、重复键、错误分隔符和重试。初轮同机 Chromium 近上限实际文件未压缩 32,776,320 字节、gzip 1,078,646 字节，两种格式各自 SHA-256 前后一致。 Logical byte counting and restore normalization avoid full JSON copies. Marker 3 record blocks are strictly decoded one row at a time; archive limits and integrity checks remain in effect.
+- 2026-12-24 · 应急声音设置新增独立 4 KiB 批次，支持任务完成提示音、专注及休息铃声、白噪音及两项音量；复用预设白名单和事务恢复日志。正式 Chromium 实测启动失败只读下载、导入预览、写入故障整批回滚及重新确认，保留缺项、原活动计时和其余数据库。 Sound rescue now supports a separate bounded batch with exact missing-field and rollback semantics.
+- 2026-12-24 · 阳光迁移防护拒绝无效旧余额和含重复键的账本，错误时保留原始资料，已有有效版本化账本仍优先于旧镜像。正常历史转换、余额、等级及奖励结算规则沿用原实现。 Invalid legacy balances and ambiguous ledger JSON now block economic writes without discarding the source.
+- 2026-12-24 · E28 对照复核 108 对截图，搜索与任务详情实际可见容器与旧版相符，修正测量对象；恢复到期日浮层页脚间距与重复选择器底部间距和原箭头资源。复跑后严格门槛由 36 项差异变为 12 项，余下四种语言／主题各三项详见 BACKLOG。 The actual visible search and details surfaces are measured at the original thresholds; due-date footer spacing and the repeat control appearance were restored.
+
 - 2026-12-23 · E28-1（未成熟阳光视觉）：用户验收确认未成熟阳光透明度与计时背景回归。恢复 35% 透明度、白色克数和原沙漏，无深色圆角计时背景。使用固定时钟及同一组旧签到奖励对照不可变 1.9.4 归档，Chromium、Firefox、WebKit 的实际截图与未成熟倒计时、透明度、文字、背景断言均通过。成熟状态仍按现行可领取规则及现有飞行动画显示。
 
 - 2026-12-23 · E28-2（主界面森林角标）：用户验收确认待成熟克数错误计入入口角标。读取已提交待领账本，领取服务、森林和入口共用 24 小时成熟判定；到点计时、可见性及唤醒重新核算，保留全部待领容量和背包语义。三引擎实测空、仅待成熟、混合、仅成熟、到点、单笔／批量、双页、刷新、模拟休眠唤醒及实际 V3 下载与覆盖恢复，保留截图与状态断言。核对 2.2.1 历史代码与 3.0.0 计划：成熟间隔仍是 24 小时，未成熟倒计时保留小时与两位分钟；旧版 48 小时过期仅在历史迁移窗口保留，3.0.0 成熟阳光不过期是已记录的规则调整。旧账本迁移、容量截断及精确边界服务测试 15 项通过。未改动奖励结算及迁移策略。初次浏览器夹具固定时钟冲突和 V3 缺少必需专注字段导致的失败保留在本地验收目录，修正夹具后专项三引擎通过。

@@ -1,29 +1,35 @@
 import { invariant } from './errors.mjs';
 import { achievementCatalog, achievementMetrics } from '../domain/achievements.mjs';
 import { forestRules as rules, day, localDay, streak, isCollectibleReward } from '../domain/forest.mjs';
+import { readLegacyJson } from './legacy-json-keys.mjs';
 const key='FocusTodo.forestState',fields=['Sunlight','LaunchReward','DailyTaskReward','PomodoroReward','TaskReward'];
+function balance(value){
+    invariant(typeof value==='string'&&value.trim()&&Number.isSafeInteger(Number(value))&&Number(value)>=0,'Invalid sunlight balance');
+    return Number(value);
+}
 export function createForestService({ data, storage, now }) {
     const observers=new Set();
-    function read(){
+    function read(strict=false){
         const raw=storage.getItem(key);
-        if(raw){
-            const state=JSON.parse(raw);
+        if(raw!==null){
+            const state=strict?readLegacyJson(raw,{strict:true}).data:JSON.parse(raw);
             invariant([1,2].includes(state.version)&&state.fields&&Number.isFinite(state.awarded)&&state.awarded>=0,'Invalid forest state');
+            balance(state.fields.Sunlight);
             return state;
         }
-        return {version:1,fields:Object.fromEntries(fields.map(field=>[field,storage.getItem(field)||(field==='Sunlight'?'0':'[]')])),day:'',awarded:0};
+        return {version:1,fields:Object.fromEntries(fields.map(field=>[field,storage.getItem(field)??(field==='Sunlight'?'0':'[]')])),day:'',awarded:0};
     }
     function post(state,kind,amount,time){
-        const balance=Number(state.fields.Sunlight)+amount;
-        invariant(Number.isSafeInteger(balance)&&balance>=0&&Number.isSafeInteger(state.lifetime+Math.max(amount,0)),'Invalid sunlight balance');
-        state.fields.Sunlight=String(balance);
+        const next=balance(state.fields.Sunlight)+amount;
+        invariant(Number.isSafeInteger(next)&&next>=0&&Number.isSafeInteger(state.lifetime+Math.max(amount,0)),'Invalid sunlight balance');
+        state.fields.Sunlight=String(next);
         state.lifetime+=Math.max(amount,0);
         state.log.push({kind,amount,time});
     }
     const rows=state=>JSON.parse(state||'[]');
     function changeLedger(action){
         return data.themeStorageOperation(async()=>{
-            const state=read(),before=JSON.stringify(state);
+            const state=read(true),before=JSON.stringify(state);
             const result=await action(state,now());
             if(JSON.stringify(state)!==before){storage.setItem(key,JSON.stringify(state));data.changed('achievements')}
             return result;
@@ -38,8 +44,7 @@ export function createForestService({ data, storage, now }) {
             const migrating=state.version===1;
             const validLegacyDate=date=>Number.isFinite(date)&&date<=time&&time-date<2*day;
             if(migrating){
-                const total=Number(state.fields.Sunlight)||0;
-                invariant(Number.isSafeInteger(total)&&total>=0,'Invalid legacy sunlight');
+                const total=balance(state.fields.Sunlight);
                 Object.assign(state,{version:2,baseline:time,lifetime:total,badges:Math.floor(total/329900),focus:{},pending:[],calendar:{},log:[]});
                 state.fields.Sunlight=String(total%329900);
                 const taskClaims=new Set(rows(state.fields.TaskReward).map(row=>row.id));

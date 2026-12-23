@@ -140,6 +140,7 @@ export function createEmergencyReader({indexedDB,storage,databaseName,storagePre
         read(signal,(_tx,done)=>done(capture(key=>storage.getItem(storagePrefix+key))))});
     return Object.freeze({
         settings:settingsFor('timer-defaults'),appearance:settingsFor('appearance-display'),behavior:settingsFor('timer-behavior'),
+        sound:settingsFor('sound-settings'),
         avatar:createEmergencySettingsService({kind:'profile-avatar',crypto,now,decodeImage,
             async readSource(signal,capture){
                 const graph=await read(signal,(tx,done,failTx)=>capturePortraitGraph(tx,storage.getItem(storagePrefix+'Portrait'),done,failTx));

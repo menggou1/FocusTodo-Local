@@ -3,11 +3,13 @@ import {readLegacyJson} from './legacy-json-keys.mjs';
 import {preferenceDefinitions,validatePreferenceValue} from './preferences.mjs';
 import {immutable,sameValue,ServiceError} from './errors.mjs';
 import {inspectLocalImages} from './image-integrity.mjs';
+import {presetFields,presetFieldValid} from './preset-model.mjs';
 
 const header=new Uint8Array([70,84,82,69,83,67,85,69,1]);
 const scopes=Object.freeze({
     'timer-defaults':Object.freeze(['workInterval','shortBreakInterval','longBreakInterval','longBreakPomodoros']),
     'timer-behavior':Object.freeze(['autoWorkEnabled','autoBreakEnabled','banBreakEnabled','isCountdown']),
+    'sound-settings':presetFields.sound,
     // DarkMode already participates in the preset recovery journal. Do not
     // add sidebar width (not journaled), wallpaper IDs or preset references.
     'appearance-display':Object.freeze(['isDarkMode']),
@@ -20,12 +22,15 @@ const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value)
 const exact=(value,keys)=>object(value)&&Object.keys(value).length===keys.length&&keys.every(key=>Object.hasOwn(value,key));
 const key=field=>field==='portrait'?'Portrait':preferenceDefinitions[field][0];
 const isBoolean=field=>field==='isDarkMode'||typeof preferenceDefinitions[field][1]==='boolean';
+const isSoundName=field=>['workAlarm','breakAlarm','bgMusic'].includes(field);
+const isVolume=field=>['ringtoneVolume','whiteNoiseVolume'].includes(field);
 function checked(field,value){
     if(field==='portrait'){
         if(typeof value!=='string'||value.length>4*1024*1024-4096||!/^data:image\/(?:png|jpeg|gif);base64,[A-Za-z0-9+/]+=*$/.test(value))fail('rescue-settings-value');
         return value;
     }
     if(isBoolean(field)&&typeof value!=='boolean')fail('rescue-settings-value');
+    if(presetFields.sound.includes(field)&&!presetFieldValid(field,value))fail('rescue-settings-value');
     try{return validatePreferenceValue(field,value)}catch{fail('rescue-settings-value')}
 }
 function readScalar(field,raw){
@@ -34,6 +39,11 @@ function readScalar(field,raw){
     if(isBoolean(field)){
         if(raw!=='true'&&raw!=='false')fail('rescue-settings-value');
         return checked(field,raw==='true');
+    }
+    if(isSoundName(field))return checked(field,raw);
+    if(isVolume(field)){
+        if(typeof raw!=='string'||raw.length>24||String(Number(raw))!==raw)fail('rescue-settings-value');
+        return checked(field,Number(raw));
     }
     // Canonical strings only. Never silently coerce dirty storage or synthesize defaults.
     if(typeof raw!=='string'||raw.length>5||!/^\d+$/.test(raw)||String(Number(raw))!==raw)fail('rescue-settings-value');

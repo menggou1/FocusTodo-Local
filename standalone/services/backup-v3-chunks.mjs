@@ -122,6 +122,72 @@ async function streamBytes(bytes,Transform,limit,signal) {
     }
 }
 
+// A record block is a JSON array of objects. Decode each complete object
+// with the same strict parser and original nesting limit. Keeping only the
+// current row's bytes avoids a second complete decompressed table and its
+// UTF-16 JSON text living alongside the resulting records.
+async function decodeRecordBlock(chunk, compression, signal) {
+    const rows = [];
+    let state = 'start', depth = 0, quoted = false, escaped = false;
+    let parts = [], decoded = 0;
+    function consume(bytes) {
+        decoded += bytes.length;
+        if (decoded > chunk.decoded) fail('v3-size');
+        let start = depth ? 0 : -1;
+        for (let i = 0; i < bytes.length; i++) {
+            const byte = bytes[i];
+            if (depth) {
+                if (quoted) {
+                    if (escaped) escaped = false;
+                    else if (byte === 92) escaped = true;
+                    else if (byte === 34) quoted = false;
+                } else if (byte === 34) quoted = true;
+                else if (byte === 123 || byte === 91) depth++;
+                else if (byte === 125 || byte === 93) {
+                    if (--depth === 0) {
+                        parts.push(bytes.subarray(start, i + 1));
+                        rows.push(parse(parts.length === 1 ? parts[0] : concat(parts), 3));
+                        parts = [];
+                        start = -1;
+                        state = 'separator';
+                        signal?.throwIfAborted();
+                    }
+                }
+                continue;
+            }
+            if (byte === 32 || byte === 9 || byte === 10 || byte === 13) continue;
+            if (state === 'start' && byte === 91) state = 'first';
+            else if ((state === 'first' || state === 'separator') && byte === 93) state = 'end';
+            else if (state === 'separator' && byte === 44) state = 'next';
+            else if ((state === 'first' || state === 'next') && byte === 123) {
+                depth = 1;
+                start = i;
+            } else fail('v3-content');
+        }
+        if (depth) parts.push(bytes.subarray(start));
+    }
+    if (chunk.flags & gzip) {
+        if (typeof compression.DecompressionStream !== 'function') fail('v3-gzip-unavailable');
+        const reader = new Blob([chunk.data]).stream().pipeThrough(new compression.DecompressionStream('gzip')).getReader();
+        const abort = () => { void reader.cancel().catch(() => {}); };
+        signal?.addEventListener('abort', abort, {once:true});
+        try {
+            while (true) {
+                const {value, done} = await reader.read();
+                signal?.throwIfAborted();
+                if (done) break;
+                consume(value);
+            }
+        } finally {
+            signal?.removeEventListener('abort', abort);
+            await reader.cancel().catch(() => {});
+            reader.releaseLock();
+        }
+    } else consume(chunk.data);
+    if (decoded !== chunk.decoded || depth || state !== 'end') fail('v3-content');
+    return rows;
+}
+
 // Each chunk: type u8, flags u8, reserved u16, stored length u32,
 // decoded length u32, SHA-256(stored payload) 32 bytes, stored payload.
 export async function encodeChunked(payload,{prefix,tables,checksum,maxBytes,compress,compression,signal}) {
@@ -251,10 +317,7 @@ export async function decodeChunked(bytes,{tables,checksum,maxBytes,allowed,comp
     for(const [i,table] of tables.entries()){
         signal?.throwIfAborted();
         const chunk=single.get(types.recordStart+i);
-        if(chunk.flags&gzip&&typeof compression.DecompressionStream!=='function')fail('v3-gzip-unavailable');
-        const plain=chunk.flags&gzip?await streamBytes(chunk.data,compression.DecompressionStream,chunk.decoded,signal):chunk.data;
-        if(plain.length!==chunk.decoded)fail('v3-content');
-        indexedDB[table]=parse(plain,2);
+        indexedDB[table]=await decodeRecordBlock(chunk,compression,signal);
     }
     return {schema:manifest.schema,created:manifest.created,indexedDB:{...indexedDB},localStorage:{...values}};
 }

@@ -174,8 +174,50 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     await behavior.locator('footer').getByRole('button',{name:close,exact:true}).click();
     await q.reload();await q.getByTestId('app-shell').waitFor();
     assert.deepEqual(await snapshot(q),behaviorAfter);
+    const soundExport=t('应急导出声音设置','Emergency sound settings export');
+    const soundTitle=t('恢复应急声音设置','Restore emergency sound settings');
+    const soundValues={TskCmpSnd:'false',WorkAlarm:'alm_Bell1',BreakAlarm:'alm_None',RtnVol:'42.5',WNVol:'20'};
+    await set(p,{...soundValues,BgMusic:null});await p.reload();
+    const soundSource=await snapshot(p);
+    await p.getByRole('button',{name:soundExport,exact:true}).click();
+    const [soundFile]=await Promise.all([p.waitForEvent('download'),p.getByRole('button',{name:download,exact:true}).click()]);
+    const soundBytes=fs.readFileSync(await soundFile.path());
+    const soundPayload=JSON.parse(soundBytes.subarray(9,-32));
+    assert.equal(soundPayload.kind,'sound-settings');
+    assert.deepEqual(soundPayload.values,{completeSoundEnabled:false,workAlarm:'alm_Bell1',breakAlarm:'alm_None',ringtoneVolume:42.5,whiteNoiseVolume:20});
+    assert.deepEqual(soundPayload.missing,['bgMusic']);
+    assert.deepEqual(await snapshot(p),soundSource);
+    assert.deepEqual((await p.evaluate(()=>window.audit)).writes,[]);
+    await shot(p,'sound-download');
+    await set(q,{BgMusic:'bgm_Rain'});
+    const soundBefore=await snapshot(q);
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:soundTitle,exact:true}).click();
+    const sound=q.getByRole('dialog',{name:soundTitle,exact:true});
+    const showSound=async()=>{
+        await sound.locator('input[type=file]').setInputFiles({name:'sound.ftrescue',mimeType:'application/octet-stream',buffer:soundBytes});
+        await sound.getByRole('region',{name:summary}).waitFor();
+    };
+    await showSound();await shot(q,'sound-preview');
+    assert.deepEqual(await snapshot(q),soundBefore);
+    await q.evaluate(prefix=>{const native=Storage.prototype.setItem;Storage.prototype.setItem=function(key,value){
+        if(key===prefix+'WorkAlarm'){Storage.prototype.setItem=native;throw new DOMException('Synthetic quota','QuotaExceededError')}
+        return native.call(this,key,value)
+    }},prefix);
+    await sound.getByRole('button',{name:apply,exact:true}).click();
+    await sound.getByRole('alert').getByText(t('操作未完成','Operation did not complete'),{exact:false}).waitFor();
+    assert.deepEqual(await snapshot(q),soundBefore);
+    await showSound();await sound.getByRole('button',{name:apply,exact:true}).click();
+    await sound.getByRole('status').getByText(t('已恢复预览中的声音设置','Previewed sound settings restored'),{exact:false}).waitFor();
+    await shot(q,'sound-restored');
+    const soundAfter=await snapshot(q);
+    assert.deepEqual(soundAfter,{...soundBefore,storage:{...soundBefore.storage,
+        ...Object.fromEntries(Object.entries(soundValues).map(([key,value])=>[prefix+key,value]))}});
+    await sound.locator('footer').getByRole('button',{name:close,exact:true}).click();
+    await q.reload();await q.getByTestId('app-shell').waitFor();
+    assert.deepEqual(await snapshot(q),soundAfter);
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);
-    console.log('PASS '+label+' real startup fallback timer defaults and behavior rescue, separate scopes, digest cancel, strict dirty data/file, preview/cancel, stale confirmation, journal rollback, paused session unchanged, reload and layout');
+    console.log('PASS '+label+' real startup fallback timer defaults, behavior and sound rescue, separate scopes, digest cancel, strict dirty data/file, preview/cancel, stale confirmation, journal rollback, paused session unchanged, reload and layout');
  }catch(e){await shot(source.page,'source-failure').catch(()=>{});await shot(target.page,'target-failure').catch(()=>{});throw e}
  finally{await source.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

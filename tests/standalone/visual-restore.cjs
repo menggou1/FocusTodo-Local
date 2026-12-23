@@ -5,7 +5,9 @@ const {execFileSync}=require('node:child_process');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/ui-restore');
 const cases=[],diagnostic=process.argv.includes('--diagnostic');
 const commonOld={header:'[class*=HomeHeader-root]',sidebar:'[class*=ProjectRegion-root]',search:'[class*=SearchItem-searchContainer]',summary:'[class*=StatisticsRegion-root]',task:'[class*=TaskItem-table]',details:'[class*=TaskDetailRegion-content]'};
-const commonNew={header:'.workspace-header',sidebar:'.workspace-sidebar',search:'.workspace-search',summary:'.workspace-summary',task:'.workspace-task',details:'.workspace-details'};
+// The React wrappers own spacing/scrolling; compare the visible surfaces with
+// the corresponding legacy content containers and keep the same thresholds.
+const commonNew={header:'.workspace-header',sidebar:'.workspace-sidebar',search:'.workspace-search-box',summary:'.workspace-summary',task:'.workspace-task',details:'.workspace-details-content'};
 async function capture(pair,key,oldSelectors={},newSelectors={}){
  await pair.old.mouse.move(0,0);await pair.new.mouse.move(0,0);await pair.old.waitForTimeout(350);await pair.new.evaluate(()=>document.fonts.ready);
  const old=await metrics(pair.old,oldSelectors),next=await metrics(pair.new,newSelectors),differences=[];

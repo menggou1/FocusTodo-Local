@@ -37,19 +37,45 @@ export const unrecognizedBackupSetting = key => !settings.has(key) && !excluded.
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 function fail(code, field, cause) { throw Object.assign(new Error(code, { cause }), { code, ...(field ? { field } : {}) }); }
 
-// Count the same UTF-8 JSON bytes as the logical-size guard without keeping
-// a second, full-size byte array alongside the record chunks.
-function checkLogicalSize(text, encoder, limit) {
+// Count the logical JSON envelope without materializing the complete record
+// text. Serialize each row normally, including escaping and Unicode, so the
+// budget is identical to JSON.stringify(payload) even for compressed files.
+function* logicalJsonParts(payload, depth = 0) {
+    if (depth < 3 && Array.isArray(payload)) {
+        yield '[';
+        for (let index = 0; index < payload.length; index++) {
+            if (index) yield ',';
+            yield JSON.stringify(payload[index]) ?? 'null';
+        }
+        yield ']';
+    } else if (depth < 2 && record(payload)) {
+        yield '{';
+        let first = true;
+        for (const [key, value] of Object.entries(payload)) {
+            if (value === undefined || typeof value === 'function' || typeof value === 'symbol') continue;
+            if (!first) yield ',';
+            first = false;
+            yield JSON.stringify(key) + ':';
+            yield* logicalJsonParts(value, depth + 1);
+        }
+        yield '}';
+    } else {
+        yield JSON.stringify(payload);
+    }
+}
+function checkLogicalSize(payload, encoder, limit) {
     const chunkLength = 16 * 1024;
-    const buffer = new Uint8Array(3 * Math.min(chunkLength, text.length));
+    const buffer = new Uint8Array(3 * chunkLength);
     let bytes = 0;
-    for (let start = 0; start < text.length;) {
-        let end = Math.min(start + chunkLength, text.length);
-        const last = text.charCodeAt(end - 1);
-        if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
-        bytes += encoder.encodeInto(text.slice(start, end), buffer).written;
-        if (bytes > limit) fail('v3-size');
-        start = end;
+    for (const text of logicalJsonParts(payload)) {
+        for (let start = 0; start < text.length;) {
+            let end = Math.min(start + chunkLength, text.length);
+            const last = text.charCodeAt(end - 1);
+            if (end < text.length && last >= 0xd800 && last <= 0xdbff) end--;
+            bytes += encoder.encodeInto(text.slice(start, end), buffer).written;
+            if (bytes > limit) fail('v3-size');
+            start = end;
+        }
     }
 }
 
@@ -219,7 +245,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
                     tables, checksum, maxBytes, allowed: key => settings.has(key), compression, signal,
                 });
                 signal?.throwIfAborted();
-                checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);
+                checkLogicalSize(payload, encoder, maxBytes - header.length - checksumSize);
                 return inspectContent(payload, validate, true);
             }
             const json = new TextDecoder('utf-8', { fatal: true }).decode(bytes.subarray(header.length, end));
@@ -264,7 +290,7 @@ export function createV3Backup({ crypto, validate, compression = globalThis }) {
                 localStorage: portableSettings(snapshot.localStorage) };
             // Retain the existing logical-size guard in addition to the new
             // stored-file and decompressed-block budgets.
-            checkLogicalSize(JSON.stringify(payload), encoder, maxBytes - header.length - checksumSize);
+            checkLogicalSize(payload, encoder, maxBytes - header.length - checksumSize);
             if (phase) await phase('validating');
             signal?.throwIfAborted();
             inspectContent(payload, validate);

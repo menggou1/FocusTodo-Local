@@ -2,7 +2,7 @@ import {createRoot} from 'react-dom/client';
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {DialogTile} from '../features/workspace/Dialog';
 import {EmergencyBatchPanel,emergencyExportLabel,emergencyFocusExportLabel} from '../features/workspace/EmergencyListDialog';
-import {EmergencySettingsPanel,emergencySettingsExportLabel,emergencyAppearanceExportLabel,emergencyBehaviorExportLabel,emergencyAvatarExportLabel} from '../features/workspace/EmergencySettingsDialog';
+import {EmergencySettingsPanel,emergencySettingsExportLabel,emergencyAppearanceExportLabel,emergencyBehaviorExportLabel,emergencyAvatarExportLabel,emergencySoundExportLabel} from '../features/workspace/EmergencySettingsDialog';
 import {decodeStoredImage} from '../services/image-decode';
 import {createEmergencyReader} from '../services/emergency-reader.mjs';
 import {storageClientVersion} from '../services/storage-version.mjs';
@@ -27,7 +27,7 @@ function explanation(error:unknown){
 function Rescue(){
   const reader=useRef<ReturnType<typeof createEmergencyReader>|null>(null), job=useRef<AbortController|null>(null);
   const [status,setStatus]=useState<'checking'|'ready'|'stopped'>('checking'),[error,setError]=useState('');
-  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'timer'|'appearance'|'behavior'|'avatar'|null>(null);
+  const [projects,setProjects]=useState<Entity[]>([]),[limited,setLimited]=useState(false),[kind,setKind]=useState<'list'|'focus'|'timer'|'appearance'|'behavior'|'avatar'|'sound'|null>(null);
   const choices=useRef<HTMLButtonElement>(null);
   useLayoutEffect(()=>{boot.finishRescue()},[]);
   async function check(){
@@ -54,7 +54,7 @@ function Rescue(){
     return()=>document.removeEventListener('keydown',escape);
   },[kind]);
   const dataKind=kind==='list'||kind==='focus';
-  const settingsSources=reader.current&&{timer:reader.current.settings,appearance:reader.current.appearance,behavior:reader.current.behavior,avatar:reader.current.avatar};
+  const settingsSources=reader.current&&{timer:reader.current.settings,appearance:reader.current.appearance,behavior:reader.current.behavior,avatar:reader.current.avatar,sound:reader.current.sound};
   return <main className="rescue-startup" data-testid="startup-rescue">
     {kind&&!dataKind&&settingsSources?<EmergencySettingsPanel scope={kind} source={settingsSources[kind]} locale={locale} close={()=>setKind(null)}/>:dataKind&&reader.current?<EmergencyBatchPanel rescue mode="export" kind={kind} projects={projects}
       close={()=>setKind(null)} listAccess={reader.current.list} focusAccess={reader.current.focus}
@@ -73,6 +73,7 @@ function Rescue(){
             <button type="button" onClick={()=>setKind('focus')}>{t(...emergencyFocusExportLabel)}</button>
             <button type="button" onClick={()=>setKind('timer')}>{t(...emergencySettingsExportLabel)}</button>
             <button type="button" onClick={()=>setKind('behavior')}>{t(...emergencyBehaviorExportLabel)}</button>
+            <button type="button" onClick={()=>setKind('sound')}>{t(...emergencySoundExportLabel)}</button>
             <button type="button" onClick={()=>setKind('avatar')}>{t(...emergencyAvatarExportLabel)}</button>
             <button type="button" onClick={()=>setKind('appearance')}>{t(...emergencyAppearanceExportLabel)}</button>
           </div></>}

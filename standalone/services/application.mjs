@@ -353,6 +353,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
         emergencySettings:emergencySettingsFor('timer-defaults'),
         emergencyAppearance:emergencySettingsFor('appearance-display'),
         emergencyTimerBehavior:emergencySettingsFor('timer-behavior'),
+        emergencySound:emergencySettingsFor('sound-settings'),
         emergencyAvatar:emergencySettingsFor('profile-avatar'),
         emergencyList: createEmergencyListService({data,crypto:backupCrypto,now}),
         emergencyFocus: createEmergencyFocusService({data,crypto:backupCrypto,now,keyRange}),
@@ -382,7 +383,7 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                     restoring = true;
                     try {
                         candidate ??= await prepared.take();
-                        await restorePrepared(candidate, { backup: true, requireIdleTimer: true }, discard);
+                        await restorePrepared(candidate, { backup: true, requireIdleTimer: true, restoreParsedJson: true }, discard);
                     } catch (error) {
                         if (data.maintenance || discarded) {
                             discard();

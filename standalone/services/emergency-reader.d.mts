@@ -3,6 +3,7 @@ export function createEmergencyReader(options:{indexedDB:IDBFactory;storage:Stor
   settings:EmergencySettingsExport;
   appearance:EmergencySettingsExport;
   behavior:EmergencySettingsExport;
+  sound:EmergencySettingsExport;
   avatar:EmergencySettingsExport;
   discover(signal:AbortSignal):Promise<{projects:Entity[];limited:boolean}>;
   list:Pick<CoreServices['emergencyList'],'supported'|'exportList'>;

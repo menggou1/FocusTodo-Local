@@ -655,7 +655,8 @@ export function createDataService({ indexedDB, storage: localStorage, timerCore,
         }, signal), signal);
     }
     async function replace(input, options) {
-        const target = validate(input); options = options || {};
+        options = options || {};
+        const target = validate(input, { restoreParsedJson: options.restoreParsedJson === true });
         return exclusive(() => maintenanceLock(async lease => {
             if (localOperation || invalidated) throw new Error(translate('本页数据已变化，请刷新后重试。'));
             const db = await open();

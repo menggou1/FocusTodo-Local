@@ -11,6 +11,7 @@ const label=standalone?'standalone':'formal',stage=process.env.FOCUS_NEAR_STAGE|
 const dbName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6',prefix=standalone?'FocusTodoStandalone.data.':'';
 const clock=new Date('2026-12-14T00:00:00Z'),MiB=1024*1024,count=305,remarkLength=104000;
 const benchmark=process.env.FOCUS_NEAR_WINDOWS_PEAK==='1';
+const restoreBenchmark=process.env.FOCUS_NEAR_RESTORE_PEAK==='1';
 const benchmarkCompression=process.env.FOCUS_NEAR_COMPRESSION;
 const customRoot=process.env.FOCUS_NEAR_APP_ROOT;
 const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
@@ -131,13 +132,15 @@ async function instrument(h){
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
  assert(!benchmark||process.platform==='win32'&&measureOnly);
+ assert(!restoreBenchmark||process.platform==='win32'&&!measureOnly);
  assert(!benchmarkCompression||measureOnly&&['plain','gzip'].includes(benchmarkCompression));
  const server=standalone?createStandaloneServer({root:customRoot||path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({root:customRoot,basePath:'/FocusTodo-Local/'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
  const zh=standalone,tr=(en,cn)=>t(zh,en,cn);
  const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
- const target=await contextFor(browser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
+ const restoreBrowser=restoreBenchmark?await launch('chromium'):browser;
+ const target=await contextFor(restoreBrowser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
  try{
     const p=source.page,q=target.page;await ready(p,url);
     const startupPeaks=benchmark?await processPeaks(browser):undefined;
@@ -207,23 +210,33 @@ async function instrument(h){
     console.log(label,stage,JSON.stringify(metrics));
     if(!measureOnly){
         await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
+        const restoreMetrics={};
+        if(restoreBenchmark)restoreMetrics.beforePreview=await processPeaks(restoreBrowser);
         const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
         async function preview(bytes){
+            const started=performance.now();
             const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
             await chooser.setFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
             await inspect.getByRole('region',{name:'Backup summary'}).waitFor({timeout:60000});
+            if(restoreBenchmark)(restoreMetrics.previews??=[]).push({fileBytes:bytes.length,elapsedMs:performance.now()-started,peaks:await processPeaks(restoreBrowser)});
         }
         await preview(standalone?files.plain:files.gzip);await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
         assert.deepEqual(await fingerprint(q,true),untouched);
         await preview(standalone?files.gzip:files.plain);await photo(q,'preview');
         const safety=q.waitForEvent('download',{timeout:60000});
+        const started=performance.now();
         await inspect.getByRole('button',{name:'Replace data and restore V3',exact:true}).click();await safety;
         const confirm=q.locator('.legacy-task-delete');await confirm.locator('button.primary').click();
         await inspect.waitFor({state:'hidden',timeout:60000});await q.reload();await q.getByTestId('app-shell').waitFor({timeout:60000});
+        if(restoreBenchmark){
+            restoreMetrics.restoreAndReloadMs=performance.now()-started;
+            restoreMetrics.afterRestore=await processPeaks(restoreBrowser);
+            fs.writeFileSync(path.join(evidence,stage+'-'+label+'-restore-metrics.json'),JSON.stringify(restoreMetrics,null,2));
+        }
         const after=await fingerprint(q);assert.deepEqual(after,before);await photo(q,'restored');
     }
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
     console.log('PASS '+label+' '+stage+' near-limit legal image/record V3'+(measureOnly?' measurement-only run':', two compression modes, cancelled/failed download and retry, preview cancel, safety restore and refresh'));
  }catch(e){await photo(source.page,'failure').catch(()=>{});await photo(target.page,'target-failure').catch(()=>{});throw e}
- finally{await source.context.close();await target.context.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
+ finally{await source.context.close();await target.context.close();if(restoreBrowser!==browser)await restoreBrowser.close();await browser.close();await new Promise(resolve=>server.close(resolve))}
 })().catch(e=>{console.error(e.stack);process.exitCode=1});

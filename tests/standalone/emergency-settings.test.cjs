@@ -21,6 +21,35 @@ async function fixture(t){
     h.storage.removeItem('LongBreakInterval');h.storage.setItem('LongBreakPomodoros','5');h.storage.setItem('Portrait','private fixture');
     const r=await reader(h);return {h,r};
 }
+test('sound rescue preserves missing values, rejects unknown audio and rolls back the entire change',async t=>{
+    const source=await open(t),r=await reader(source);
+    const values={TskCmpSnd:'false',WorkAlarm:'alm_Bell1',BreakAlarm:'alm_None',RtnVol:'42.5',WNVol:'20'};
+    for(const [key,value] of Object.entries(values))source.storage.setItem(key,value);
+    source.storage.removeItem('BgMusic');
+    const sourceBefore=await source.data.snapshotForInspection();
+    const {file,summary}=await r.sound.exportSettings(signal());
+    assert.deepEqual(summary.values,{completeSoundEnabled:false,workAlarm:'alm_Bell1',breakAlarm:'alm_None',ringtoneVolume:42.5,whiteNoiseVolume:20});
+    assert.deepEqual(summary.missing,['bgMusic']);
+    assert.deepEqual(await source.data.snapshotForInspection(),sourceBefore);
+    source.storage.setItem('WorkAlarm','alm_unknown');
+    await assert.rejects(r.sound.exportSettings(signal()),{code:'rescue-settings-value'});
+    let fault=false;
+    const target=await open(t,{application:{fault(point){if(fault&&point==='preset-setting-written')throw Error('Synthetic sound failure')}}});
+    target.storage.setItem('BgMusic','bgm_Rain');
+    const before=await target.data.snapshotForInspection(),review=await target.app.emergencySound.prepare(file);
+    assert.deepEqual(await target.data.snapshotForInspection(),before);
+    fault=true;await assert.rejects(review.restore(),/Synthetic sound failure/);fault=false;
+    assert.deepEqual(await target.data.snapshotForInspection(),before);
+    const invalid=await decode(file);invalid.values.ringtoneVolume=101;
+    await assert.rejects(target.app.emergencySound.prepare(signed(JSON.stringify(invalid))),{code:'rescue-settings-value'});
+    await assert.rejects(target.app.emergencyTimerBehavior.prepare(file),{code:'rescue-format'});
+    await review.restore();
+    for(const [key,value] of Object.entries(values))assert.equal(target.storage.getItem(key),value);
+    assert.equal(target.storage.getItem('BgMusic'),'bgm_Rain');
+    const after=await target.data.snapshotForInspection();
+    for(const key of Object.keys(values)){delete after.localStorage[key];delete before.localStorage[key]}
+    assert.deepEqual(after,before);
+});
 test('startup settings rescue is bounded, only reads allowlisted values under existing gates, marks missing values and never writes',async t=>{
     const {h,r}=await fixture(t);
     const before=[...h.physicalStorage.values.entries()],getAll=IDBObjectStore.prototype.getAll,tx=IDBDatabase.prototype.transaction;

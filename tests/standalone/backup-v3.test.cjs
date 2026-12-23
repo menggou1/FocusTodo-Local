@@ -114,6 +114,10 @@ test('V3 inspection leaves active timer data unchanged while normal restore vali
         const {data}=await codec.open(file);
         assert.deepEqual(data.indexedDB.TimerSession,[source]);
         assert.equal(h.data.validate(data).indexedDB.TimerSession[0].pendingRecovery.source,'import');
+        const restored = h.data.validate(data, { restoreParsedJson: true });
+        assert.deepEqual(restored, h.data.validate(data));
+        assert.notEqual(restored.indexedDB.TimerSession[0], data.indexedDB.TimerSession[0]);
+        assert.equal(restored.indexedDB.Project, data.indexedDB.Project);
         assert.deepEqual(data.indexedDB.TimerSession,[source]);
     }
 });
@@ -348,6 +352,41 @@ test('marker 3 records, typed settings, raw deduplicated image bytes, gzip and s
     await assert.rejects(codec.open(seal(zipped.subarray(0,-32))),{code:'v3-size'});
     zipped.writeUInt32BE(1,recordBlock.offset+8);
     await assert.rejects(codec.open(seal(zipped.subarray(0,-32))),{code:'v3-size'});
+});
+
+test('record blocks are decoded row by row with strict syntax across gzip boundaries', async t => {
+    const h=await createHarness();t.after(h.dispose);
+    const {createV3Backup}=await import('../../standalone/services/backup-v3.mjs');
+    const {gzipSync}=require('node:zlib');
+    const codec=createV3Backup({crypto:webcrypto,validate:h.data.validate});
+    const snapshot=await h.data.snapshotForInspection();
+    snapshot.indexedDB.Task=[
+        {id:'first',state:-1,name:'First',remark:('跨段 Unicode 🌳 \\ " [ ] { }\r\n').repeat(10000),extra:{nodes:[{id:'inner'}]}},
+        {id:'last',state:-1,name:'Last',remark:'tail'},
+    ];
+    const {file}=await codec.encodeChunked(snapshot,true);
+    assert.deepEqual((await codec.open(file)).data.indexedDB.Task,snapshot.indexedDB.Task);
+    const bytes=Buffer.from(await file.arrayBuffer()),body=bytes.subarray(0,-32);
+    let offset=10;
+    while(body[offset]!==17)offset+=44+body.readUInt32BE(offset+4);
+    const end=offset+44+body.readUInt32BE(offset+4);
+    function replaceBlock(raw, compressed) {
+        raw=Buffer.from(raw);
+        const stored=compressed?gzipSync(raw):raw;
+        const header=Buffer.from(body.subarray(offset,offset+44));
+        header[1]=compressed?2:0;header.writeUInt32BE(stored.length,4);header.writeUInt32BE(raw.length,8);
+        createHash('sha256').update(stored).digest().copy(header,12);
+        const signed=Buffer.concat([body.subarray(0,offset),header,stored,body.subarray(end)]);
+        return new Blob([signed,createHash('sha256').update(signed).digest()]);
+    }
+    const valid=' \r\n[{"id":"one","state":-1,"remark":"{}[],\\\""}, {"id":"two","state":-1}]\t';
+    for(const compressed of [false,true]){
+        assert.equal((await codec.open(replaceBlock(valid,compressed))).data.indexedDB.Task.length,2);
+        for(const malformed of ['[{"id":"one","id":"two"}]','[{"id":"one"},]','[{"id":"one"}{"id":"two"}]',
+            '[{"id":"one","value":[1,2}}]','[{"id":"one"}]{}','[null]',Buffer.from([91,123,34,105,100,34,58,34,255,34,125,93])]){
+            await assert.rejects(codec.open(replaceBlock(malformed,compressed)),{code:'v3-content'});
+        }
+    }
 });
 
 test('both maintenance safety downloads use marker 3 without gzip and require a successful handoff', async t => {

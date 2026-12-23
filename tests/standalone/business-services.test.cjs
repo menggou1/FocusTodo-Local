@@ -282,6 +282,25 @@ test('forest migrates balances, clips pending once and posts actual collectible 
     h.clock.value+=day-1;assert.equal((await forest.collect(immature)).amount,0);
     h.clock.value++;assert.equal((await forest.collect(immature)).amount,1);
 });
+test('invalid legacy sunlight and ambiguous ledger JSON block writes without discarding the original balance',async t=>{
+    const h=await createApplication();t.after(h.dispose);
+    const forest=h.app.forest,key='FocusTodo.forestState';
+    for(const raw of ['NaN','','Infinity','-1','1.5']){
+        h.storage.setItem('Sunlight',raw);
+        await assert.rejects(forest.dailyLaunch(),/Invalid sunlight balance/);
+        assert.equal(h.storage.getItem('Sunlight'),raw);
+        assert.equal(h.storage.getItem(key),null);
+    }
+    const ambiguous='{"version":1,"awarded":0,"fields":{"Sunlight":"10","Sunlight":"20"}}';
+    h.storage.setItem(key,ambiguous);
+    await assert.rejects(forest.rewards());
+    assert.equal(h.storage.getItem(key),ambiguous);
+    h.storage.setItem(key,JSON.stringify({version:1,awarded:0,fields:{Sunlight:'700000'}}));
+    await forest.rewards();
+    assert.equal(forest.read().lifetime,700000);
+    assert.equal(forest.get('Sunlight'),40200);
+    assert.equal(h.storage.getItem('Sunlight'),'1.5');
+});
 test('real dates are unique across tabs and rollback, makeup cannot earn a real streak achievement',async t=>{
     const h=await createApplication();t.after(h.dispose);
     const other=await createApplication({storage:h.physicalStorage,indexedDB:h.indexedDB,clock:h.clock});t.after(other.dispose);

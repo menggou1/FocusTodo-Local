@@ -11,6 +11,8 @@ Date: 2026-12-22. Author: Lexible.
 - Add image integrity checks, isolated resource preparation and storage capacity checks.
 - Improve settings presets, raw focus-record export and history loading performance.
 - Add storage version protection and concurrent startup verification, and repair task and report interactions.
+- Improve V3 row-by-row decoding, logical size validation, and restore handling; add standalone emergency sound-settings backup and recovery.
+- Retain the existing 12 original tree levels and static gallery. Forest decorations are planned for 3.1.0; see the [version plan](../plan/3.0.0.md).
 
 ## Technical and verification account
 

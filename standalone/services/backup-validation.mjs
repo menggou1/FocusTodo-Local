@@ -14,7 +14,7 @@ export const backupRowKeys = Object.freeze({ Group: 'groupId', Message: 'message
 // Finite numbers outside the Date range still crash date formatting and
 // create unusable index ranges after an import.
 export const validDate = value => Number.isFinite(value) && Math.abs(value) <= 8.64e15;
-export function validateBackup(input, { timerCore, validateScope, translate = value => value }, { inspectParsedJson = false } = {}) {
+export function validateBackup(input, { timerCore, validateScope, translate = value => value }, { inspectParsedJson = false, restoreParsedJson = false } = {}) {
     if (!input || typeof input !== 'object' || !input.meta || input.meta.app !== 'FocusTodo' ||
         ![1, 2].includes(input.meta.exportVersion) || !input.indexedDB || !input.localStorage || Array.isArray(input.localStorage)) {
         throw new Error(translate('不是受支持的 FocusTodo 完整备份。仅设置备份不能覆盖数据库。'));
@@ -24,8 +24,23 @@ export function validateBackup(input, { timerCore, validateScope, translate = va
     if (Number(input.meta.dbVersion) > backupDbVersion) throw new Error(translate('备份来自较新的数据库版本，请先更新程序。'));
     // V3 inspection has a strictly parsed JSON graph. Copy the settings
     // to apply the same journal exclusions without touching the candidate.
-    const data = inspectParsedJson ? { ...input, localStorage: { ...input.localStorage } }
-        : JSON.parse(JSON.stringify(input));
+    let data;
+    if (restoreParsedJson) {
+        // A V3 candidate has already passed strict JSON decoding and content
+        // inspection. Only the settings and timer session are normalized for
+        // restore. Keep the original candidate intact for a failed-write retry.
+        data = {
+            ...input,
+            localStorage: { ...input.localStorage },
+            indexedDB: {
+                ...input.indexedDB,
+                TimerSession: structuredClone(input.indexedDB.TimerSession),
+            },
+        };
+    } else {
+        data = inspectParsedJson ? { ...input, localStorage: { ...input.localStorage } }
+            : JSON.parse(JSON.stringify(input));
+    }
     delete data.localStorage['FocusTodo.themeJournal'];
     delete data.localStorage[presetJournalKey];
     parsePresets(data.localStorage[presetKey]);
