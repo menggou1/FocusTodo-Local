@@ -46,7 +46,7 @@ const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != 
     const server=createAppServer();
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
-    const browser=await launch('chromium');
+    const browser=await launch(process.env.FOCUS_TREE_GUIDE_ENGINE||'chromium');
     fs.mkdirSync(path.join(evidence,'levels'),{recursive:true});
     try {
         for(const [locale,mode,first] of [['en','light',0],['zh-CN','dark',6]]){

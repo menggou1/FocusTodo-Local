@@ -83,7 +83,7 @@ function pngSize(bytes,width,height) {
     const server=standalone?createStandaloneServer():createAppServer();
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
-    const browser=await launch('chromium');
+    const browser=await launch(process.env.FOCUS_EXPORTS_ENGINE||'chromium');
     fs.mkdirSync(evidence,{recursive:true});
     try {
         for(const [locale,mode] of [['en','light'],['zh-CN','dark']]){
