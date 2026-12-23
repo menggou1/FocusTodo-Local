@@ -449,7 +449,7 @@
 .focus-export-dialog footer button{padding:7px 14px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
 .focus-export-dialog[open]{width:760px;display:flex;flex-direction:column;overflow:hidden}
 .focus-export-dialog>header,.focus-export-dialog>footer{flex:none}
-.focus-export-dialog>footer{gap:8px;padding-top:12px}
+.focus-export-dialog>footer{gap:8px;margin-top:12px;padding-top:0}
 .focus-export-dialog footer button.primary{background:var(--workspace-accent);border-color:var(--workspace-accent);color:#fff}
 .focus-export-dialog footer button:disabled{opacity:.55}
 .focus-export-scroll{overflow:auto;min-height:0;overscroll-behavior:contain;font:13px/1.55 var(--workspace-font)}

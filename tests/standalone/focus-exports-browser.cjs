@@ -5,6 +5,7 @@ const {createStandaloneServer}=require('../../scripts/standalone-server.cjs');
 const standalone=process.env.FOCUS_EXPORTS_STANDALONE==='1';
 const prefix=standalone?'FocusTodoStandalone.data.':'';
 const databaseName=standalone?'FocusTodoStandalone.PomodoroDB6':'PomodoroDB6';
+const engine=process.env.FOCUS_EXPORTS_ENGINE||'chromium';
 const nickname='很长的本地昵称 Private nickname '.repeat(17);
 const listName='=SUM(1,2) "计划"\nNext line';
 const now=new Date('2026-03-08T20:00:00-04:00');
@@ -83,7 +84,7 @@ function pngSize(bytes,width,height) {
     const server=standalone?createStandaloneServer():createAppServer();
     await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
     const origin='http://127.0.0.1:'+server.address().port;
-    const browser=await launch(process.env.FOCUS_EXPORTS_ENGINE||'chromium');
+    const browser=await launch(engine);
     fs.mkdirSync(evidence,{recursive:true});
     try {
         for(const [locale,mode] of [['en','light'],['zh-CN','dark']]){
@@ -91,12 +92,10 @@ function pngSize(bytes,width,height) {
             const {page,context,errors,external}=await contextFor(browser,origin,{locale,colorScheme:mode,timezoneId:'America/New_York',viewport:{width:375,height:720}});
             // Hold the real bold face in a cold Chinese profile. The preview must
             // wait for that face rather than let canvas paint with a fallback.
-            const boldFace=zh?deferred():null;
+            // Windows WebKit can fail the intercepted font request while it
+            // is held. Its download still asserts the actual loaded face.
+            const boldFace=zh&&engine!=='webkit'?deferred():null;
             if(boldFace){
-                await page.route(/NotoSansSC-Bold-[^/]+\.ttf$/,async route=>{
-                    await boldFace.promise;
-                    await route.continue();
-                });
                 await page.addInitScript(()=>{
                     const load=FontFaceSet.prototype.load;
                     FontFaceSet.prototype.load=function(font,text){
@@ -110,6 +109,18 @@ function pngSize(bytes,width,height) {
             await page.clock.setFixedTime(now);
             await page.goto(origin+'/index.html');await page.getByTestId('app-shell').waitFor();
             const avatar=await seed(page,{nickname,listName,dark:mode==='dark'});
+            if(boldFace){
+                // Use a fresh URL for the same bundled bytes on reload. Holding
+                // the first navigation's request can otherwise abort that face.
+                await page.route(/\/assets\/app-[\w-]+\.css$/,async route=>{
+                    const response=await route.fetch(),css=await response.text();
+                    await route.fulfill({response,body:css.replace(/NotoSansSC-Bold-[\w-]+\.ttf/g,'$&?acceptance=held')});
+                });
+                await page.route(/NotoSansSC-Bold-[\w-]+\.ttf\?acceptance=held$/,async route=>{
+                    await boldFace.promise;
+                    await route.continue();
+                });
+            }
             await page.reload();await page.getByTestId('app-shell').waitFor();
             // The app reconciles focus, check-ins and achievements on startup independently of reports.
             await page.waitForFunction(prefix=>{
@@ -146,7 +157,7 @@ function pngSize(bytes,width,height) {
                 } finally {boldFace.resolve()}
             }
             pngSize(await download(page,pngButton),1200,700);
-            if(boldFace)assert.equal(await page.evaluate(()=>[...document.fonts]
+            if(zh)assert.equal(await page.evaluate(()=>[...document.fonts]
                 .find(face=>face.family.replace(/["']/g,'')==='Noto Sans SC'&&face.weight==='700')?.status),'loaded');
             assert.match(await preview.getAttribute('aria-label'),/7,200|7200/);
             await period.press('Enter');await period.press('Escape');
@@ -231,7 +242,8 @@ function pngSize(bytes,width,height) {
             assert(await openCard.evaluate(el=>el===document.activeElement));
 
             await page.setViewportSize({width:375,height:720});
-            await reports.getByRole('button',{name:csvName,exact:true}).click();
+            const openCsv=reports.getByRole('button',{name:csvName,exact:true});
+            await openCsv.click();
             await csv.getByRole('combobox',{name:t('Period','日期范围'),exact:true}).selectOption('custom');
             await setDates(csv,'2026-03-07','2026-03-08');
             await list(csv).selectOption('list:projection');
@@ -254,6 +266,7 @@ function pngSize(bytes,width,height) {
             let cancelledDownloads=0;page.on('download',()=>cancelledDownloads++);
             await page.keyboard.press('Escape');await csv.waitFor({state:'detached'});
             assert.equal(cancelledDownloads,0);
+            assert(await openCsv.evaluate(el=>el===document.activeElement),'Escape restores focus to the CSV opener');
 
             const jsonName=t('Export focus records JSON','导出专注记录 JSON');
             const openJson=reports.getByRole('button',{name:jsonName,exact:true});
@@ -285,13 +298,14 @@ function pngSize(bytes,width,height) {
             const jsonBox=await json.boundingBox();
             assert(jsonBox.x>=0&&jsonBox.x+jsonBox.width<=375&&jsonBox.y+jsonBox.height<=720);
             assert(await json.locator('header .legacy-dialog-tile').isVisible());
-            assert(await json.evaluate(el=>{
+            const jsonGeometry=await json.evaluate(el=>{
                 const heading=el.querySelector('header h2').getBoundingClientRect();
                 const tile=el.querySelector('header .legacy-dialog-tile').getBoundingClientRect();
                 const body=el.querySelector('.focus-export-scroll').getBoundingClientRect();
                 const footer=el.querySelector('footer').getBoundingClientRect();
-                return tile.right<=heading.left&&heading.bottom<=body.top&&body.bottom<=footer.top;
-            }));
+                return {titleGap:heading.left-tile.right,bodyGap:body.top-heading.bottom,footerGap:footer.top-body.bottom};
+            });
+            assert(Object.values(jsonGeometry).every(gap=>gap>=0),JSON.stringify(jsonGeometry));
             assert(await json.locator('.focus-export-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
             await page.setViewportSize({width:1280,height:900});
             await list(json).selectOption('all');
@@ -328,7 +342,7 @@ function pngSize(bytes,width,height) {
             await page.evaluate(()=>window.restoreJsonDownload());
             assert.equal((await download(page,jsonButton,fileName)).toString('utf8'),'[]');
             await page.keyboard.press('Escape');await json.waitFor({state:'detached'});
-            assert(await openJson.evaluate(el=>el===document.activeElement));
+            assert(await openJson.evaluate(el=>el===document.activeElement),'Escape restores focus to the JSON opener');
             assert.equal(await reports.getByTestId('report-total').count(),1);
             const after=await persisted(page);
             const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])]
