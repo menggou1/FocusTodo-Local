@@ -318,6 +318,21 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Completed',exact:true}).click();await page.getByTestId('history-page').locator('.domain-history-row').locator('.legacy-history-record-title').first().click();const editing=page.locator('dialog.legacy-record-modal[open]');await editing.locator('.legacy-record-field>summary').nth(2).click();await editing.getByRole('option',{name:'40 Minutes',exact:true}).click();await editing.locator('form>footer').getByRole('button',{name:'OK',exact:true}).click();await editing.waitFor({state:'hidden'});assert.equal((await store(page,'Pomodoro'))[0].interval,2400);
    await page.reload();await ready(page);await page.locator('[data-view="reports"]').click();await page.getByRole('button',{name:'Goal: 2H',exact:true}).waitFor();
   });
+  await run(browser,engine,'narrow reports keep the header fixed and make right-hand controls reachable',async({page})=>{
+   await page.locator('[data-view=reports]').click();
+   const overlay=page.locator('.legacy-report-overlay'),body=overlay.locator('.domain-overlay-body');
+   const yearly=page.getByRole('group',{name:'Report period options',exact:true}).getByRole('button',{name:'Yearly',exact:true});
+   await yearly.waitFor();
+   const before=await overlay.locator('header').first().boundingBox();
+   assert(await body.evaluate(el=>el.clientWidth<=innerWidth&&el.scrollWidth>el.clientWidth));
+   await yearly.click();
+   assert.equal(await yearly.getAttribute('aria-pressed'),'true');
+   assert(await body.evaluate(el=>el.scrollLeft>0));
+   assert.deepEqual(await overlay.locator('header').first().boundingBox(),before);
+   await page.screenshot({path:path.join(evidence,engine+'-narrow-report-period.png')});
+   await page.getByTestId('close-page').click();
+   await overlay.waitFor({state:'detached'});
+  },{viewport:{width:900,height:760}});
   for(const [scheme,width,locale] of [['light',375,'en'],['dark',375,'zh-CN'],['light',1280,'en']]){
    await run(browser,engine,'forest scenes navigation '+scheme+' '+width,async({page,requests})=>{
     const zh=locale==='zh-CN',key='FocusTodoStandalone.data.ForestScene',ledgerKey='FocusTodoStandalone.data.FocusTodo.forestState';

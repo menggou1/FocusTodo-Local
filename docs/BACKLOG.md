@@ -52,7 +52,7 @@
 ## 3.0.0 后续验证与工程
 
 - **延期至 3.1.0｜森林装饰**：3.0.0 保留 12 级无装饰原始树木及静态图鉴。独立装饰预览、购买、装备／卸下及 V3 资产恢复进入 3.1.0；首件的素材、价格、解锁条件和槽位待定，落地时需依照[持久化契约](plan/3.0.0-persistence.md#森林装饰与版本边界)保障扣款、唯一所有权和装配的一致性。
-- **图鉴专项环境证据**：Windows Chromium 和 WebKit 完成 12 个等级的原图及跨页场景设置检查。Windows Playwright Firefox 159 在反复重载后的场景卡测量中发生页面进程退出，浏览器日志包含 `RenderCompositorSWGL failed mapping default framebuffer`；Firefox 的 71 项综合领域验收通过。本轮 Windows Chromium／WebKit 再次通过；Firefox 并行、独立 headless 与临时替代图形首选项三次均在同一场景卡测量发生页面退出，独立日志仍出现 SWGL 映射错误。临时有头 Firefox 另有固定时钟脚本及启动等待超时。继续在其他图形环境复验，无法据此确认页面代码根因。
+- **图鉴专项环境证据**：Windows Chromium 和 WebKit 完成 12 个等级的原图及跨页场景设置检查。Windows Playwright Firefox 159 在反复重载后的场景卡测量中发生页面进程退出，浏览器日志包含 `RenderCompositorSWGL failed mapping default framebuffer`；Firefox 的 71 项综合领域验收通过。本轮 Windows Chromium／WebKit 再次通过；Firefox 并行、独立 headless 与临时替代图形首选项三次均在同一场景卡测量发生页面退出，独立日志仍出现 SWGL 映射错误。临时有头 Firefox 另有固定时钟脚本及启动等待超时。本轮用同一 Windows Firefox 复跑 cf708b1 基线及候选，两者在同一场景量测处报相同的 SWGL 错误。其它图形环境的独立专项仍待复验。
 
 用户已接受当前 3.0.0 开发成果。以下是仍未证实的技术范围与后续工作，不将用户接受扩展为对每项技术门禁的通过声明。历史开发结果见[开发记录](NEXT-UPDATE.md)，原方案见[版本计划](plan/3.0.0.md)。
 

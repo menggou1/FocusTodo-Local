@@ -7,6 +7,16 @@ const toggle = '.legacy-calendar-pane-toggle';
 const inspector = '.legacy-record-inspector';
 const cases = [];
 
+async function setCssViewport(page,width,height){
+    await page.setViewportSize({width,height});
+    const css=await page.evaluate(()=>({width:innerWidth,height:innerHeight}));
+    // Windows WebKit may report the viewport in OS-scaled device units.
+    if(css.width!==width||css.height!==height)await page.setViewportSize({
+        width:Math.round(width*width/css.width),height:Math.round(height*height/css.height),
+    });
+    await page.waitForFunction(({width,height})=>Math.abs(innerWidth-width)<=1&&Math.abs(innerHeight-height)<=1,{width,height});
+}
+
 function task(id, name, order) {
     return {id, name, order, objType:'TASK', projectId:'id-task-tasks', state:0,
         isFinished:false, deadline:today + 12 * 3600000, creationDate:today, estimatePomoNum:1};
@@ -101,7 +111,7 @@ for (const [locale, dark, compact] of [
         await button.click();
         // 1. Sample the timeline titles and pane rows, including the narrow split.
         for (const width of [1280, compact]) {
-            await page.setViewportSize({width,height:650});
+            await setCssViewport(page,width,650);
             await page.evaluate(() => document.fonts.ready.then(() => {}));
             const layout = await page.evaluate(() => {
                 const toggle = document.querySelector('.legacy-calendar-pane-toggle');
@@ -174,7 +184,7 @@ for (const [locale, dark, compact] of [
         }));
         await capture(page, engine, '05-overflow-thumb');
         await button.click();
-        await page.setViewportSize({width:1280,height:800});
+        await setCssViewport(page,1280,800);
 
         // 3. A real picker interaction preserves the inspector, blank chrome dismisses it.
         const details = page.locator(inspector);
