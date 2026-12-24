@@ -238,11 +238,13 @@ export interface CoreServices {
                 reason:'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null}>[];
             children:number;overLimit:boolean;confirm?:()=>Promise<unknown>;
         }>>;
-        prepareEmptyTrash():Promise<Readonly<{
+        prepareEmptyTrash(selection?:Readonly<{tasks:readonly string[];lists:readonly string[]}>):Promise<Readonly<{
             counts:Readonly<{tasks:number;subtasks:number;schedules:number;focus:number;lists:number}>;
             total:number;reason:'empty'|'limit'|'gone'|'legacy'|'relations'|'unsupported'|'unverified-rewards'|'pending-rewards'|null;
             forfeitedSunlight:number;
             detachedRecords:number;
+            updatedLists:number;
+            names:readonly string[];
             confirm?:()=>Promise<number>;
         }>>;
         prepareTrashRestore(ids: readonly string[]): Promise<Readonly<{

@@ -189,6 +189,13 @@ function permanentDeletionReview(values,id,readLedger){
 }
 
 const permanentBatchLimit=50, permanentBatchMembersLimit=2000;
+function checkedTrashSelection(selection){
+    invariant(selection&&Array.isArray(selection.tasks)&&Array.isArray(selection.lists)&&
+        selection.tasks.length+selection.lists.length>0&&selection.tasks.length+selection.lists.length<=permanentBatchLimit&&
+        [selection.tasks,selection.lists].every(ids=>new Set(ids).size===ids.length&&ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=160)),
+        'Invalid permanent deletion selection','conflict');
+    return selection;
+}
 function permanentBatchReview(values,ids,readLedger){
     invariant(Array.isArray(ids)&&ids.length>0&&ids.length<=permanentBatchLimit&&
         ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=160)&&new Set(ids).size===ids.length,
@@ -205,21 +212,27 @@ function permanentBatchReview(values,ids,readLedger){
     return {entries,children,overLimit:children>permanentBatchMembersLimit};
 }
 
-function emptyTrashReview(values,readLedger){
-    const tasks=values.tasks.filter(row=>row.state===-1&&!permanentTaskFence(row));
-    const children=values.subtasks.filter(row=>row.state===-1&&!permanentChildFence(row)&&!isSubtaskFence(row));
-    const schedules=values.schedules.filter(row=>row.state===-1&&!isScheduleFence(row));
-    const records=values.records.filter(row=>row.state===-1&&!isFocusFence(row));
-    const lists=values.projects.filter(row=>row.state===-1&&!isProjectFence(row));
+function emptyTrashReview(values,readLedger,selection){
+    const lists=values.projects.filter(row=>row.state===-1&&!isProjectFence(row)&&(!selection||selection.lists.includes(row.id)));
+    const selectedTasks=new Set([...(selection?.tasks??[]),...lists.filter(isRecycledProject).flatMap(row=>row.projectTrash.tasks.map(item=>item.id))]);
+    const tasks=values.tasks.filter(row=>row.state===-1&&!permanentTaskFence(row)&&(!selection||selectedTasks.has(row.id)));
+    const children=values.subtasks.filter(row=>row.state===-1&&!permanentChildFence(row)&&!isSubtaskFence(row)&&(!selection||selectedTasks.has(row.taskId)));
+    const schedules=values.schedules.filter(row=>row.state===-1&&!isScheduleFence(row)&&!selection);
+    const selectedRecords=new Set(tasks.filter(row=>validTrashMarker(row.trash)).flatMap(row=>row.trash.records??[]));
+    const records=values.records.filter(row=>row.state===-1&&!isFocusFence(row)&&(!selection||selectedRecords.has(row.id)));
     const counts={tasks:tasks.length,subtasks:children.length,schedules:schedules.length,focus:records.length,lists:lists.length};
     const total=Object.values(counts).reduce((count,n)=>count+n,0);
+    if(selection&&(lists.length!==selection.lists.length||tasks.length!==selectedTasks.size))return {counts,total,reason:'gone'};
     if(!total)return {counts,total,reason:'empty'};
     if(total>2000||tasks.length>permanentBatchLimit)return {counts,total,reason:'limit'};
     const ledger=readFocusTrashLedger(readLedger?.());
     if(!ledger)return {counts,total,reason:'unverified-rewards'};
     if(tasks.some(row=>!Object.hasOwn(row,'trash')))return {counts,total,reason:'legacy'};
     const invalid=inspectTrashGroups(values),projects=inspectProjectTrash(values.projects,values.tasks);
-    if(invalid.invalidTasks.size||invalid.invalidChildren.length||invalid.invalidRecords.length||projects.invalid.size||
+    if((!selection&&(invalid.invalidTasks.size||invalid.invalidChildren.length||invalid.invalidRecords.length||projects.invalid.size))||
+        tasks.some(row=>invalid.invalidTasks.has(row)||projects.invalid.has(projects.members.get(row.id)))||
+        invalid.invalidChildren.some(row=>children.includes(row))||invalid.invalidRecords.some(row=>records.includes(row))||
+        lists.some(row=>projects.invalid.has(row))||
         lists.some(row=>!isRecycledProject(row)))return {counts,total,reason:'relations'};
     const groupIds=new Set(tasks.map(row=>row.trash.id));
     if(tasks.some(row=>!knownBody(row,ordinaryTaskFields,'trash'))||
@@ -227,11 +240,15 @@ function emptyTrashReview(values,readLedger){
         schedules.some(row=>!schedulePurgeAvailable(row))||records.some(row=>!focusPurgeBody(row))||
         lists.some(row=>!knownBody(row,projectTrashFields,'projectTrash')))return {counts,total,reason:'unsupported'};
     const taskIds=new Set(tasks.map(row=>row.id)),childIds=new Set(children.map(row=>row.id)),projectIds=new Set(lists.map(row=>row.id));
+    const owners=selection?values.projects.filter(row=>isRecycledProject(row)&&!projectIds.has(row.id)&&
+        row.projectTrash.tasks.some(item=>taskIds.has(item.id))):[];
     const recordIds=new Set(records.map(row=>row.id)),scheduleIds=new Set(schedules.map(row=>row.id));
+    if(selection&&[...taskIds,...childIds].some(id=>Object.hasOwn(ledger.focus,'id:'+id)&&!values.records.some(row=>row.id===id)))
+        return {counts,total,reason:'unverified-rewards'};
     if(ledger.pending.some(item=>item.itemType===0&&recordIds.has(item.id)||item.itemType===1&&(taskIds.has(item.id)||childIds.has(item.id))))
         return {counts,total,reason:'pending-rewards'};
-    if(values.tasks.some(row=>row.state!==-1&&(projectIds.has(row.projectId)||taskTagIds(row).some(id=>projectIds.has(id))))||
-        values.projects.some(row=>row.state!==-1&&projectIds.has(row.parentId))||
+    if(values.tasks.some(row=>!taskIds.has(row.id)&&(row.state!==-1||selection)&&(projectIds.has(row.projectId)||taskTagIds(row).some(id=>projectIds.has(id))))||
+        values.projects.some(row=>!projectIds.has(row.id)&&(row.state!==-1||selection)&&projectIds.has(row.parentId))||
         values.sessions.some(row=>taskIds.has(row.taskId)||childIds.has(row.subtaskId)||projectIds.has(row.projectId)))
         return {counts,total,reason:'relations'};
     for(const row of records){
@@ -246,6 +263,8 @@ function emptyTrashReview(values,readLedger){
         if(removed.has(row.id))continue;
         const task=taskIds.has(row.taskId),child=childIds.has(row.subtaskId),project=projectIds.has(row.projectId);
         if(!task&&!child&&!project)continue;
+        if(selection&&row.state===-1&&(table==='Pomodoro'?!focusPurgeBody(row)||!focusSettlementMatches(row,ledger)||row.focusTrash.groupId:!schedulePurgeAvailable(row)))
+            return {counts,total,reason:'relations'};
         const changes={};
         if(task)changes.taskId='';
         if(task||child)changes.subtaskId='';
@@ -255,8 +274,8 @@ function emptyTrashReview(values,readLedger){
         detach.push({table,row,changes});
     }
     const childFences=values.subtasks.filter(row=>isSubtaskFence(row)&&taskIds.has(row.taskId));
-    if(total+detach.length+childFences.length>2000)return {counts,total,reason:'limit'};
-    return {counts,total,reason:null,tasks,children,childFences,lists,schedules,records,detach,focusRewards:focusEntitlementReview(records,ledger,true)};
+    if(total+detach.length+childFences.length+owners.length>2000)return {counts,total,reason:'limit'};
+    return {counts,total,reason:null,tasks,children,childFences,lists,schedules,records,detach,owners,focusRewards:focusEntitlementReview(records,ledger,true),...(selection?{ledger:readLedger?.()}: {})};
 }
 
 
@@ -553,7 +572,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 return batch?erased:erased[0];
             }
             case 'confirmEmptyTrash': {
-                const review=emptyTrashReview(values,readPurgeLedger);
+                const review=emptyTrashReview(values,input.selection?()=>values.ledger:readPurgeLedger,input.selection&&checkedTrashSelection(input.selection));
                 invariant(sameValue(review,input.review),'Trash or reward state changed; review emptying again','conflict');
                 invariant(!review.reason,'Trash contains items that cannot be permanently deleted','trash-unavailable');
                 const tasks=new Set(review.tasks.map(row=>row.id));
@@ -561,6 +580,7 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 for(const row of [...review.children,...review.childFences])put('Subtask',tasks.has(row.taskId)?
                     groupChildFence(row.id,row.taskId):subtaskFence(row.id,row.taskId));
                 for(const row of review.lists)put('Project',projectFence(row.id));
+                for(const row of review.owners)update('Project',row,{projectTrash:{...row.projectTrash,tasks:row.projectTrash.tasks.filter(item=>!tasks.has(item.id))}});
                 for(const row of review.schedules)put('Schedule',scheduleFence(row.id));
                 for(const row of review.records)put('Pomodoro',focusFence(row.id));
                 for(const {table,row,changes} of review.detach)update(table,row,changes);
@@ -867,15 +887,18 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
                 relocated:!!review.row.parentId&&!review.parent,focusRewards:review.tasks.focusRewards,
                 confirm:()=>command({type:'restoreProjectTrash',id,review})});
         },
-        async prepareEmptyTrash() {
+        async prepareEmptyTrash(selection) {
+            if(selection)selection=immutable(checkedTrashSelection(structuredClone(selection)));
             const review=immutable(await data.themeStorageOperation(async guard=>{
-                const result=await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>emptyTrashReview(values,readPurgeLedger)));
+                const result=await data.read(tables,(tx,done,fail)=>collect(tx,done,fail,values=>emptyTrashReview(values,selection?()=>values.ledger:readPurgeLedger,selection),undefined,!!selection));
                 guard();return result;
             },{inspect:true,resourcePreparation:true}));
             return Object.freeze({counts:review.counts,total:review.total,reason:review.reason,
+                names:selection&&!review.reason?[...review.lists,...review.tasks].map(row=>String(row.name??row.id)):[],
                 forfeitedSunlight:review.focusRewards?.reduce((sum,item)=>sum+item.forfeited,0)??0,
                 detachedRecords:review.detach?.length??0,
-                ...(!review.reason?{confirm:()=>command({type:'confirmEmptyTrash',review})}:{})});
+                updatedLists:review.owners?.length??0,
+                ...(!review.reason?{confirm:()=>command({type:'confirmEmptyTrash',review,selection})}:{})});
         },
         getSnapshot: state.getSnapshot, subscribe: state.subscribe, refresh, command,
         batch: commands => command({type:'batch',commands}),
