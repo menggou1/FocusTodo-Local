@@ -15,6 +15,8 @@ const restoreBenchmark=process.env.FOCUS_NEAR_RESTORE_PEAK==='1';
 const benchmarkCompression=process.env.FOCUS_NEAR_COMPRESSION;
 const customRoot=process.env.FOCUS_NEAR_APP_ROOT;
 const restoreHeapMiB=Number(process.env.FOCUS_NEAR_RESTORE_HEAP_MIB||0);
+const engine=process.env.FOCUS_NEAR_ENGINE||'chromium';
+const restoreFormat=process.env.FOCUS_NEAR_RESTORE_FORMAT||(standalone?'gzip':'plain');
 const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
 function t(zh,en,cn){return zh?cn:en}
@@ -132,20 +134,25 @@ async function instrument(h){
 }
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
- assert(!benchmark||process.platform==='win32'&&measureOnly);
- assert(!restoreBenchmark||process.platform==='win32'&&!measureOnly);
+ assert(['chromium','firefox','webkit'].includes(engine));
+ assert(['plain','gzip'].includes(restoreFormat));
+ assert(!benchmark||process.platform==='win32'&&measureOnly&&engine==='chromium');
+ assert(!restoreBenchmark||process.platform==='win32'&&!measureOnly&&engine==='chromium');
  assert(!restoreHeapMiB||restoreBenchmark&&Number.isSafeInteger(restoreHeapMiB)&&restoreHeapMiB>=128&&restoreHeapMiB<=1024);
  assert(!benchmarkCompression||measureOnly&&['plain','gzip'].includes(benchmarkCompression));
  const server=standalone?createStandaloneServer({root:customRoot||path.join(root,'dist/standalone/site'),basePath:'/FocusTodo-Local/'}):createAppServer({root:customRoot,basePath:'/FocusTodo-Local/'});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
- const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch('chromium');
+ const origin='http://127.0.0.1:'+server.address().port,url=origin+'/FocusTodo-Local/',browser=await launch(engine);
  const zh=standalone,tr=(en,cn)=>t(zh,en,cn);
  const source=await contextFor(browser,origin,{locale:zh?'zh-CN':'en',colorScheme:zh?'dark':'light',viewport:zh?{width:375,height:720}:{width:1280,height:850}});
  const heapArgs=restoreHeapMiB?['--enable-precise-memory-info','--js-flags=--max-old-space-size='+restoreHeapMiB]:[];
  const restoreBrowser=restoreBenchmark?await launch('chromium',heapArgs):browser;
  const target=await contextFor(restoreBrowser,origin,{locale:'en',colorScheme:standalone?'dark':'light',viewport:standalone?{width:375,height:720}:{width:1280,height:850}});
  try{
-    const p=source.page,q=target.page;await ready(p,url);
+    const p=source.page,q=target.page;
+    const startupStarted=performance.now();
+    await ready(p,url);
+    const startupMs=performance.now()-startupStarted;
     const startupPeaks=benchmark?await processPeaks(browser):undefined;
     const images=await seed(p);await profile(p);
     const seededPeaks=benchmark?await processPeaks(browser):undefined;
@@ -169,10 +176,11 @@ async function instrument(h){
     const variants=benchmarkCompression?[benchmarkCompression==='gzip']:[false,true];
     for(const compression of variants){
         await check.setChecked(compression);
-        if(benchmark)await submit.evaluate(button=>{
+        await submit.evaluate(button=>{
             const longTasks=[];
-            const observer=new PerformanceObserver(list=>longTasks.push(...list.getEntries()));
-            observer.observe({type:'longtask'});
+            const observer=PerformanceObserver.supportedEntryTypes?.includes('longtask')
+                ? new PerformanceObserver(list=>longTasks.push(...list.getEntries())) : null;
+            observer?.observe({type:'longtask'});
             const probe={observer,longTasks,started:null};
             button.addEventListener('pointerdown',()=>{probe.started=performance.now()},{once:true});
             window.nearExportProbe=probe;
@@ -180,14 +188,14 @@ async function instrument(h){
         const start=performance.now();
         const [download]=await Promise.all([p.waitForEvent('download',{timeout:60000}),submit.click()]);
         const ms=performance.now()-start;
-        const phaseTiming=benchmark?await p.evaluate(()=>{
+        const phaseTiming=await p.evaluate(()=>{
             const {observer,longTasks,started}=window.nearExportProbe;
             if(started===null)throw Error('Missing pointer input for export measurement');
-            longTasks.push(...observer.takeRecords());observer.disconnect();
+            if(observer){longTasks.push(...observer.takeRecords());observer.disconnect()}
             return {snapshotToWorkerMs:window.nearJobs.at(-1).started-started,
-                mainLongTasks:longTasks.filter(entry=>entry.startTime+entry.duration>started)
-                    .map(entry=>({startMs:entry.startTime-started,durationMs:entry.duration}))};
-        }):undefined;
+                mainLongTasks:observer?longTasks.filter(entry=>entry.startTime+entry.duration>started)
+                    .map(entry=>({startMs:entry.startTime-started,durationMs:entry.duration})):null};
+        });
         const bytes=fs.readFileSync(await download.path());
         const job=await p.evaluate(()=>window.nearJobs.at(-1).metrics);assert(job,'real worker allocation probe');
         const peakWorkingSets=benchmark?await processPeaks(browser):undefined;
@@ -212,36 +220,43 @@ async function instrument(h){
     fs.writeFileSync(path.join(evidence,stage+'-'+label+'-near-metrics.json'),JSON.stringify(metrics,null,2));
     console.log(label,stage,JSON.stringify(metrics));
     if(!measureOnly){
-        const restoreMetrics={};
+        const restoreMetrics={engine,browserVersion:browser.version(),startupMs,restoreFormat,previews:[]};
         if(restoreHeapMiB){
             const limit=await q.evaluate(()=>performance.memory.jsHeapSizeLimit);
             assert(Number.isFinite(limit)&&limit>0&&limit<=(restoreHeapMiB+128)*MiB,'Chromium reported heap limit '+limit);
             restoreMetrics.rendererHeap={oldSpaceLimitMiB:restoreHeapMiB,reportedLimitBytes:limit};
         }
-        await ready(q,url);await profile(q);const untouched=await fingerprint(q,true);
+        const targetStartupStarted=performance.now();
+        await ready(q,url);
+        restoreMetrics.targetStartupMs=performance.now()-targetStartupStarted;
+        await profile(q);const untouched=await fingerprint(q,true);
         if(restoreBenchmark)restoreMetrics.beforePreview=await processPeaks(restoreBrowser);
         const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
-        async function preview(bytes){
+        async function preview(format){
+            const bytes=files[format];
             const started=performance.now();
             const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
             await chooser.setFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
             await inspect.getByRole('region',{name:'Backup summary'}).waitFor({timeout:60000});
-            if(restoreBenchmark)(restoreMetrics.previews??=[]).push({fileBytes:bytes.length,elapsedMs:performance.now()-started,peaks:await processPeaks(restoreBrowser)});
+            restoreMetrics.previews.push({format,fileBytes:bytes.length,elapsedMs:performance.now()-started,
+                ...(restoreBenchmark?{peaks:await processPeaks(restoreBrowser)}:{})});
         }
-        await preview(standalone?files.plain:files.gzip);await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
+        await preview(restoreFormat==='plain'?'gzip':'plain');await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
         assert.deepEqual(await fingerprint(q,true),untouched);
-        await preview(standalone?files.gzip:files.plain);await photo(q,'preview');
+        await preview(restoreFormat);await photo(q,'preview');
         const safety=q.waitForEvent('download',{timeout:60000});
         const started=performance.now();
         await inspect.getByRole('button',{name:'Replace data and restore V3',exact:true}).click();await safety;
         const confirm=q.locator('.legacy-task-delete');await confirm.locator('button.primary').click();
-        await inspect.waitFor({state:'hidden',timeout:60000});await q.reload();await q.getByTestId('app-shell').waitFor({timeout:60000});
-        if(restoreBenchmark){
-            restoreMetrics.restoreAndReloadMs=performance.now()-started;
-            restoreMetrics.afterRestore=await processPeaks(restoreBrowser);
-            fs.writeFileSync(path.join(evidence,stage+'-'+label+'-restore-metrics.json'),JSON.stringify(restoreMetrics,null,2));
-        }
+        await inspect.waitFor({state:'hidden',timeout:60000});
+        const reloadStarted=performance.now();
+        await q.reload();await q.getByTestId('app-shell').waitFor({timeout:60000});
+        restoreMetrics.reloadMs=performance.now()-reloadStarted;
+        restoreMetrics.restoreBeforeReloadMs=reloadStarted-started;
+        restoreMetrics.restoreAndReloadMs=performance.now()-started;
+        if(restoreBenchmark)restoreMetrics.afterRestore=await processPeaks(restoreBrowser);
         const after=await fingerprint(q);assert.deepEqual(after,before);await photo(q,'restored');
+        fs.writeFileSync(path.join(evidence,stage+'-'+label+'-restore-metrics.json'),JSON.stringify(restoreMetrics,null,2));
     }
     assert.deepEqual(source.external,[]);assert.deepEqual(target.external,[]);assert.deepEqual(source.errors,[]);assert.deepEqual(target.errors,[]);
     console.log('PASS '+label+' '+stage+' near-limit legal image/record V3'+(measureOnly?' measurement-only run':', two compression modes, cancelled/failed download and retry, preview cancel, safety restore and refresh'));

@@ -313,6 +313,13 @@ jobs:
         env:
           FOCUS_ACCEPTANCE_DIR: ${{ runner.temp }}/acceptance
         run: ./scripts/windows-ci-network.ps1 -Phase after
+      - name: Forest tree guide in Linux Firefox
+        if: runner.os == 'Linux' && matrix.node == '24'
+        run: node tests/standalone/tree-guide-browser.cjs
+        env:
+          HOME: /root
+          FOCUS_TREE_GUIDE_ENGINE: firefox
+          FOCUS_ACCEPTANCE_DIR: ${{ runner.temp }}/acceptance/tree-guide-firefox
       - name: Upload browser evidence
         if: always() && matrix.node == '24'
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -450,6 +457,23 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'stable' }}
         run: |
+          tag_ref="refs/tags/$RELEASE_TAG"
+          tag_channel=
+          if [[ "$(git cat-file -t "$tag_ref")" == tag ]]; then
+            tag_channel=$(git for-each-ref --format='%(contents:trailers:key=Release-Channel,valueonly)' "$tag_ref")
+          fi
+          case "$tag_channel" in
+            ''|prerelease) ;;
+            *) echo 'Invalid Release-Channel trailer.'; exit 1 ;;
+          esac
+          if [[ "$GITHUB_EVENT_NAME" == push && "$tag_channel" == prerelease ]]; then
+            echo 'Prerelease tag validated. Publication requires explicit prerelease dispatch.'
+            exit 0
+          fi
+          if [[ "$CHANNEL" == prerelease && "$tag_channel" != prerelease ]]; then
+            echo 'Prerelease requires an annotated tag with Release-Channel: prerelease.'
+            exit 1
+          fi
           if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/existing-release.json" 2> "$RUNNER_TEMP/release-error"; then
             if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$CHANNEL" != stable ]] || ! python -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r['prerelease'] and not r['draft']))" "$RUNNER_TEMP/existing-release.json"; then
               echo 'Release already exists; refusing to overwrite it.'; exit 1
@@ -460,6 +484,10 @@ jobs:
             gh release edit "$RELEASE_TAG" --prerelease=false --latest
           else
             if ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then cat "$RUNNER_TEMP/release-error"; exit 1; fi
+            if [[ "$tag_channel" == prerelease && "$CHANNEL" == stable ]]; then
+              echo 'Publish the prerelease before promoting it to Stable.'
+              exit 1
+            fi
             flags=(--latest)
             if [[ "$CHANNEL" == prerelease ]]; then flags=(--prerelease --latest=false); fi
             release_source=$(python scripts/verify-release-workflows.py "$RELEASE_TAG" --check-release-head)
