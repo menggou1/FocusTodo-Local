@@ -252,7 +252,7 @@ function emptyTrashReview(values,readLedger,selection){
         values.sessions.some(row=>taskIds.has(row.taskId)||childIds.has(row.subtaskId)||projectIds.has(row.projectId)))
         return {counts,total,reason:'relations'};
     for(const row of records){
-        if(!focusSettlementMatches(row,ledger))return {counts,total,reason:'unverified-rewards'};
+        if(!focusSettlementMatches(row,ledger)||row.focusTrash.entitlement?.kind==='unknown')return {counts,total,reason:'unverified-rewards'};
         if(values.sessions.some(session=>session.sessionId&&(row.sessionId===session.sessionId||row.id.startsWith(session.sessionId+':'))))
             return {counts,total,reason:'relations'};
     }
@@ -274,6 +274,8 @@ function emptyTrashReview(values,readLedger,selection){
         detach.push({table,row,changes});
     }
     const childFences=values.subtasks.filter(row=>isSubtaskFence(row)&&taskIds.has(row.taskId));
+    if(selection&&childFences.some(child=>[values.records,values.schedules,values.sessions].some(rows=>rows.some(row=>row.subtaskId===child.id))))
+        return {counts,total,reason:'relations'};
     if(total+detach.length+childFences.length+owners.length>2000)return {counts,total,reason:'limit'};
     return {counts,total,reason:null,tasks,children,childFences,lists,schedules,records,detach,owners,focusRewards:focusEntitlementReview(records,ledger,true),...(selection?{ledger:readLedger?.()}: {})};
 }

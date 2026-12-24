@@ -3,6 +3,7 @@ import type {CoreServices} from '../../services/core.mjs';
 import {useWorkspace} from './Context';
 import {Dialog} from './Dialog';
 import {ConfirmDialog} from './ConfirmDialog';
+import {EmptyTrashDialog} from './EmptyTrash';
 import {projectName} from './model';
 
 type Review=Awaited<ReturnType<CoreServices['business']['preparePermanentBatchDeletion']>>;
@@ -14,6 +15,7 @@ export function TrashBatchDeletionDialog({selection,selectionActive,close}:{sele
     const [attempt,setAttempt]=useState(0),[failure,setFailure]=useState('');
     const [checked,setChecked]=useState<{snapshot:Snapshot;review:Review|null}>();
     const [armed,setArmed]=useState<Review|null>(null),[writing,setWriting]=useState(false);
+    const [linkedSelection,setLinkedSelection]=useState<{tasks:string[];lists:string[]}|null>(null);
     useEffect(()=>{
         if(!selectionActive)return;
         let live=true;
@@ -70,9 +72,11 @@ export function TrashBatchDeletionDialog({selection,selectionActive,close}:{sele
             {selectionActive&&current&&!review&&<button type="button" onClick={retry}>{text.taskDeleteReview}</button>}
             <button type="button" disabled={writing} onClick={dismiss}>{text.close}</button>
             {review?.confirm&&<button type="button" className="primary" disabled={writing||busy||blocked} onClick={()=>{setFailure('');setArmed(review)}}>{text.trashPermanent}</button>}
+            {review&&!review.confirm&&!review.overLimit&&review.entries.some(entry=>entry.reason==='relations')&&<button type="button" disabled={writing||busy||blocked} onClick={()=>setLinkedSelection({tasks:[...selection],lists:[]})}>{services.language.locale.startsWith('zh')?'检查关联删除组':'Review linked deletion groups'}</button>}
           </footer>
         </form>
       }</Dialog>
+      {linkedSelection&&<EmptyTrashDialog selection={linkedSelection} close={count=>{setLinkedSelection(null);if(count)close(selection.length)}}/>}
       {confirming&&<ConfirmDialog title={text.trashPermanentTitle} message={<>{selected}<br/>{text.trashInspectMembers}: {armed?.children}<br/>{text.trashPermanentReward}: 0 g<br/>{text.trashPermanentScope}<br/>{text.trashBatchPermanentScope}</>}
         close={()=>setArmed(null)} canClose={!writing&&!busy}>{dismiss=><>
           <button type="button" disabled={writing||busy} onClick={dismiss}>{text.cancel}</button>

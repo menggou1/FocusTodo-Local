@@ -2,6 +2,7 @@ import {useState} from 'react';
 import {isRecycledProject} from '../../domain/project-trash.mjs';
 import type {CoreServices,Entity} from '../../services/core.mjs';
 import {ConfirmDialog} from './ConfirmDialog';
+import {EmptyTrashDialog} from './EmptyTrash';
 import {useWorkspace} from './Context';
 
 type Review=Awaited<ReturnType<CoreServices['business']['prepareProjectTrashRestore']>>;
@@ -11,6 +12,7 @@ export function ProjectTrash({projects}:{projects:readonly Entity[]}){
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const restoreLabel=t('恢复','Restore');
     const [review,setReview]=useState<Review|null>(null),[checking,setChecking]=useState(false),[error,setError]=useState('');
+    const [purge,setPurge]=useState<{tasks:string[];lists:string[]}|null>(null);
     const rows=projects.filter(isRecycledProject);
     if(!rows.length)return null;
     async function prepare(id:string){
@@ -32,7 +34,9 @@ export function ProjectTrash({projects}:{projects:readonly Entity[]}){
         <ul className="workspace-tasks">{rows.map(row=><li className="workspace-task" key={row.id}>
             <span className="workspace-task-body">{String(row.name)}</span>
             <button type="button" disabled={busy||blocked||checking} onClick={()=>void prepare(row.id)}>{restoreLabel}</button>
+            <button type="button" disabled={busy||blocked||checking} onClick={()=>setPurge({tasks:[],lists:[row.id]})}>{t('检查永久删除','Review permanent deletion')}</button>
         </li>)}</ul>
+        {purge&&<EmptyTrashDialog selection={purge} close={()=>setPurge(null)}/>}
         {review&&<ConfirmDialog title={t('恢复清单及关联项','Restore list and related items')} close={()=>setReview(null)} canClose={!busy}
             message={<>{review.name}<br/>{t(`恢复 ${review.tasks} 个任务和 ${review.edges} 项关联。`,`Restore ${review.tasks} tasks and ${review.edges} links.`)}
                 {review.relocated&&<><br/>{t('原文件夹不可用，将恢复到根目录。','The original folder is unavailable. Restore at the root.')}</>}

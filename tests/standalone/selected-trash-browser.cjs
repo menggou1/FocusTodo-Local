@@ -39,19 +39,34 @@ async function accept(browser,origin,count){
         let original=await rows(page);
         for(let offset=0;offset<count;offset+=50){
             const batch=tasks.slice(offset,offset+50);
-            await page.getByRole('button',{name:'Permanently delete selected groups',exact:true}).click();
-            const chooser=page.getByRole('dialog',{name:'Permanently delete selected groups',exact:true});
-            for(const task of batch)await chooser.getByRole('checkbox',{name:task.name,exact:true}).check();
-            if(batch.length===50&&count-offset>50)assert(await chooser.getByRole('checkbox',{name:tasks[offset+50].name,exact:true}).isDisabled());
+            let chooser,reviewButton;
+            if(count===1){
+                await page.getByRole('button',{name:batch[0].name,exact:true}).press('Shift+F10');
+                await page.getByRole('menuitem',{name:'Check permanent deletion',exact:true}).click();
+                chooser=page.getByRole('dialog',{name:'Check permanent deletion',exact:true});
+                reviewButton=chooser.getByRole('button',{name:'Review linked deletion group',exact:true});
+            }else if(count===49){
+                await page.getByRole('button',{name:'Select tasks',exact:true}).click();
+                for(const task of batch)await page.getByRole('checkbox',{name:'Select: '+task.name,exact:true}).check();
+                await page.getByRole('button',{name:'Check permanent deletion of selection',exact:true}).click();
+                chooser=page.getByRole('dialog',{name:'Check permanent deletion of selection',exact:true});
+                reviewButton=chooser.getByRole('button',{name:'Review linked deletion groups',exact:true});
+            }else{
+                await page.getByRole('button',{name:'Permanently delete selected groups',exact:true}).click();
+                chooser=page.getByRole('dialog',{name:'Permanently delete selected groups',exact:true});
+                for(const task of batch)await chooser.getByRole('checkbox',{name:task.name,exact:true}).check();
+                if(batch.length===50&&count-offset>50)assert(await chooser.getByRole('checkbox',{name:tasks[offset+50].name,exact:true}).isDisabled());
+                reviewButton=chooser.getByRole('button',{name:'Review selected groups',exact:true});
+            }
             const confirm=page.getByRole('dialog',{name:'Confirm permanent deletion of selected groups'});
-            await chooser.getByRole('button',{name:'Review selected groups',exact:true}).click();
+            await reviewButton.click();
             await confirm.getByText(/Selected groups and their verified members/).waitFor();
             assert.match(await confirm.innerText(),new RegExp('Keep '+batch.length+' focus or schedule records'));
             if(!offset){
                 await page.screenshot({path:path.join(evidence,'groups-'+count+'.png')});
                 await confirm.getByRole('button',{name:'Cancel'}).click();await confirm.waitFor({state:'detached'});
                 assert.deepEqual(await rows(page),original);
-                await chooser.getByRole('button',{name:'Review selected groups',exact:true}).click();
+                await reviewButton.click();
             }
             if(count===1){
                 await confirm.getByText(/Selected groups and their verified members/).waitFor();
@@ -94,6 +109,22 @@ async function accept(browser,origin,count){
         const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
         const archive=await readV3Download(file),current=await rows(page);
         for(const table of ['Task','Subtask','Schedule','Pomodoro'])assert.deepEqual(archive.indexedDB[table],current[table]);
+        if(count===1||count===101){
+            const buffer=fs.readFileSync(await file.path());
+            const target=await contextFor(browser,origin,{locale:'en'});
+            try{
+                const q=target.page;await q.clock.setFixedTime(clock);await q.goto(origin);await q.getByTestId('app-shell').waitFor();
+                await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+                const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
+                await chooser.setFiles({name:'selected-trash.ftbackup',mimeType:'application/octet-stream',buffer});
+                const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});await inspect.getByRole('region',{name:'Backup summary'}).waitFor();
+                const [safety]=await Promise.all([q.waitForEvent('download'),inspect.getByRole('button',{name:'Replace data and restore V3'}).click()]);
+                await readV3Download(safety);await q.locator('dialog.legacy-task-delete button.primary').click();await inspect.waitFor({state:'hidden'});
+                await q.reload();await q.getByTestId('app-shell').waitFor();
+                const restored=await rows(q);for(const table of ['Task','Subtask','Schedule','Pomodoro'])assert.deepEqual(restored[table],current[table]);
+                assert.deepEqual(restored.LocalMeta.find(row=>row.id==='forest-ledger'),current.LocalMeta.find(row=>row.id==='forest-ledger'));
+            }finally{await target.context.close()}
+        }
         console.log('PASS selected Trash: '+count+' linked groups, cancellation, explicit bounded batches, persisted fences, detached schedules and V3 download');
     }finally{await context.close()}
 }

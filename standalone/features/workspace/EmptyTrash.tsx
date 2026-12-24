@@ -49,7 +49,7 @@ function SelectGroups({close}:{close(count:number):void}){
     </>;
 }
 
-function EmptyTrashDialog({close,selection}:{close(count:number):void;selection?:Selection}){
+export function EmptyTrashDialog({close,selection}:{close(count:number):void;selection?:Selection}){
     const {services,text,run,busy,blocked}=useWorkspace();
     const business=services.business;
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;

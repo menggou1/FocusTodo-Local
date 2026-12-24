@@ -224,14 +224,14 @@ async function desktop(browser,origin,url){
         throw error;
     } finally {await source.context.close();await recipient.context.close()}
 }
-async function linkedTrash(browser,origin,url){
+async function linkedTrash(browser,origin,url,selectedPurge=false){
     const source=await contextFor(browser,origin,{locale:'en',colorScheme:'light'});
     const recipient=await contextFor(browser,origin,{locale:'en',colorScheme:'dark'});
     const {page}=source;
     const now=Date.parse('2026-12-22T08:00:00Z');
     const name='Linked recurring task';
     const find=async (tab,table,id)=>(await read(tab,table)).find(row=>row.id===id);
-    const shot=name=>page.screenshot({path:path.join(evidence,name+'.png')});
+    const shot=name=>page.screenshot({path:path.join(evidence,name+(selectedPurge?'-selected':'')+'.png')});
     try{
         await page.clock.setFixedTime(now);
         await page.goto(url);await ready(page);
@@ -299,14 +299,14 @@ async function linkedTrash(browser,origin,url){
         await listReview.getByText(/Restore 2 tasks/).waitFor();await shot('linked-list-restore');
         await listReview.getByRole('button',{name:'Cancel',exact:true}).click();await listReview.waitFor({state:'detached'});
         assert.equal((await find(page,'Project','original')).state,-1);
-        await section.locator('button').click();
+        await section.getByRole('button',{name:'Restore',exact:true}).click();
         await listReview.locator('button.primary').click();await listReview.waitFor({state:'detached'});
         assert.equal((await find(page,'Task',id)).state,0);
         assert.deepEqual(await find(page,'Pomodoro',focus.id),focus);
         await removeList();
-        const clear=page.getByRole('dialog',{name:'Empty Trash'});
-        const openClear=()=>page.getByRole('button',{name:'Empty Trash',exact:true}).click();
-        const accept=clear.getByRole('button',{name:'Permanently empty Trash',exact:true});
+        const clear=page.getByRole('dialog',{name:selectedPurge?'Confirm permanent deletion of selected groups':'Empty Trash'});
+        const openClear=()=>selectedPurge?section.getByRole('button',{name:'Review permanent deletion',exact:true}).click():page.getByRole('button',{name:'Empty Trash',exact:true}).click();
+        const accept=clear.getByRole('button',{name:selectedPurge?'Permanently delete':'Permanently empty Trash',exact:true});
         await openClear();
         await clear.getByText(/15 g of paused sunlight/).waitFor();
         await clear.getByText(/Keep 1 focus or schedule records/).waitFor();
@@ -345,7 +345,7 @@ async function linkedTrash(browser,origin,url){
         assert.deepEqual(await find(target,'Schedule',slot.id),detachedSlot);
         assert.deepEqual(source.errors,[]);assert.deepEqual(recipient.errors,[]);
         assert.deepEqual(source.external,[]);assert.deepEqual(recipient.external,[]);
-        console.log('PASS linked recurring task, related focus and schedule, project restore, complete-empty review/cancel/confirm, reward forfeiture and V3 round trip');
+        console.log('PASS linked recurring task, related focus and schedule, project restore, '+(selectedPurge?'selected list':'complete-empty')+' review/cancel/confirm, reward forfeiture and V3 round trip');
     }catch(error){
         await shot('linked-trash-failure').catch(()=>{});
         await recipient.page.screenshot({path:path.join(evidence,'linked-trash-recipient-failure.png')}).catch(()=>{});
@@ -1018,7 +1018,7 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
     try{
         const browser=await launch(process.env.FOCUS_TASK_TRASH_ENGINE||'chromium');
         try{
-            if(process.env.FOCUS_TRASH_LINKED_ONLY){await linkedTrash(browser,origin,url);return}
+            if(process.env.FOCUS_TRASH_LINKED_ONLY){await linkedTrash(browser,origin,url);await linkedTrash(browser,origin,url,true);return}
             if(process.env.FOCUS_TRASH_HEADER_ONLY){
                 await headerParity(browser,origin,url,'en','light',1280);
                 await headerParity(browser,origin,url,'zh-CN','dark',375);
