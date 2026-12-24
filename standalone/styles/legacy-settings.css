@@ -108,6 +108,8 @@
 
 .legacy-notification-popover .legacy-notification-entry{color:var(--workspace-text);line-height:20px}.legacy-notification-entry>span{line-height:18px}:root[data-theme=dark] .legacy-notification-popover{--notification-surface:#2d2d37}
 :root[data-theme=dark] .legacy-notification-popover>header{border-color:#ffffff1f}
+.legacy-notification-entry small{color:#686868}.legacy-notification-entry>span{color:#b9272d}
+:root[data-theme=dark] .legacy-notification-entry small{color:#b5b5ba}:root[data-theme=dark] .legacy-notification-entry>span{color:#ff7377}
 .legacy-settings,.legacy-backup-dialog{--legacy-setting-border:#e5e5e5;--legacy-setting-split:#f4f4f4;--legacy-setting-muted:#aeaeae}
 :root[data-theme=dark] .legacy-settings,:root[data-theme=dark] .legacy-backup-dialog{--legacy-setting-border:rgba(255,255,255,.18);--legacy-setting-split:rgba(255,255,255,.08);--legacy-setting-muted:#8f8f91}
 .legacy-settings select,:is(.task-trash-restore,.emergency-list-dialog) .legacy-settings-select>select,.legacy-account-row button,.legacy-settings .legacy-noise-choice,.legacy-backup-dialog .legacy-backup-formats,.legacy-backup-dialog .legacy-backup-analysis td,.legacy-backup-dialog .legacy-backup-analysis th,.legacy-backup-dialog form>footer button{border-color:var(--legacy-setting-border)!important}

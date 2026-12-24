@@ -56,6 +56,8 @@ paired 对照默认为归档和隔离 React 各启动随机端口，均使用临
 
 `node tests/standalone/visual-restore.cjs` 比较固定归档与当前构建中的任务详情、各选择器、设置、森林、日程、报表和计时器。通过详情控件打开各浮层，确认双方可见后采样；按 Escape 关闭后才继续。`--diagnostic` 输出全流程截图和差异清单，默认运行仍按原阈值失败。
 
+`--approved` 另核对 E28 用户批准的 12 项明确属性差异，输出 `reviewed-differences.json`，保留 `metrics.json` 原始严格判定。`node tests/standalone/e28-approved-browser.cjs` 独立核验重复浮层、通知文字对比度及读状态、森林背景失败和恢复。`node tests/standalone/selected-trash-browser.cjs` 从正式隔离入口验证 1／49／50／51／100／101 个关联任务组，使用 `FOCUS_SELECTED_TRASH_ENGINE` 逐引擎运行。
+
 在 Windows 上设置 `FOCUS_NEAR_WINDOWS_PEAK=1`、`FOCUS_NEAR_COMPRESSION=plain` 或 `gzip`，运行 `node tests/standalone/v3-near-limit-browser.cjs --measure-only`。每轮使用新浏览器，分别保存启动后、合成资料写入后、校验前置状态后和下载触发后的真实进程工作集与峰值。逐行摘要用于验证测量前后资料相同，避免在测量前生成整库 JSON 字符串。对照应按相同设备、同引擎及同样本交替执行，并分别报告快照提交时间、下载触发时间、长任务及工作集。
 
 CI 复用回归核对流向、正式引用身份、原始矩阵和浏览器作业、附件有效期、更新失败、内容与摘要不符、循环指针和回退全测。发布时核对 Tag、main 和同步后 dev 的实际 Actions 作业，以及预检与独立门禁记录的原始附件摘要。

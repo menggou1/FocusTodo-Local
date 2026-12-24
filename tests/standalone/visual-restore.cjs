@@ -4,6 +4,16 @@ const {paired,copyFixture,metrics,assert,fs,path,root}=require('./ui-restore-hel
 const {execFileSync}=require('node:child_process');
 const output=path.resolve(process.env.FOCUS_ACCEPTANCE_DIR||'dist/acceptance/ui-restore');
 const cases=[],diagnostic=process.argv.includes('--diagnostic');
+// Product review E28, approved 2026-12-24. Match the complete observed
+// property/value pair in the four original locale/theme combinations.
+function approvedDifference(key,difference){
+ const match=/^(zh-CN|en)-(light|dark)-(picker-repeat|notifications|forest)$/.exec(key);
+ if(!match)return false;
+ const expected=match[3]==='picker-repeat'?{name:'popup',property:'y',old:396,new:377}:
+  match[3]==='notifications'?{name:'popover',property:'color',old:'rgb(51, 51, 51)',new:match[2]==='dark'?'rgb(232, 232, 235)':'rgb(82, 82, 82)'}:
+   {name:'scene',property:'background',old:'rgba(0, 0, 0, 0)',new:'rgb(181, 218, 250)'};
+ return Object.entries(expected).every(([field,value])=>difference[field]===value);
+}
 const commonOld={header:'[class*=HomeHeader-root]',sidebar:'[class*=ProjectRegion-root]',search:'[class*=SearchItem-searchContainer]',summary:'[class*=StatisticsRegion-root]',task:'[class*=TaskItem-table]',details:'[class*=TaskDetailRegion-content]'};
 // The React wrappers own spacing/scrolling; compare the visible surfaces with
 // the corresponding legacy content containers and keep the same thresholds.
@@ -66,5 +76,10 @@ async function capture(pair,key,oldSelectors={},newSelectors={}){
  }finally{await pair.close()}
  }
  execFileSync('python',[path.join(root,'tests/standalone/visual-diff.py'),output],{stdio:'inherit'});
- if(!diagnostic)assert(!cases.some(row=>!row.passed),'Legacy visual geometry/style gate failed; inspect metrics.json');
+ const decisions=cases.flatMap(row=>row.differences.map(difference=>({key:row.key,...difference,approved:approvedDifference(row.key,difference)})));
+ const summary={pairs:cases.length,strictDifferences:decisions.length,approvedDifferences:decisions.filter(row=>row.approved).length,
+  unapprovedDifferences:decisions.filter(row=>!row.approved).length,decisions};
+ fs.writeFileSync(path.join(output,'reviewed-differences.json'),JSON.stringify(summary,null,2));
+ if(process.argv.includes('--approved'))assert.equal(summary.unapprovedDifferences,0,'Unapproved visual regressions; inspect reviewed-differences.json');
+ else if(!diagnostic)assert(!cases.some(row=>!row.passed),'Legacy visual geometry/style gate failed; inspect metrics.json');
 })().catch(error=>{console.error(error.stack);process.exitCode=1});

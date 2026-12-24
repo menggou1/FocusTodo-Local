@@ -276,6 +276,8 @@ jobs:
           node tests/standalone/focus-trash-browser.cjs
           node tests/standalone/subtask-trash-browser.cjs
           FOCUS_TRASH_LINKED_ONLY=1 node tests/standalone/task-trash-browser.cjs
+          FOCUS_SELECTED_TRASH_ENGINE=chromium FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/selected-trash" node tests/standalone/selected-trash-browser.cjs
+          FOCUS_E28_ENGINE=chromium FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/e28-approved" node tests/standalone/e28-approved-browser.cjs
         env:
           FOCUS_TEST_BUNDLED_BROWSER: '1'
           FOCUS_STANDALONE_ENGINES: chromium
@@ -302,6 +304,7 @@ jobs:
             FOCUS_SUBTASK_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/subtask-trash-$engine" node tests/standalone/subtask-trash-browser.cjs
             FOCUS_WALLPAPER_RESCUE_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/wallpaper-rescue-$engine" node tests/standalone/emergency-wallpaper-browser.cjs
             FOCUS_TASK_TRASH_ENGINE="$engine" FOCUS_TRASH_LINKED_ONLY=1 FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/linked-trash-$engine" node tests/standalone/task-trash-browser.cjs
+            FOCUS_SELECTED_TRASH_ENGINE="$engine" FOCUS_ACCEPTANCE_DIR="$FOCUS_ACCEPTANCE_DIR/selected-trash-$engine" node tests/standalone/selected-trash-browser.cjs
           done
         env:
           HOME: /root
