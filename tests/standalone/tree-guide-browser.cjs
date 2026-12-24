@@ -32,6 +32,13 @@ async function unchanged(page,before) {
     assert.deepEqual(changes(before.stores,after.stores),[],'Changed source stores');
 }
 async function measure(tree) {
+    // A lazy image can be visible before Firefox has installed its current
+    // image request. Wait for the actual load before asking it to decode.
+    await tree.evaluate(img=>new Promise((resolve,reject)=>{
+        if(img.complete&&img.naturalWidth){resolve();return}
+        img.addEventListener('load',resolve,{once:true});
+        img.addEventListener('error',reject,{once:true});
+    }));
     await tree.evaluate(img=>img.decode());
     return tree.evaluate(img=>{
         const image=img.getBoundingClientRect();
@@ -133,8 +140,14 @@ const near=(actual,expected)=>assert(Math.abs(actual-expected)<0.01,actual+' != 
             assert.equal(await ui.sceneCard('meadow').getAttribute('aria-pressed'),'true');
             const cards=ui.settings.locator('[data-forest-scene-option]');
             assert.equal(await cards.count(),6);
-            assert(await cards.evaluateAll(items=>items.every(el=>Math.abs(el.offsetWidth-el.offsetHeight)<=1)&&
-                new Set(items.map(el=>el.offsetTop)).size>1));
+            // Firefox's Playwright locator.evaluateAll repeatedly crashes at
+            // this layout read after the reload sequence. Read the same six
+            // DOM elements and exact offsets directly in the page realm.
+            assert(await page.evaluate(()=>{
+                const items=[...document.querySelectorAll('[data-forest-scene-option]')];
+                return items.length===6&&items.every(el=>Math.abs(el.offsetWidth-el.offsetHeight)<=1)&&
+                    new Set(items.map(el=>el.offsetTop)).size>1;
+            }));
             assert(await ui.settings.locator('[data-local-scroll]').evaluate(el=>el.scrollWidth<=el.clientWidth+1&&el.scrollLeft===0));
             await page.screenshot({path:path.join(evidence,'forest-settings-'+mode+'.png')});
             const peer=await context.newPage();
