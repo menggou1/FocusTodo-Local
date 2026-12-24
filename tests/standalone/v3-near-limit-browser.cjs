@@ -112,7 +112,7 @@ TextEncoder.prototype.encode=function(...args){
 };
 self.postMessage=function(message,...args){
     if(message?.type==='phase'){nearPhase=message.phase;nearPhases.push([nearPhase,performance.now()-nearStart])}
-    if(message?.type==='exported')message.nearMetrics={allocations:nearAlloc,phases:nearPhases,workerMs:performance.now()-nearStart};
+    if(message?.type==='exported'||message?.type==='preview')message.nearMetrics={allocations:nearAlloc,phases:nearPhases,workerMs:performance.now()-nearStart};
     return nearPost.call(this,message,...args)
 };
 `;
@@ -122,11 +122,41 @@ async function instrument(h){
     });
     await h.page.evaluate(()=>{
         window.nearJobs=[];window.nearHold=false;window.nearHeld=[];
+        window.nearReads=[];
+        window.nearWrites=[];
+        window.nearTrace=[];
+        const writes=new WeakMap();
+        for(const method of ['add','put','clear']){
+            const original=IDBObjectStore.prototype[method];
+            IDBObjectStore.prototype[method]=function(...args){
+                let group=writes.get(this.transaction);
+                if(!group){
+                    group={started:performance.now(),tables:{}};writes.set(this.transaction,group);
+                    this.transaction.addEventListener('complete',()=>{window.nearWrites.push({...group,finished:performance.now()})},{once:true});
+                }
+                group.tables[this.name]=(group.tables[this.name]||0)+1;
+                return original.apply(this,args);
+            };
+        }
+        for(const method of ['getAll','get']){
+            const original=IDBObjectStore.prototype[method];
+            IDBObjectStore.prototype[method]=function(...args){
+                const started=performance.now(),table=this.name,request=original.apply(this,args);
+                request.addEventListener('success',()=>{window.nearReads.push({table,method,started,finished:performance.now()})},{once:true});
+                return request;
+            };
+        }
         const post=Worker.prototype.postMessage,desc=Object.getOwnPropertyDescriptor(Worker.prototype,'onmessage'),active=new WeakMap();
-        Worker.prototype.postMessage=function(message,...args){if(message?.type==='export'){const job={started:performance.now()};active.set(this,job);window.nearJobs.push(job)}return post.call(this,message,...args)};
+        Worker.prototype.postMessage=function(message,...args){
+            if(message?.type==='restore')window.nearTrace.push({event:'candidate-request',at:performance.now()});
+            if(!['export','inspect'].includes(message?.type))return post.call(this,message,...args);
+            const job={started:performance.now()};active.set(this,job);window.nearJobs.push(job);
+            try{return post.call(this,message,...args)}finally{job.handoffMs=performance.now()-job.started}
+        };
         Object.defineProperty(Worker.prototype,'onmessage',{configurable:true,get:desc.get,set(handler){desc.set.call(this,event=>{
-            const job=active.get(this);if(job&&event.data.type==='exported'){
-                job.metrics=event.data.nearMetrics;if(window.nearHold){window.nearHeld.push(()=>handler.call(this,event));return}
+            if(event.data.type==='candidate')window.nearTrace.push({event:'candidate-received',at:performance.now()});
+            const job=active.get(this);if(job&&['exported','preview'].includes(event.data.type)){
+                job.metrics=event.data.nearMetrics;if(window.nearHold&&event.data.type==='exported'){window.nearHeld.push(()=>handler.call(this,event));return}
             }
             handler.call(this,event)
         })}});
@@ -192,7 +222,10 @@ async function instrument(h){
             const {observer,longTasks,started}=window.nearExportProbe;
             if(started===null)throw Error('Missing pointer input for export measurement');
             if(observer){longTasks.push(...observer.takeRecords());observer.disconnect()}
-            return {snapshotToWorkerMs:window.nearJobs.at(-1).started-started,
+            const job=window.nearJobs.at(-1);
+            return {snapshotToWorkerMs:job.started-started,workerHandoffMs:job.handoffMs,
+                snapshotReads:window.nearReads.filter(read=>read.started>=started&&read.started<=job.started)
+                    .map(({table,method,started:from,finished})=>({table,method,startMs:from-started,elapsedMs:finished-from})),
                 mainLongTasks:observer?longTasks.filter(entry=>entry.startTime+entry.duration>started)
                     .map(entry=>({startMs:entry.startTime-started,durationMs:entry.duration})):null};
         });
@@ -228,6 +261,7 @@ async function instrument(h){
         }
         const targetStartupStarted=performance.now();
         await ready(q,url);
+        await instrument(target);
         restoreMetrics.targetStartupMs=performance.now()-targetStartupStarted;
         await profile(q);const untouched=await fingerprint(q,true);
         if(restoreBenchmark)restoreMetrics.beforePreview=await processPeaks(restoreBrowser);
@@ -238,7 +272,9 @@ async function instrument(h){
             const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
             await chooser.setFiles({name:'near-limit.ftbackup',mimeType:'application/octet-stream',buffer:bytes});
             await inspect.getByRole('region',{name:'Backup summary'}).waitFor({timeout:60000});
+            const worker=await q.evaluate(()=>window.nearJobs.at(-1));
             restoreMetrics.previews.push({format,fileBytes:bytes.length,elapsedMs:performance.now()-started,
+                worker,
                 ...(restoreBenchmark?{peaks:await processPeaks(restoreBrowser)}:{})});
         }
         await preview(restoreFormat==='plain'?'gzip':'plain');await inspect.getByRole('button',{name:'Close',exact:true}).click();await inspect.waitFor({state:'detached'});
@@ -246,9 +282,30 @@ async function instrument(h){
         await preview(restoreFormat);await photo(q,'preview');
         const safety=q.waitForEvent('download',{timeout:60000});
         const started=performance.now();
+        await inspect.evaluate(dialog=>{
+            window.nearTrace.push({event:'restore-click',at:performance.now()});
+            const observer=new MutationObserver(()=>{
+                if(!dialog.isConnected||!dialog.open){
+                    window.nearTrace.push({event:'dialog-closed-in-dom',at:performance.now()});observer.disconnect();
+                }
+            });
+            observer.observe(document.body,{childList:true,subtree:true});observer.observe(dialog,{attributes:true,attributeFilter:['open']});
+        });
         await inspect.getByRole('button',{name:'Replace data and restore V3',exact:true}).click();await safety;
+        restoreMetrics.safetyDownloadMs=performance.now()-started;
         const confirm=q.locator('.legacy-task-delete');await confirm.locator('button.primary').click();
         await inspect.waitFor({state:'hidden',timeout:60000});
+        const restoreTrace=await q.evaluate(()=>({events:[...window.nearTrace,{event:'dialog-hidden',at:performance.now()}],
+            transactions:window.nearWrites.map(row=>({tables:row.tables,started:row.started,finished:row.finished,elapsedMs:row.finished-row.started})),
+            reads:window.nearReads.filter(row=>row.started>=window.nearTrace.find(event=>event.event==='restore-click').at&&row.method==='getAll')}));
+        restoreMetrics.transactions=restoreTrace.transactions;
+        restoreMetrics.trace=restoreTrace.events;
+        restoreMetrics.reads=restoreTrace.reads;
+        const timeOf=event=>restoreTrace.events.find(row=>row.event===event)?.at;
+        const domClosed=timeOf('dialog-closed-in-dom');
+        assert(Number.isFinite(domClosed),'Missing actual restore dialog close event');
+        restoreMetrics.restoreDomMs=domClosed-timeOf('restore-click');
+        restoreMetrics.automationWaitMs=timeOf('dialog-hidden')-domClosed;
         const reloadStarted=performance.now();
         await q.reload();await q.getByTestId('app-shell').waitFor({timeout:60000});
         restoreMetrics.reloadMs=performance.now()-reloadStarted;
