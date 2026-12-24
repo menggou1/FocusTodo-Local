@@ -20,7 +20,7 @@
 
 ## 历史开发与验收记录
 
-- 2026-12-24 · 发布阻断修复批次从 `f9c1991` 实施受保护的关联回收组独立／受限批量永久删除，保留 50 组及 2,000 条写入预算，维护清单剩余成员和暂停阳光账本。在原严格阈值下复跑 E28 108 对，12 项明确批准差异，未批准差异 0。Windows Firefox 图鉴保留原 12 级和布局断言，替换重复崩溃的定位器量测调用并同步图片实际加载等待。性能交替复测及 DOM 时序诊断见[最终阻断修复证据](acceptance/3.0.0-final-blockers.md)。 Verified linked Trash selections reuse the complete-empty atomic settlement. The E28 review is scoped to the exact approved property values, and the Firefox guide retains its original artwork and checks.
+- 2026-12-24 · 发布阻断修复批次从 `f9c1991` 实施受保护的关联回收组独立／受限批量永久删除，保留 50 组及 2,000 条写入预算，维护清单剩余成员和暂停阳光账本。在原严格阈值下复跑 E28 108 对，12 项明确批准差异，未批准差异 0。Windows Firefox 图鉴保留原 12 级和布局断言，替换重复崩溃的定位器量测调用并同步图片实际加载等待。性能交替复测及 DOM 时序诊断见[最终阻断修复证据](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-final-blockers.md)。 Verified linked Trash selections reuse the complete-empty atomic settlement. The E28 review is scoped to the exact approved property values, and the Firefox guide retains its original artwork and checks.
 - 2026-12-24 · 发布门禁预检补上附注 Tag 的 Prerelease 标记，避免自动 Stable 抢先发布。原有 Stable 推送路径继续适用；预发布显式调度，晋升复验原附件。新增 Linux Firefox 树木图鉴检查，V3 近上限脚本记录三引擎的冷启动、快照交接、预览、恢复和刷新阶段。门禁分级及外部证据条件见 [BACKLOG](BACKLOG.md)。
 - 2026-12-24 · 经授权使用一份真实 V2，在校验过 SHA-256 的 2.2.1 附件中先恢复 schema 3，再用同一临时 origin 走 3.0.0 正式启动升级至 schema 4。942 个任务、101 个子任务、14 项日程、1,389 条专注和 1 份计时快照逐行一致，原 26 个清单行保留并新增系统回收站。独立 origin 的 V3 恢复逐行相同、账本原串和头像解码字节一致。有损 V2 在另一独立 2.2.1 实例实际恢复，逐行匹配投影，明确省略计时快照和新阳光账本。原文件前后摘要相同。托管记录仅含汇总。原始长期 origin 升级门禁仍按 [BACKLOG](BACKLOG.md) 跟踪。
 - 2026-12-24 · Windows 正式入口的 1 MiB 和 10 MiB V3 只读检查各三轮，50 MiB 仍拒绝。宽浅和窄深同时通过取消、换档、过期返回、校验拒绝和不写库断言。E28 以原阈值重跑 108 对，仍记录 12 项严格差异，用户保留审核。
