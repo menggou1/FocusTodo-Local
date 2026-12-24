@@ -51,7 +51,7 @@ async function check(browser,origin,locale,dark){
         await page.locator('[data-view=notifications]').click();await panel.waitFor();assert.equal(await unread.count(),0);
         await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
 
-        await seedForestFixture(page,'',JSON.stringify({fields:{Sunlight:'1000',LaunchReward:'[]',DailyTaskReward:'[]',PomodoroReward:'[]',TaskReward:'[]'},day:'',awarded:0,version:2,baseline:now-86400000,lifetime:1000,badges:0,focus:{},pending:[],calendar:{},log:[],achievements:{}}));
+        await seedForestFixture(page,'',JSON.stringify({fields:{Sunlight:'1000',LaunchReward:'[]',DailyTaskReward:'[]',PomodoroReward:'[]',TaskReward:'[]'},day:'',awarded:0,version:2,baseline:now-86400000,lifetime:1000,badges:0,focus:{},pending:[{itemType:2,id:'',date:now-25*3600000,powerValue:30}],calendar:{},log:[],achievements:{}}));
         let failed=0;
         const matcher=url=>url.origin===origin&&/\/assets\/forest-scene-/.test(url.pathname);
         await page.route(matcher,route=>{failed++;return route.abort()});
@@ -60,6 +60,13 @@ async function check(browser,origin,locale,dark){
         await page.waitForFunction(()=>document.querySelector('.domain-forest-scene img.domain-tree')?.naturalWidth>0);
         assert.equal(await scene.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(181, 218, 250)');
         assert(failed>0);assert(await scene.locator('.domain-tree').isVisible());
+        const sunlight=scene.locator('.legacy-forest-sun[data-mature=true]');await sunlight.waitFor();
+        const beforeCollect=await page.evaluate(()=>Number(JSON.parse(localStorage.getItem('FocusTodo.forestState')).fields.Sunlight));
+        await sunlight.click();
+        await page.waitForFunction(before=>{
+            const ledger=JSON.parse(localStorage.getItem('FocusTodo.forestState'));
+            return Number(ledger.fields.Sunlight)===before+30&&!ledger.pending.some(row=>row.itemType===2&&row.powerValue===30);
+        },beforeCollect);
         const ui=forestUI(page,zh);await ui.open();assert.equal(await ui.settings.locator('[data-guide-level]').count(),12);await ui.close();
         await page.screenshot({path:path.join(evidence,name+'-forest-fallback.png')});
         await page.unroute(matcher);
