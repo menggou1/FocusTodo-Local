@@ -145,7 +145,11 @@ export function V3BackupDialog({mode,initialFile,close,onRestored}:{mode:'export
             const failure=error as {code?:string;rolledBack?:boolean;restorePhase?:string;recoveryRequired?:boolean};
             if(failure.rolledBack)setError('rolled-back');
             else if(failure.recoveryRequired)setError(failure.restorePhase==='refresh'?'restore-refresh':failure.restorePhase==='rollback'?'restore-rollback':'restore-recovery');
-            else if(failure.code!=='cancelled'&&failure.restorePhase==='safety-backup')setError('safety-backup');
+            else if(failure.code!=='cancelled'&&failure.restorePhase==='safety-backup'){
+              if(failure.code==='v3-size')setError('safety-backup-size');
+              else if(failure.code==='v3-chunks')setError('safety-backup-chunks');
+              else setError('safety-backup');
+            }
             else if(failure.code!=='cancelled')setError(failure.code||'failed');
           }
           throw error;
@@ -168,6 +172,8 @@ export function V3BackupDialog({mode,initialFile,close,onRestored}:{mode:'export
     'v3-active-timer':t('请先结束当前计时会话，再恢复备份。','End the current timer session before restoring this backup.'),
     'rolled-back':t('恢复写入失败，原数据已恢复。','Restore failed during writing. The previous data was restored.'),
     'safety-backup':text.backupSafetyFailed,
+    'safety-backup-size':t('当前数据的完整安全备份超过 32 MiB 限制，未覆盖任何数据。','The current data exceeds the 32 MiB full safety backup limit. No data was replaced.'),
+    'safety-backup-chunks':t('当前数据的完整安全备份超过区块数量限制，未覆盖任何数据。','The current data exceeds the full safety backup block limit. No data was replaced.'),
     'restore-recovery':text.backupRecoveryRequired,
     'restore-rollback':text.backupRollbackRequired,
     'restore-refresh':text.backupRefreshFailed,

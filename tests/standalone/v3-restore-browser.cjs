@@ -226,11 +226,15 @@ async function failNextSafety(page,kind) {
         await recipient.screenshot({path:path.join(evidence,'v3-restore-dark-375.png')});
         let failedDownloads=0;
         const countFailed=()=>failedDownloads++;
+        const safetyError=dialog.locator('form').getByRole('alert');
         recipient.on('download',countFailed);
         for(const kind of ['checksum','click']){
             await failNextSafety(recipient,kind);
             await restore.click();
-            await dialog.getByRole('alert').getByText('The operation could not be completed. Try again.').waitFor();
+            await safetyError.getByText(
+                'The safety backup failed. Your existing data was retained. Check the backup and retry.',
+                {exact:true},
+            ).waitFor();
             await recipient.waitForFunction(()=>!document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
             assert.equal(failedDownloads,0);
             assert.equal(await confirm.count(),0);
@@ -238,7 +242,10 @@ async function failNextSafety(page,kind) {
         }
         await oversizedTask(recipient,'add');
         await restore.click();
-        await dialog.getByRole('alert').getByText(/32 MiB/).waitFor();
+        await safetyError.getByText(
+            'The current data exceeds the 32 MiB full safety backup limit. No data was replaced.',
+            {exact:true},
+        ).waitFor();
         await recipient.waitForFunction(()=>!document.querySelector('.v3-backup-dialog footer button.primary')?.disabled);
         assert.equal(failedDownloads,0);
         assert.equal(await confirm.count(),0);
