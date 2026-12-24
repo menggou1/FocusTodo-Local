@@ -48,7 +48,7 @@ async function check(browser,origin,locale,dark){
         await page.screenshot({path:path.join(evidence,name+'-notifications.png')});
         await unread.click();await page.getByTestId('release-entry').waitFor();
         await page.getByTestId('release-entry').locator('footer button').click();await page.getByTestId('release-entry').waitFor({state:'detached'});
-        await page.locator('[data-view=notifications]').click();await panel.waitFor();assert.equal(await unread.count(),0);
+        await page.locator('[data-view=notifications]').click();await panel.waitFor();await unread.waitFor({state:'detached'});assert.equal(await unread.count(),0);
         await page.keyboard.press('Escape');await panel.waitFor({state:'hidden'});
 
         await seedForestFixture(page,'',JSON.stringify({fields:{Sunlight:'1000',LaunchReward:'[]',DailyTaskReward:'[]',PomodoroReward:'[]',TaskReward:'[]'},day:'',awarded:0,version:2,baseline:now-86400000,lifetime:1000,badges:0,focus:{},pending:[{itemType:2,id:'',date:now-25*3600000,powerValue:30}],calendar:{},log:[],achievements:{}}));
