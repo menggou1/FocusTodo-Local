@@ -17,7 +17,7 @@ Date: 2026-12-22. Author: Lexible.
 
 ## Technical and verification account
 
-Windows Chromium, Firefox and WebKit exercised the ledger migration, linked task and list recovery, emptying Trash and V3 round trips with synthetic libraries. Chromium also restored 1,600 focus records from separate date ranges. V07 still requires both migration paths on the real long-lived library before the candidate can be frozen.
+Windows Chromium, Firefox and WebKit exercised the ledger migration, linked task and list recovery, emptying Trash and V3 round trips with synthetic libraries. Chromium also restored 1,600 focus records from separate date ranges. The required V07 gate passed on isolated copies of the long-lived library in Windows Edge, covering both released-version upgrade paths, failure recovery and independent rollback.
 
 Acceptance on a machine with a fixed 4 GiB of RAM is deferred to 3.1.0. Real Safari acceptance is deferred until a suitable device is available. Both remain unverified and neither blocks the 3.0.0 candidate freeze. Memory headroom and recovery near the backup limit on constrained machines, along with real Safari compatibility and system integration, remain unverified. Existing Playwright WebKit evidence covers automated scenarios only. Performance thresholds, the 32 MiB backup limit, integrity checks, transactional rollback, out-of-memory protections and the existing emergency rescue scope still apply. See the [backlog](../../BACKLOG.md) for open items.
 
