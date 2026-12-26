@@ -158,7 +158,7 @@ jobs:
     container:
       image: ${{ matrix.playwright_image }}
       options: --ipc=host
-    timeout-minutes: ${{ matrix.playwright_image && 40 || 25 }}
+    timeout-minutes: ${{ matrix.timeout_minutes || 25 }}
     strategy:
       fail-fast: false
       matrix:
@@ -167,7 +167,11 @@ jobs:
         include:
           - os: ubuntu-latest
             node: '24'
+            timeout_minutes: 50
             playwright_image: mcr.microsoft.com/playwright:v1.65.0-resolute@sha256:916c9fb63a8340822589dd5c821dae82e8012106bb8515a72f278d97f277446a
+          - os: macos-latest
+            node: '24'
+            timeout_minutes: 35
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
