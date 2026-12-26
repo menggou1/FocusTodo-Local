@@ -17,10 +17,13 @@ Date: 2026-12-22. Author: Lexible.
 
 ## Technical and verification account
 
-Windows Chromium, Firefox and WebKit exercised the ledger migration, linked task and list recovery, emptying Trash and V3 round trips with synthetic libraries. Chromium also restored 1,600 focus records from separate date ranges. Release gates remain open for an authorized long-lived library in isolation, machine-wide memory constraints and device-specific checks. See the [backlog](../../BACKLOG.md).
+Windows Chromium, Firefox and WebKit exercised the ledger migration, linked task and list recovery, emptying Trash and V3 round trips with synthetic libraries. Chromium also restored 1,600 focus records from separate date ranges. V07 still requires both migration paths on the real long-lived library before the candidate can be frozen.
+
+Acceptance on a machine with a fixed 4 GiB of RAM is deferred to 3.1.0. Real Safari acceptance is deferred until a suitable device is available. Both remain unverified and neither blocks the 3.0.0 candidate freeze. Memory headroom and recovery near the backup limit on constrained machines, along with real Safari compatibility and system integration, remain unverified. Existing Playwright WebKit evidence covers automated scenarios only. Performance thresholds, the 32 MiB backup limit, integrity checks, transactional rollback, out-of-memory protections and the existing emergency rescue scope still apply. See the [backlog](../../BACKLOG.md) for open items.
 
 ## Evidence
 
-- [Public evidence 1](https://github.com/menggou1/FocusTodo-Local/actions/runs/50736761946)
+- [Development baseline CI for 9765d65](https://github.com/menggou1/FocusTodo-Local/actions/runs/50736761946)
+- [Candidate freeze audit](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-freeze-audit.md)
 
 [Original Chinese report](../../releases/UPDATE-3.0.0.md). This English account summarizes the historical implementation and evidence; current instructions are in Maintenance, and unfinished work is maintained only in Backlog.

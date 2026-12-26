@@ -13,4 +13,6 @@
 - 完善 V3 逐记录解码、逻辑大小核验及恢复路径。应急救援支持声音设置、自定义壁纸及原图和缩略图、符合条件的首个重复任务与独立日期分卷。
 - 保留现有 12 级原始树木和静态图鉴。森林装饰安排到 3.1.0，详见 [3.0.0 计划](../plan/3.0.0.md#森林装饰与各等级树木外观)。
 
-Windows Chromium、Firefox、WebKit 通过合成资料的账本切换、关联任务和清单恢复、清空与 V3 往返。Windows Chromium 另通过 1,600 条分卷历史的独立恢复。发布门禁仍开放，真实长期隔离数据库、机器总内存约束及实机条件见 [BACKLOG](../BACKLOG.md)。开发基线证据见 [9765d65 的 CI](https://github.com/menggou1/FocusTodo-Local/actions/runs/50736761946)。
+Windows Chromium、Firefox、WebKit 通过合成资料的账本切换、关联任务和清单恢复、清空与 V3 往返。Windows Chromium 另通过 1,600 条分卷历史的独立恢复。V07 真实长期库双路径验收仍是强制冻结门禁。开发基线与候选工程证据分别见 [9765d65 的 CI](https://github.com/menggou1/FocusTodo-Local/actions/runs/50736761946) 和 [冻结审核](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-freeze-audit.md)。
+
+固定 4 GiB 整机专项延期至 3.1.0。真实 Safari 专项延期至有对应设备时。两项均未验收，均不阻断 3.0.0 冻结。受限整机上接近备份上限时的实际内存余量及恢复表现、真实 Safari 的兼容性和系统集成仍未证实。现有 Playwright WebKit 证据只覆盖自动化范围。性能阈值、32 MiB 备份限制、完整性校验、事务回滚、内存不足保护及既有应急救援范围继续适用。未完成事项统一见 [BACKLOG](../BACKLOG.md)。
