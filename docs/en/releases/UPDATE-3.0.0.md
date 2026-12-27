@@ -24,6 +24,8 @@ The original frozen candidate was `81051698bc48b0e79a1654e56f2feba794b7a6b8`. Th
 
 In the combined local suite, the keyboard case for permanent deletion inspection timed out after Enter raced the menu’s initial focus. The isolated rerun passed, and the test now waits for the menu to open before pressing Enter. The inspection content, read-only protection and focus assertions are retained.
 
+The three Node 24 jobs for the first release candidate, `01f6dd7`, failed because an older drag test expected the preview to dim to 42%. The updated regression checks full opacity throughout the drag and verifies the fade-out geometry and timing toward the drop target. Focused checks passed in Chromium, Firefox and WebKit. The final candidate runs the full matrix again. [First run and failure evidence](https://github.com/menggou1/FocusTodo-Local/actions/runs/52091178226)
+
 Acceptance on a machine with a fixed 4 GiB of RAM is deferred to 3.1.0. Real Safari acceptance is deferred until a suitable device is available. Both remain unverified and neither blocks the 3.0.0 candidate freeze. Memory headroom and recovery near the backup limit on constrained machines, along with real Safari compatibility and system integration, remain unverified. Existing Playwright WebKit evidence covers automated scenarios only. Performance thresholds, the 32 MiB backup limit, integrity checks, transactional rollback, out-of-memory protections and the existing emergency rescue scope still apply. See the [backlog](../../BACKLOG.md) for open items.
 
 ## Evidence
