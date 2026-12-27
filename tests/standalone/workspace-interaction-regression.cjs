@@ -222,13 +222,13 @@ async function dragAndMotion({ page }, { rows, task }) {
     assert.equal(await list(page, 'id-deadline-today').getAttribute('data-task-drop'), 'over');
     assert.equal(await nav(page, 'id-deadline-today').evaluate(button => getComputedStyle(button).outlineStyle), 'solid');
     const opacity = () => page.locator('.workspace-drag-preview').evaluate(ghost => Number(getComputedStyle(ghost).opacity));
-    assert.equal(await opacity(), .42);
+    assert.equal(await opacity(), 1);
     await hoverDrop(page, list(page, 'exam'));
     await list(page, 'id-deadline-today').and(page.locator('[data-task-drop=available]')).waitFor();
     assert.equal(await opacity(), 1);
     await hoverDrop(page, list(page, 'id-deadline-week'));
     await list(page, 'id-deadline-week').and(page.locator('[data-task-drop=over]')).waitFor();
-    assert.equal(await opacity(), .42);
+    assert.equal(await opacity(), 1);
     await page.keyboard.press('Escape');
     await page.mouse.up();
     await settled(page);
@@ -268,14 +268,23 @@ async function dragAndMotion({ page }, { rows, task }) {
     await page.locator('.workspace-error button').click();
 
     await startDrag(page, second);
-    await hoverDrop(page, list(page, 'english'));
+    const destination = list(page, 'english');
+    const destinationBounds = await destination.boundingBox();
+    await page.mouse.move(destinationBounds.x + destinationBounds.width * .75,
+        destinationBounds.y + destinationBounds.height * .75, { steps: 7 });
+    await destination.and(page.locator('[data-task-drop=over]')).waitFor();
+    const previewBounds = await page.locator('.workspace-drag-preview').boundingBox();
     await page.mouse.up();
     await second.waitFor({ state: 'detached' });
     await settled(page);
     const [exit] = await page.evaluate(() => window.workspaceAnimations.filter(entry => entry.id === 'exit'));
     assert.deepEqual(exit.timing, { duration: 180, easing: 'ease-out' });
-    assert.deepEqual(exit.keyframes.map(frame => frame.opacity), [.42, 0]);
-    assert.match(exit.keyframes[1].transform, /translate\(-[\d.]+px,[-\d.]+px\)$/);
+    assert.deepEqual(exit.keyframes.map(frame => frame.opacity), [1, 0]);
+    const translation = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)$/.exec(exit.keyframes[1].transform);
+    assert(translation, 'The exit translates the visible preview toward the sidebar target');
+    const dx = destinationBounds.x + (destinationBounds.width - previewBounds.width) / 2 - previewBounds.x;
+    const dy = destinationBounds.y + (destinationBounds.height - previewBounds.height) / 2 - previewBounds.y;
+    assert(dx < 0 && Math.abs(Number(translation[1]) - dx) < 1 && Math.abs(Number(translation[2]) - dy) < 1);
     assert.deepEqual((await saved()).find(row => row.id === 'Math second'), {
         ...beforeFailure.find(row => row.id === 'Math second'), projectId: 'english',
     });
@@ -288,7 +297,7 @@ async function dragAndMotion({ page }, { rows, task }) {
         await startDrag(page, second);
         await hoverDrop(page, list(page, target));
         await list(page, target).and(page.locator('[data-task-drop=over]')).waitFor();
-        assert.equal(await opacity(), .42);
+        assert.equal(await opacity(), 1);
         await page.mouse.up();
         await settled(page);
         assert.deepEqual((await saved()).find(row => row.id === originalSecond.id), {
