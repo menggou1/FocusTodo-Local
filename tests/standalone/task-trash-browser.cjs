@@ -840,8 +840,12 @@ async function deletionInspection(browser,origin,url,locale,colorScheme,width){
     const name=t('Grouped inspection task','删除组预检任务');
     const trash=t('Trash','回收站');
     const dialog=page.getByRole('dialog',{name:label});
-    const open=async()=>{
+    const openTaskMenu=async()=>{
         await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+        await page.locator('.legacy-context-menu.is-open').waitFor();
+    };
+    const open=async()=>{
+        await openTaskMenu();
         await menu(page,label).press('Enter');
     };
     const count=async(title,value)=>{
@@ -885,7 +889,7 @@ async function deletionInspection(browser,origin,url,locale,colorScheme,width){
         await page.keyboard.press('Escape');
         await page.getByRole('menu').waitFor({state:'detached'});
         if(!zh){
-            await task(page,name).getByRole('button',{name,exact:true}).press('Shift+F10');
+            await openTaskMenu();
             await page.evaluate(()=>{
                 const getAll=IDBObjectStore.prototype.getAll;
                 IDBObjectStore.prototype.getAll=function(...args){
