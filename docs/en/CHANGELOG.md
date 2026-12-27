@@ -4,13 +4,14 @@
 
 Current application: **3.0.0**, author Lexible.
 
-## 3.0.0 · 2026-12-22
+## 3.0.0 · 2026-12-27
 
 - Add task trash and verified individual and batch permanent deletion.
 - Extend chunked V3 backups, restore inspection and emergency data rescue after read-only startup.
 - Add image integrity checks, isolated resource preparation and storage capacity checks.
 - Improve settings presets, raw focus-record export and history loading performance.
 - Add storage version protection and concurrent startup verification, and repair task and report interactions.
+- Refine Trash sorting and emptying, workspace drag and drop, the report export menu, account data management and forest sunlight display.
 
 [English report](releases/UPDATE-3.0.0.md).
 
