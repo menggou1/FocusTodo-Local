@@ -76,11 +76,11 @@ async function main(){
         assert.equal(settled.fields.Sunlight,JSON.parse(ledger).fields.Sunlight);
         assert.equal(settled.lifetime,JSON.parse(ledger).lifetime);
         await page.reload();await page.getByTestId('app-shell').waitFor();
-        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
         await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
         const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
         assert.deepEqual((await readV3Download(file)).indexedDB.Pomodoro,expected);
-        const target=await open(browser,origin);await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        const target=await open(browser,origin);await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         const [picker]=await Promise.all([target.waitForEvent('filechooser'),target.getByRole('button',{name:'Import data',exact:true}).click()]);
         await picker.setFiles({name:'focus-trash.ftbackup',mimeType:'application/octet-stream',buffer:fs.readFileSync(await file.path())});
         const restore=target.getByRole('dialog',{name:'Inspect V3 backup'});await restore.getByRole('region',{name:'Backup summary'}).waitFor();

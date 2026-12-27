@@ -13,7 +13,7 @@ export function ProjectTrash({projects}:{projects:readonly Entity[]}){
     const restoreLabel=t('恢复','Restore');
     const [review,setReview]=useState<Review|null>(null),[checking,setChecking]=useState(false),[error,setError]=useState('');
     const [purge,setPurge]=useState<{tasks:string[];lists:string[]}|null>(null);
-    const rows=projects.filter(isRecycledProject);
+    const rows=projects.filter(isRecycledProject).sort((a,b)=>Number(b.projectTrash.deletedAt)-Number(a.projectTrash.deletedAt)||a.id.localeCompare(b.id));
     if(!rows.length)return null;
     async function prepare(id:string){
         setChecking(true);setError('');

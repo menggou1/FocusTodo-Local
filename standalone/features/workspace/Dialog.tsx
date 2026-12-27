@@ -44,11 +44,11 @@ export function Dialog({ title, close, children, className='',inline=false, moti
 }
 
 /** Legacy secondary pages return to the same workspace selection. */
-export function PageOverlay({title,close:onClose,children,full=false}:{title:string;close():void;children:ReactNode;full?:boolean}){
+export function PageOverlay({title,close:onClose,children,actions,full=false}:{title:string;close():void;children:ReactNode;actions?:ReactNode;full?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),heading=useId(),{text}=useWorkspace(),report=full&&title===text.reports;
  const {close,motion}=useWindowClose(onClose,report);
  useEffect(()=>{const previous=document.activeElement as HTMLElement|null;if(report){const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented&&!document.querySelector('dialog[open]')){event.preventDefault();close()}};document.addEventListener('keydown',escape);return()=>{document.removeEventListener('keydown',escape);if(previous?.isConnected)previous.focus()}}const dialog=ref.current!;dialog.showModal();return()=>{dialog.close();if(previous?.isConnected)previous.focus()}},[report]);
- const header=<header><h1 id={heading}>{title}</h1><button data-testid="close-page" aria-label={text.close} onClick={close}>×</button></header>;
+ const header=<header><h1 id={heading}>{title}</h1>{actions}<button data-testid="close-page" aria-label={text.close} onClick={close}>×</button></header>;
  if(report)return <section className={'domain-overlay full legacy-report-overlay '+motion} role="dialog" aria-modal="true" aria-labelledby={heading}>{header}<div className="domain-overlay-body">{children}</div></section>;
  return <dialog ref={ref} className={'domain-overlay '+motion+(full?' full':'')} aria-labelledby={heading} onCancel={event=>{if(event.target!==event.currentTarget)return;event.preventDefault();close()}}>{header}<div className="domain-overlay-body">{children}</div></dialog>;
 }

@@ -201,7 +201,8 @@ async function boundaries(browser,url,zh) {
 
         if(!zh){
             for(const title of ['Focus keepsake card','Export focus statistics CSV']){
-                await report.getByRole('button',{name:title,exact:true}).click();
+                await page.getByRole('button',{name:'Export',exact:true}).click();
+                await page.locator('.focus-report-menu').getByRole('button',{name:title,exact:true}).click();
                 const output=page.getByRole('dialog',{name:title,exact:true});
                 await output.getByRole('combobox',{name:'Period',exact:true}).selectOption('custom');
                 await output.getByLabel('Start date',{exact:true}).fill('2026-11-01');

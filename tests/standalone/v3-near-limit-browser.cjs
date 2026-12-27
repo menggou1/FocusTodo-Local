@@ -17,7 +17,7 @@ const customRoot=process.env.FOCUS_NEAR_APP_ROOT;
 const restoreHeapMiB=Number(process.env.FOCUS_NEAR_RESTORE_HEAP_MIB||0);
 const engine=process.env.FOCUS_NEAR_ENGINE||'chromium';
 const restoreFormat=process.env.FOCUS_NEAR_RESTORE_FORMAT||(standalone?'gzip':'plain');
-const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
+const profile=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
 const ready=async(p,url)=>{await p.clock.setFixedTime(clock);await p.goto(url);await p.getByTestId('app-shell').waitFor();await p.waitForFunction(k=>!!localStorage.getItem(k),prefix+'FocusTodo.forestState')};
 function t(zh,en,cn){return zh?cn:en}
 async function processPeaks(browser){

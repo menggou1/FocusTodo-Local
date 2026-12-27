@@ -266,7 +266,7 @@ async function exercise(browser,origin,url,{locale,colorScheme,width,complete}) 
             await doApply();
             await page.locator('[data-settings-tab=appearance]').click();
             assert.equal(await page.getByRole('button',{name:'Leaf',exact:true}).getAttribute('aria-pressed'),'true');
-            await page.locator('[data-settings-tab=data]').click();
+            await page.locator('[data-settings-tab=account]').click();
             await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
             const exporter=page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
             const [download]=await Promise.all([page.waitForEvent('download'),exporter.getByRole('button',{name:'Download backup',exact:true}).click()]);

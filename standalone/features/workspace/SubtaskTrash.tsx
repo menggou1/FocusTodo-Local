@@ -8,7 +8,7 @@ export function SubtaskTrash({snapshot}:{snapshot:BusinessSnapshot}){
     const {services,run,busy,blocked}=useWorkspace();
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const [selected,setSelected]=useState<Set<string>>(new Set());
-    const rows=useMemo(()=>snapshot.subtasks.filter(isRecycledSubtask),[snapshot.subtasks]);
+    const rows=useMemo(()=>snapshot.subtasks.filter(isRecycledSubtask).sort((a,b)=>Number(b.subtaskTrash.deletedAt)-Number(a.subtaskTrash.deletedAt)||a.id.localeCompare(b.id)),[snapshot.subtasks]);
     const availability=useMemo(()=>rows.length?subtaskTrashAvailability(snapshot):null,[rows,snapshot]);
     if(!availability)return null;
     const selection=rows.filter(row=>selected.has(row.id)),stale=selection.length!==selected.size;

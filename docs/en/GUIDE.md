@@ -58,15 +58,15 @@ Enable Focus Forest in Settings → General and open it from the top bar. Focus 
 
 Open “Tree guide” in Focus Forest for all twelve original tree appearances and sunlight thresholds. Select the level readout in the forest to open the current tree. In the detail screen you can enlarge the tree, step between levels or return to the guide. A recorded medal purchase matching the current threshold can establish that you previously reached the maximum. Other past levels are marked unknown. Previewing a tree leaves your forest and sunlight intact.
 
-### Download a focus card or statistics CSV
+### Export reports
 
-Open Reports, then choose “Focus keepsake card” or “Export focus statistics CSV.” Select a year, month or inclusive custom date range and optionally a list. The landscape and portrait previews let you show your nickname, avatar, list name and dates separately. The available forest ledger cannot reproduce past artwork. “Download PNG” saves the preview.
+Open “Export” at the top right of Reports and choose “Focus keepsake card,” “Export focus statistics CSV,” or “Export focus records JSON.” Select a year, month or inclusive custom date range and optionally a list. The landscape and portrait previews let you show your nickname, avatar, list name and dates separately. The available forest ledger cannot reproduce past artwork. “Download PNG” saves the preview.
 
-CSV uses local calendar dates and elapsed seconds, with the time zone and UTC day boundaries included. It splits focus time at local midnight, follows each task’s current list and counts task completions with a retained completion date. A range without records exports headers only. Both files are generated locally and cannot restore app data.
+CSV uses local calendar dates and elapsed seconds, with the time zone and UTC day boundaries included. It splits focus time at local midnight, follows each task’s current list and counts task completions with a retained completion date. A range without records exports headers only. The JSON export contains focus records in the selected range. All three formats generate local files and cannot restore app data.
 
 ## Settings and backups
 
-General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account holds the local name and avatar. Data management contains backup and restore, read-only checks, storage health, emergency rescue and deletion. About links to the repository and this guide.
+General controls language, forest and notifications; Pomodoro and sound controls adjust focus and alerts. Appearance and list management control themes, wallpaper and system lists. Account contains the local name and avatar, backup and restore, read-only checks, storage health, emergency rescue and deletion. About links to the repository and this guide.
 
 ![Account settings in 2.2.1](../guide-images/account.png)
 
@@ -78,11 +78,11 @@ Open Settings → Setting presets or find the page using settings search. Choose
 
 ### 3.x backups and rollback
 
-Under Settings → Data management → Export data, choose “Download full V3 backup”. Select record compression in the next step and confirm after saving the file. The .ftbackup file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. “Import data” detects V1 JSON, V2 Gzip and V3 by content and previews the restore scope after validation. “Check historical backup” and “Inspect V3 backup” also offer read-only inspection. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
+Under Settings → Account → Export data, choose “Download full V3 backup”. Select record compression in the next step and confirm after saving the file. The .ftbackup file is unencrypted, so keep it secure. Its checksum detects corruption and provides no proof of origin or protection from deliberate changes. “Import data” detects V1 JSON, V2 Gzip and V3 by content and previews the restore scope after validation. “Check historical backup” and “Inspect V3 backup” also offer read-only inspection. Before replacement or deletion, confirm in your browser that the complete V3 safety backup was saved and can be read.
 
 Valid focus records from historical JSON or Gzip backups appear in reports. When a legacy backup cannot establish per-record rewards, the preview tells you how many records will count in reports without earning focus sunlight or focus achievement rewards. If the backup ledger cannot be verified, the app keeps the current ledger. Follow the timer recovery prompts for any unfinished work.
 
-Save a full backup and close old windows before upgrading. On the first startup, the app migrates your profile picture, wallpapers and preset references into the database. If the upgrade is interrupted, follow the startup prompt before retrying. To remove unreferenced images, open Data management → Storage health → Images and storage and review the persistent image resource results before confirming cleanup.
+Save a full backup and close old windows before upgrading. On the first startup, the app migrates your profile picture, wallpapers and preset references into the database. If the upgrade is interrupted, follow the startup prompt before retrying. To remove unreferenced images, open Account → Storage health → Images and storage and review the persistent image resource results before confirming cleanup.
 
 To copy supported 3.0 data to **2.2.1**, choose “Export legacy compatibility backup (V2, lossy)” from Export data, review the preview, and download. Run 2.2.1 at a separate address or in an isolated browser profile and import there. Keep the old application away from the newer database.
 
@@ -90,7 +90,7 @@ The compatibility file is unencrypted. It can carry supported tasks, lists, subt
 
 Keep your original complete pre-upgrade backup for rollback without conversion. The compatibility export cannot recover newer data it omitted.
 
-If ordinary backup fails, choose the category and operation under Data management → Emergency data rescue. Emergency files cover the displayed scope and cannot replace the complete safety backup required before replacement or deletion. Delete data is in the Danger zone.
+If ordinary backup fails, choose the category and operation under Account → Emergency data rescue. Emergency files cover the displayed scope and cannot replace the complete safety backup required before replacement or deletion. Delete data is in the Danger zone.
 
 If the workspace fails to start, use “Read-only emergency export” on the startup screen to save a timer behavior batch. It contains stored switches for auto-start focus, auto-start breaks, disabling breaks and countdown. In a separate working library, choose “Restore emergency timer behavior”, review the values and confirm. The next new session uses the restored switches.
 
@@ -108,11 +108,11 @@ Choose Empty Trash to review all items before confirming permanent removal. Olde
 
 ### Check local images
 
-Open “Migration storage check · Local image integrity” under Settings → Data management → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
+Open “Migration storage check · Local image integrity” under Settings → Account → Storage health. Review readable, unreadable and unchecked avatars and wallpapers, including optional originals and thumbnails. A missing local image for the current theme is reported separately. Older images can work without optional variants, and inactive entries and identical bytes may still be needed. Close the dialog at any time or select “Check images again.” This check never repairs or deletes data. The storage estimate covers current browser origin quota. Save a backup from the old version before migration.
 
 ### Try image staging
 
-In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Data management → Storage health and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
+In the same storage check, select “Prepare staging copy”, review eligible references, omissions and quota headroom, then select “Confirm and verify copy”. The browser saves and reads back one local copy. The app continues to use the originals. Run the trial again to verify an unchanged copy or replace it with a fresh one. It uses this origin’s quota. To remove the copy, choose “Clear staged images” under Settings → Account → Storage health and confirm. Existing images, tasks and downloaded backups are kept. “Reset app data” keeps the staging copy and provides a direct link to clear it separately. Save a backup and close older tabs before starting.
 
 The following instructions apply through 2.2.1.
 

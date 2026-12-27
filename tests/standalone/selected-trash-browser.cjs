@@ -32,6 +32,7 @@ async function accept(browser,origin,count){
         await rows(page,{Task:tasks,Subtask:children,Schedule:schedules});
         await page.reload();await page.getByTestId('app-shell').waitFor();await page.getByRole('button',{name:'Trash',exact:true}).click();
         const clear=page.getByRole('dialog',{name:'Empty Trash',exact:true});
+        if(count===1)await page.getByRole('button',{name:'Select tasks',exact:true}).click();
         await page.getByRole('button',{name:'Empty Trash',exact:true}).click();
         if(count>50)await clear.getByText(/exceeds the limit/).waitFor();else await clear.getByText(/All items in Trash will be permanently deleted/).waitFor();
         assert.equal(await clear.getByRole('button',{name:'Permanently empty Trash'}).isEnabled(),count<=50);
@@ -104,7 +105,7 @@ async function accept(browser,origin,count){
         }
         await page.reload();await page.getByTestId('app-shell').waitFor();await page.getByRole('button',{name:'Trash',exact:true}).click();
         assert.equal(await page.getByTestId('trash-total').textContent(),'0');
-        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
         await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
         const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
         const archive=await readV3Download(file),current=await rows(page);
@@ -114,7 +115,7 @@ async function accept(browser,origin,count){
             const target=await contextFor(browser,origin,{locale:'en'});
             try{
                 const q=target.page;await q.clock.setFixedTime(clock);await q.goto(origin);await q.getByTestId('app-shell').waitFor();
-                await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+                await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
                 const [chooser]=await Promise.all([q.waitForEvent('filechooser'),q.getByRole('button',{name:'Import data',exact:true}).click()]);
                 await chooser.setFiles({name:'selected-trash.ftbackup',mimeType:'application/octet-stream',buffer});
                 const inspect=q.getByRole('dialog',{name:'Inspect V3 backup',exact:true});await inspect.getByRole('region',{name:'Backup summary'}).waitFor();

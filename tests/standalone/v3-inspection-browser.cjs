@@ -38,7 +38,7 @@ async function fixtures() {
 
 async function openSettings(page,zh=false) {
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
     const title=zh?'检查 V3 备份':'Inspect V3 backup';
     const launcher=page.getByRole('button',{name:title,exact:true});
     return {launcher,dialog:page.getByRole('dialog',{name:title})};

@@ -11,9 +11,9 @@ const serve = async create => {
     await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
     return { server, origin: 'http://127.0.0.1:' + server.address().port };
 };
-const profile = async (page, legacy=false) => {
+const profile = async (page) => {
     await page.locator('[data-view=settings]').click();
-    await page.locator(legacy?'[data-settings-tab=account]':'[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
 };
 const snapshot = async (page, names = tables) => ({...await page.evaluate(async names => {
     const db = await new Promise((resolve,reject)=>{
@@ -174,7 +174,7 @@ function assertMapped(data, image) {
         for(const key of ['TimerSession','Group','GroupUser','Message']) assert.deepEqual(exported.indexedDB[key],[]);
 
         const legacy=await open(browser,old.origin,{locale:'en'});
-        await profile(legacy.page,true);await importLegacy(legacy.page,bytes,2);
+        await profile(legacy.page);await importLegacy(legacy.page,bytes,2);
         await legacy.page.reload();await legacy.page.getByTestId('app-shell').waitFor();
         assertMapped(await snapshot(legacy.page),image);
         assert.equal((await snapshot(legacy.page)).settings.ForestScene,undefined);
@@ -185,7 +185,7 @@ function assertMapped(data, image) {
         await legacy.page.waitForFunction(()=>document.querySelector('.workspace-details')?.dataset.pending==='0');
         await legacy.page.reload();await legacy.page.getByTestId('app-shell').waitFor();
         assert((await snapshot(legacy.page)).rows.Task.some(row=>row.id==='compat-task'&&row.name==='Edited in published 2.2.1'));
-        await profile(legacy.page,true);
+        await profile(legacy.page);
         await legacy.page.getByRole('button',{name:'Export data',exact:true}).click();
         const oldExport=legacy.page.locator('.legacy-backup-export');
         await oldExport.locator('input[value=json]').check();

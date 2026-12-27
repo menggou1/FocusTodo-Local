@@ -8,7 +8,11 @@ import { Dialog, DialogTile } from './Dialog';
 import { achievementCatalog } from '../../domain/achievements.mjs';
 import { defaultForestScene, forestBackgroundStage, forestLevel, forestRules, hasRecordedMaximumTree, forestSceneIds, forestStageModes, localDay, streak, flightDuration, day, rewardMaturity, isCollectibleReward, type ForestScene } from '../../domain/forest.mjs';
 
-const artwork=import.meta.glob<string>('../../../public/img/{forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,sun-timer,sun-hand,sun,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
+import sun from '../../../public/img/sun.png?inline';
+import sunHand from '../../../public/img/sun-hand.png?inline';
+import sunTimer from '../../../public/img/sun-timer.png?inline';
+
+const artwork=import.meta.glob<string>('../../../public/img/{forest-badge,forest-sun-available,forest-sun-unavailable,header-portrait,rank-*,close-drawer}.png',{query:'?url',import:'default',eager:true});
 const meadow=import.meta.glob<string>('../../../public/img/forest-scene-meadow-*.jpg',{query:'?url',import:'default',eager:true});
 const scenes=import.meta.glob<string>('../../../public/img/forest-scene-*.webp',{query:'?url',import:'default',eager:true});
 const sceneNames:Record<ForestScene,readonly [string,string]>={
@@ -200,7 +204,8 @@ export function Forest() {
  const calendar=(state.calendar||{}) as Record<string,string>;
  const log=(state.log||[]) as {kind:string;time:number;amount:number}[];
  const [,tick]=useState(0),now=Date.now();
- const unclaimed=error||rewards===null||!Array.isArray(state.pending)?[]:(state.pending as Reward[]),available=unclaimed.filter(item=>isCollectibleReward(item,now));
+ // The committed rewards are available before the background or reconciliation finishes.
+ const unclaimed=Array.isArray(state.pending)?state.pending as Reward[]:[],available=unclaimed.filter(item=>isCollectibleReward(item,now));
  let occupied=0,readyFocus=0,nextFocus=Infinity,nextReward=Infinity;
  for(const item of unclaimed){
   const maturity=rewardMaturity(item);
@@ -268,7 +273,7 @@ export function Forest() {
  function explainMaturity(item:Reward){const remaining=(rewardMaturity(item)-Date.now())/3600000,hours=Math.max(0,Math.floor(remaining)),minutes=Math.max(0,Math.floor(60*(remaining-hours)));setTip(services.language.legacyText('frt_sun_tip',hours,minutes));if(tipTimer.current)clearTimeout(tipTimer.current);tipTimer.current=setTimeout(()=>setTip(''),2500)}
  const titles=['frt_pomo','frt_task','frt_login','frt_login_continue'].map(name=>services.language.legacyText(name,''));
  return <section className="legacy-forest" data-testid="forest-page">
- <div className="domain-forest-scene" inert={!!show} data-scene={forestScene} data-stage={stage} style={{backgroundImage:`url("${paintedScene}")`}}>
+ <div className="domain-forest-scene" data-scene={forestScene} data-stage={stage} style={{backgroundImage:`url("${paintedScene}")`}}>
   <div className="legacy-forest-user"><div>
    <div className="legacy-forest-level-top"><strong>LV.{level}</strong>{badges>0&&<span className="legacy-forest-badges"><img src={image('forest-badge')} alt=""/>{badges}</span>}{gain.amount>0&&<small key={gain.sequence} className="forest-gain">+{gain.amount} g</small>}</div>
    <div className="legacy-forest-exp" role="progressbar" aria-label={t('当前等级进度','Current level progress')}
@@ -277,7 +282,7 @@ export function Forest() {
  </div>
    <small className="forest-next-level">{upper?t('距下一级','To next level')+' '+(upper-shown)+' g':t('最高等级','Maximum level')}</small></div><Avatar src={profile.avatar} alt=""/></div>
   <ForestTree ref={tree} scene level={level} alt={'LV.'+level}/>
-  <div ref={sunLayer} className="domain-suns">{suns.map(item=>{const ready=isCollectibleReward(item,now),remaining=rewardMaturity(item)-now,hours=Math.max(0,Math.floor(remaining/3600000)),minutes=Math.max(0,Math.floor(remaining/60000)%60),point=locations.current.get(key(item))!,collecting=flying.some(row=>key(row)===key(item));return <button key={key(item)} className={'legacy-forest-sun'+(collecting?' collecting':'')} data-reward={key(item)} data-mature={ready} aria-busy={collecting} style={{left:`calc((100% - 48px) * ${point.x/332})`,top:`calc((100% - 68px) * ${point.y/379})`}} disabled={busy||blocked||collecting} title={titles[item.itemType]} aria-label={titles[item.itemType]+' '+item.powerValue+' g'} onClick={()=>{if(ready)void collect([item]);else explainMaturity(item)}}><span><img src={image('sun')} alt=""/><strong>{item.powerValue}g</strong></span><small><img src={image(ready?'sun-hand':'sun-timer')} alt=""/>{ready?t('收取','Collect'):hours+':'+String(minutes).padStart(2,'0')}</small></button>})}</div>
+  <div ref={sunLayer} className="domain-suns">{suns.map(item=>{const ready=isCollectibleReward(item,now),remaining=rewardMaturity(item)-now,hours=Math.max(0,Math.floor(remaining/3600000)),minutes=Math.max(0,Math.floor(remaining/60000)%60),point=locations.current.get(key(item))!,collecting=flying.some(row=>key(row)===key(item));return <button key={key(item)} className={'legacy-forest-sun'+(collecting?' collecting':'')} data-reward={key(item)} data-mature={ready} aria-busy={collecting} style={{left:`calc((100% - 48px) * ${point.x/332})`,top:`calc((100% - 68px) * ${point.y/379})`}} disabled={busy||blocked||collecting} title={titles[item.itemType]} aria-label={titles[item.itemType]+' '+item.powerValue+' g'} onClick={()=>{if(ready)void collect([item]);else explainMaturity(item)}}><span><img src={sun} alt=""/><strong>{item.powerValue}g</strong></span><small><img src={ready?sunHand:sunTimer} alt=""/>{ready?t('收取','Collect'):hours+':'+String(minutes).padStart(2,'0')}</small></button>})}</div>
   {tip&&<div className="legacy-forest-tip" role="status">{tip}</div>}
   <div className="legacy-forest-actions">
    <button type="button" aria-label={settingsTitle} title={settingsTitle} onClick={()=>setMenu('settings')}><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round"><path d="M10 3h4l.6 2.4 1.5.9 2.4-.7 2 3.5-1.8 1.8v2.2l1.8 1.8-2 3.5-2.4-.7-1.5.9-.6 2.4h-4l-.6-2.4-1.5-.9-2.4.7-2-3.5 1.8-1.8v-2.2L3.5 9.1l2-3.5 2.4.7 1.5-.9L10 3Z"/><circle cx="12" cy="12" r="3"/></svg></button>
@@ -302,7 +307,7 @@ export function Forest() {
  </>}</section>
  <ForestCheckIn calendar={calendar} now={now} choose={date=>{setMakeupUnavailable(false);setMakeupDate(date)}}/>
  </div></div></aside>
- {show&&<ForestDrawer kind={show} title={show==='help'?services.language.legacyText('frt_guide_title'):panels[show]} closeLabel={text.close} close={()=>{focusMore.current=true;setShow(null)}}>
+ {show&&<ForestDrawer key={show} kind={show} title={show==='help'?services.language.legacyText('frt_guide_title'):panels[show]} closeLabel={text.close} close={()=>{focusMore.current=true;setShow(null)}}>
  {show==='shop'?<div className="forest-shop">
   <p>{t('可用阳光','Available sunlight')} · {balance} g</p>
   <div className="forest-shop-items">

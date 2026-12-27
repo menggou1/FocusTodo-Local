@@ -40,6 +40,7 @@
 .legacy-forest-scroll-container>.legacy-forest-activity-list:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:-2px}
 .legacy-forest-drawer{position:absolute;top:0;right:0;z-index:6;width:276px;height:447px;border-radius:12px;background:var(--workspace-panel);transform:translateX(100%);transition:transform .3s ease}
 .legacy-forest-drawer[data-visible=true]{transform:translateX(0%)}
+@media(min-width:731px){.legacy-forest{overflow:hidden}.legacy-forest-drawer{max-width:calc(100% - 392px)}}
 .legacy-forest-drawer>.legacy-forest-activity{height:100%;border-color:#f4f4f4;overflow:hidden}
 :root[data-theme=dark] .legacy-forest-drawer>.legacy-forest-activity{border-color:rgba(255,255,255,.08)}
 .legacy-forest-drawer>.legacy-forest-activity>.legacy-forest-scroll-container{border-radius:8px}
@@ -61,8 +62,6 @@
 .legacy-forest-user strong{color:#226139}
 .legacy-forest-exp span{color:#573b00;font-size:11px}
 .legacy-forest-level-top .forest-gain{color:#256a3b}
-.legacy-forest .legacy-forest-sun[data-mature=true] strong{color:#472e00}
-.legacy-forest .legacy-forest-sun[data-mature=true] small{padding:0 3px;border-radius:7px;background:#292820e8}
 .legacy-forest .legacy-forest-sun:focus-visible,.domain-overlay:has(.legacy-forest)>header>button:focus-visible{outline:2px solid var(--workspace-accent);outline-offset:2px}
 
 @media(max-width:730px){

@@ -1,6 +1,6 @@
 import { FocusReportExport, type ExportKind } from './FocusReportExport';
 import { completionStacks, focusStacks } from '../../domain/reports.mjs';
-import { Activity, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from 'react';
+import { Activity, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Entity } from '../../services/core.mjs';
 import { useWorkspace } from './Context';
 import { range, shift, stampFormatter, type Period } from './Dates';
@@ -10,6 +10,7 @@ import { LegacyIcon, legacyAsset } from './LegacyIcon';
 import { TimerTaskPomodoros } from './TimerWidgets';
 import { durationParts, formatClock, formatTaskDate, formatMonth, formatMinutesDuration, formatSecondsDuration } from '../../domain/display.mjs';
 import { ScrollWheel } from './ScrollWheel';
+import { PageOverlay } from './Dialog';
 const emptyArtwork=import.meta.glob<string>('../../../public/img/rpt_no_data.png',{eager:true,query:'?url',import:'default'});
 function EmptyData(){const{services}=useWorkspace();return <div className="legacy-report-empty"><img src={emptyArtwork['../../../public/img/rpt_no_data.png']} alt=""/><p>{services.language.legacyText('rpt_no_data')}</p></div>}
 function Duration({seconds,summary=false}:{seconds:number;summary?:boolean}){
@@ -61,10 +62,6 @@ function HistoryRows({openTask,edit}:{openTask(id:string):void;edit(value:{row?:
  return <section data-testid="history-page" className="legacy-history"><button className="legacy-history-add" aria-label={t('手动补记','Add focus record')} title={t('手动补记','Add focus record')} onClick={()=>edit({})}><LegacyIcon name="add-pomodoro"/></button>{!rows.length?<p className="legacy-history-empty">{t('无记录','No records')}</p>:days.map(([day,group])=><section className="legacy-history-day" key={day}><h2>{formatTaskDate(+new Date(day+'T12:00'),services.language.locale)}</h2>{group.sort((a,b)=>a.at-b.at).map(({kind,row,at})=>kind==='record'?<div className="domain-history-row" key={row.id} data-record-id={row.id} onClick={()=>edit({row})}><span className="legacy-history-pomo"/><button className="legacy-history-record-title"><span>{snapshot.subtasks.find(child=>child.id===row.subtaskId)?.name||snapshot.tasks.find(task=>task.id===row.taskId)?.name||text.noTask}</span><small>{formatSecondsDuration(number(row.interval),services.language.locale)}</small></button><small className="legacy-history-record-time"><span>{formatClock(at-number(row.interval)*1000)}</span><i/><span>{formatClock(at)}</span></small></div>:<div className="workspace-task legacy-history-task" data-testid="task-row" key={row.id} onClick={()=>openTask(row.id)}><input type="checkbox" aria-label={text.undo+': '+row.name} checked disabled={busy||blocked} style={{backgroundImage:`url(${legacyAsset('task_done_no_priority')})`}} onClick={e=>e.stopPropagation()} onChange={()=>{void run(()=>services.business.command({type:'uncompleteTask',id:row.id,expected:row}))}}/><div className="legacy-history-task-content"><button className="workspace-task-name" data-finished>{row.name}</button><TimerTaskPomodoros task={row} state="initial"/></div><small>{formatClock(at)}</small></div>)}</section>)}</section>;
 }
 
-/** Geometry and axes are committed with the chart, before its first paint. */
-export function Reports({openTask}:{openTask(id:string):void}) {
- return <ReportContent openTask={openTask}/>;
-}
 function useReportProgress() {
  const [progress,setProgress]=useState(()=>matchMedia('(prefers-reduced-motion: reduce)').matches?1:0);
  useEffect(()=>{if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;let frame=0;const start=performance.now(),tick=(now:number)=>{const t=Math.min(1,(now-start)/220);setProgress(1-Math.pow(1-t,3));if(t<1)frame=requestAnimationFrame(tick)};frame=requestAnimationFrame(tick);return()=>cancelAnimationFrame(frame)},[]);
@@ -89,17 +86,43 @@ function ReportStats({totals,counts}:{totals:{time:number;count:number}[];counts
    </div>)}
  </div>;
 }
-function ReportContent({openTask}:{openTask(id:string):void}) {
+export function Reports({openTask,close}:{openTask(id:string):void;close():void}) {
  const{services,text,run,busy,blocked}=useWorkspace(),t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
  const snapshot=useSyncExternalStore(services.business.subscribe,services.business.getSnapshot);
  const[period,setPeriod]=useState<Period>('day'),[date,setDate]=useState(Date.now()),[focusMode,setFocusMode]=useState<'tasks'|'projects'|'tags'>('tasks'),[modeMenu,setModeMenu]=useState(false),[distributionPeriod,setDistributionPeriod]=useState<Period>('day'),[distributionDate,setDistributionDate]=useState(Date.now()),[goalMonth,setGoalMonth]=useState(Date.now()),[goalInput,setGoalInput]=useState<number|null>(null),[goalAnchor,setGoalAnchor]=useState<RecordAnchor|null>(null),[version,setVersion]=useState(0),[editor,setEditor]=useState<Entity|null>(null);void version;
  const [exportKind,setExportKind]=useState<ExportKind|null>(null);
- const openExport=(event:MouseEvent<HTMLButtonElement>,kind:ExportKind)=>{
-   // A pointer click does not focus the button in WebKit. Give the shared
-   // dialog the actual opener so Escape and Close restore the same position.
-   event.currentTarget.focus({preventScroll:true});
-   setExportKind(kind);
- };
+ const [exportMenu,setExportMenu]=useState(false);
+ const exportRoot=useRef<HTMLDivElement>(null),exportButton=useRef<HTMLButtonElement>(null);
+ useEffect(()=>{
+   if(!exportMenu)return;
+   exportRoot.current?.querySelector<HTMLButtonElement>('.focus-report-menu button')?.focus();
+   const outside=(event:PointerEvent)=>{if(!exportRoot.current?.contains(event.target as Node))setExportMenu(false)};
+   document.addEventListener('pointerdown',outside);
+   return()=>document.removeEventListener('pointerdown',outside);
+ },[exportMenu]);
+ const actions=<div ref={exportRoot} className="focus-report-actions"
+   onMouseDown={event=>event.preventDefault()}
+   onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setExportMenu(false)}}
+   onKeyDown={event=>{
+     if(event.key==='Escape'&&exportMenu){
+       event.preventDefault();
+       exportButton.current?.focus();
+       setExportMenu(false);
+     }
+   }}>
+   <button ref={exportButton} type="button" aria-expanded={exportMenu} onClick={()=>setExportMenu(open=>!open)}>
+     {t('导出','Export')}<span aria-hidden="true"/>
+   </button>
+   {exportMenu&&<div className="focus-report-menu">{([
+     ['card',t('专注纪念卡片','Focus keepsake card')],
+     ['csv',t('导出专注统计 CSV','Export focus statistics CSV')],
+     ['json',t('导出专注记录 JSON','Export focus records JSON')],
+   ] as const).map(([kind,label])=><button key={kind} type="button" onClick={()=>{
+     exportButton.current?.focus({preventScroll:true});
+     setExportMenu(false);
+     setExportKind(kind);
+   }}>{label}</button>)}</div>}
+ </div>;
  const now=Date.now(),today=range(now),week=range(now,'week'),selected=range(date,period),month=range(goalMonth,'month');
  const totals=[services.business.report(0,now+1),services.business.report(week.start,week.end),services.business.report(today.start,today.end)];
  const counts=[snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished).length,...[week,today].map(p=>snapshot.tasks.filter(row=>row.state!==-1&&row.isFinished&&number(row.finishedDate)>=p.start&&number(row.finishedDate)<p.end).length)];
@@ -127,8 +150,7 @@ function ReportContent({openTask}:{openTask(id:string):void}) {
  const distributionRange=range(distributionDate,distributionPeriod),distributionReport=services.business.report(distributionRange.start,distributionRange.end),distribution=Object.entries(distributionReport.byProject).filter(([,seconds])=>Math.round(seconds/60)>0).sort((a,b)=>b[1]-a[1]);
  const color=(id:string)=>{const project=snapshot.projects.find(row=>row.id===id);return project?.color?'#'+String(project.color).replace('#',''):'#AEBDC3'};
  const name=(id:string,task=false)=>id==='null'?services.language.legacyText(task?'pomo_without_task':'rpt_no_project'):task?snapshot.tasks.find(row=>row.id===id)?.name||text.noTask:snapshot.projects.find(row=>row.id===id)?projectName(snapshot.projects.find(row=>row.id===id)!,text):text.none;
- return <section className="domain-reports legacy-reports" data-testid="reports-page" aria-busy="false"><ReportStats totals={totals} counts={counts}/>
- <div className="focus-report-actions"><button type="button" onClick={event=>openExport(event,'card')}>{t('专注纪念卡片','Focus keepsake card')}</button><button type="button" aria-label={t('导出专注统计 CSV','Export focus statistics CSV')} onClick={event=>openExport(event,'csv')}>{t('专注统计 CSV','Focus CSV')}</button><button type="button" aria-label={t('导出专注记录 JSON','Export focus records JSON')} onClick={event=>openExport(event,'json')}>{t('专注记录 JSON','Focus JSON')}</button></div>
+ return <PageOverlay full title={text.reports} close={close} actions={actions}><section className="domain-reports legacy-reports" data-testid="reports-page" aria-busy="false"><ReportStats totals={totals} counts={counts}/>
 
  <div className="domain-report-grid"><ReviewTimeline edit={setEditor}/>
  <section className="domain-card legacy-focus-time"><header><h2>{services.language.legacyText('rpt_focus_time')}</h2><div className="legacy-focus-mode" ref={modeRef}><button aria-haspopup="menu" aria-expanded={modeMenu} onClick={()=>setModeMenu(!modeMenu)}>{focusMode==='tasks'?services.language.legacyText('rpt_focus_time_show_task'):focusMode==='projects'?services.language.legacyText('rpt_focus_time_show_project'):services.language.legacyText('rpt_focus_time_show_tag')}</button>{modeMenu&&<div className="legacy-focus-menu" role="menu" onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();setModeMenu(false)}}}>{(['tasks','projects','tags'] as const).map((mode,i)=><button key={mode} role="menuitem" onClick={()=>{setFocusMode(mode);setModeMenu(false)}}>{[services.language.legacyText('rpt_focus_time_show_task'),services.language.legacyText('rpt_focus_time_show_project'),services.language.legacyText('rpt_focus_time_show_tag')][i]}</button>)}</div>}</div></header><p className="legacy-report-detail">{services.language.legacyText('rpt_focus_time_desc',formatMinutesDuration(focusRows.reduce((n,row)=>n+Math.round(row[1]/60),0),services.language.locale))}<output className="workspace-sr" data-testid="report-total">{Math.round(report.time/60*100)/100}</output></p><PeriodTabs value={period} onChange={value=>{setPeriod(value);setDate(Date.now())}} label={t('报表周期','Report period')}/><PeriodDate date={date} period={period} onChange={setDate} label={t('报表日期','Report date')}/>{!focusRows.length?<EmptyData/>:<div className="legacy-focus-items" ref={focusRef}>{focusRows.map(([id,seconds])=><div key={id}><button onClick={()=>{if(focusMode==='tasks'&&id!=='null')openTask(id)}}>{focusMode==='tags'?'#'+name(id):name(id,focusMode==='tasks')}</button><div><i style={{width:`calc((100% - var(--report-duration-width, 48px) - 8px) * ${seconds/Math.max(1,...focusRows.map(row=>row[1]))})`,background:color(focusMode==='tasks'?String(snapshot.tasks.find(task=>task.id===id)?.projectId||''):id)}}/><span>{formatMinutesDuration(seconds/60,services.language.locale)}</span></div></div>)}</div>}</section>
@@ -136,7 +158,7 @@ function ReportContent({openTask}:{openTask(id:string):void}) {
  <section className="domain-card legacy-goals"><header><h2>{services.language.legacyText('rpt_goal')}</h2><button onClick={e=>{const rect=e.currentTarget.getBoundingClientRect();setGoalAnchor({x:rect.x,y:rect.y,width:rect.width,height:rect.height});setGoalInput(goalAt(now))}}>{services.language.legacyText('rpt_goal_target',goalAt(now)/60)}</button></header><p className="legacy-report-detail">{services.language.legacyText('rpt_goal_desc',focused.length,achieved.length,attainment)}</p><PeriodDate date={goalMonth} period="month" onChange={setGoalMonth} label={t('目标月份','Goal month')}/><div className="legacy-goal-weekdays">{Array.from({length:7},(_,i)=><span key={i}>{new Date(2026,10,2+i).toLocaleDateString(services.language.locale,{weekday:'narrow'})}</span>)}</div><div className="domain-goal-grid">{calendarDays.map(day=>{const value=goalDays.find(item=>item.at===day),ratio=value&&value.goal>0?Math.min(1,value.seconds/(value.goal*60)):0;return <button key={day} data-today={day===today.start||undefined} data-other-month={new Date(day).getMonth()!==new Date(goalMonth).getMonth()||undefined} title={Math.round((value?.seconds||0)/60)+' / '+(value?.goal||0)+' '+text.minutes} onClick={()=>{setDate(day);setPeriod('day')}}>{ratio>0&&<svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="#f5f5f5" strokeWidth="3"/><circle cx="18" cy="18" r="16" fill="none" stroke="#ff5155" strokeWidth="3" strokeLinecap="round" strokeDasharray={`${ratio*100.53} 100.53`} transform="rotate(-90 18 18)"/></svg>}<span>{new Date(day).getDate()}</span></button>})}</div></section></div>
  <div className="legacy-report-bars"><ReportBar kind="focus"/><ReportBar kind="tasks"/></div>
  {goalInput!==null&&goalAnchor&&<GoalPopover value={goalInput} anchor={goalAnchor} change={setGoalInput} cancel={()=>setGoalInput(null)} confirm={async()=>{if(await run(()=>services.settings.setGoal(goalInput))){setVersion(value=>value+1);setGoalInput(null)}}} disabled={busy||blocked}/>}{editor&&<RecordEditor kind="record" row={editor} close={()=>setEditor(null)}/>}
- {exportKind&&<FocusReportExport kind={exportKind} snapshot={snapshot} date={date} close={()=>setExportKind(null)}/>}</section>;
+ {exportKind&&<FocusReportExport kind={exportKind} snapshot={snapshot} date={date} close={()=>setExportKind(null)}/>}</section></PageOverlay>;
 }
 
 function ProjectDistribution({rows,color,name}:{rows:[string,number][];color(id:string):string;name(id:string):string}){

@@ -438,10 +438,13 @@
 .legacy-report-date>button:hover,.legacy-bar-chart header>div:last-child>button:hover,.legacy-goals header>button:hover,.legacy-focus-mode>button:hover{background:var(--workspace-selected)}
 .legacy-reports button:disabled{cursor:default;opacity:1}.legacy-review-scroll{cursor:default}.legacy-report-overlay>.legacy-scroll-track{z-index:6}
 
-/* The report’s existing top margin gives the export actions room without moving charts. */
-.focus-report-actions{position:absolute;top:2px;left:max(24px,calc((100vw - 1152px)/2));display:flex;gap:8px;max-width:calc(100vw - 48px)}
-.focus-report-actions button{padding:3px 10px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text);font-size:13px;line-height:18px;white-space:nowrap}
-@media(max-width:420px){.focus-report-actions{gap:4px;overflow-x:auto;scrollbar-width:thin}.focus-report-actions button{flex:none;padding-inline:6px}}
+.focus-report-actions{position:absolute;right:52px;top:9px}
+.focus-report-actions>button{display:flex;align-items:center;gap:4px;height:32px;padding:0 6px 0 10px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);color:var(--workspace-text);font:13px var(--workspace-font);cursor:pointer}
+.focus-report-actions>button>span{width:18px;height:18px;background:center/contain url('../../public/img/dropdown-indicator.png') no-repeat}
+.focus-report-menu{position:absolute;right:0;top:calc(100% + 5px);display:grid;min-width:max-content;padding:4px;border:1px solid var(--workspace-line);border-radius:6px;background:var(--workspace-panel);box-shadow:0 4px 12px #0002}
+.focus-report-menu>button{padding:7px 10px;border:0;border-radius:4px;background:transparent;color:inherit;text-align:left;font:inherit;cursor:pointer}
+.focus-report-menu>button:is(:hover,:focus-visible){background:var(--workspace-selected)}
+@media(max-width:420px){.domain-overlay.full.legacy-report-overlay>header>h1{text-align:left;margin:0;padding-inline:16px;width:100%}}
 .focus-export-dialog footer button{padding:7px 14px;border:1px solid var(--workspace-line);border-radius:7px;background:var(--workspace-panel);color:var(--workspace-text)}
 .focus-export-dialog[open]{width:760px;display:flex;flex-direction:column;overflow:hidden}
 .focus-export-dialog>header,.focus-export-dialog>footer{flex:none}

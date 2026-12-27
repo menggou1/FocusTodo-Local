@@ -48,7 +48,7 @@ async function scheduledTask(browser,origin){
     assert.equal(tomb.trash.version,3);assert.deepEqual(tomb.trash.children,[child.id]);
     assert.deepEqual(removed.Subtask,[{...child,state:-1,trashGroup:tomb.trash.id}]);
     assert.deepEqual(removed.Schedule,[schedule]);
-    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
     await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
     const exportDialog=page.getByRole('dialog',{name:'Download full V3 backup'});
     const [file]=await Promise.all([page.waitForEvent('download'),exportDialog.getByRole('button',{name:'Download backup'}).click()]);
@@ -120,7 +120,7 @@ async function emptyTrash(browser,origin){
     assert.equal(await page.getByTestId('trash-total').textContent(),'0');
     await button.click();await dialog.getByText('Trash is empty.',{exact:false}).waitFor();assert(await confirm.isDisabled());
     await dialog.getByRole('button',{name:'Cancel'}).click();await dialog.waitFor({state:'detached'});
-    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
     await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
     const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
     const archive=await readV3Download(file);
@@ -182,12 +182,12 @@ async function main(){
         const current=await data(page);
         assert.deepEqual(current.Subtask,[linked,fence]);assert.deepEqual(current.Pomodoro,[focus]);assert.deepEqual(current.Schedule,[schedule]);
         assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodo.forestState')),ledger);
-        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+        await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
         await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup'}).click();
         const [file]=await Promise.all([page.waitForEvent('download'),page.getByRole('button',{name:'Download backup'}).click()]);
         const archive=await readV3Download(file);
         for(const [table,rows] of Object.entries(current))assert.deepEqual(archive.indexedDB[table],rows);
-        const target=await open(browser,origin);await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        const target=await open(browser,origin);await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         const [picker]=await Promise.all([target.waitForEvent('filechooser'),target.getByRole('button',{name:'Import data',exact:true}).click()]);
         await picker.setFiles({name:'subtask-trash.ftbackup',mimeType:'application/octet-stream',buffer:fs.readFileSync(await file.path())});
         const restore=target.getByRole('dialog',{name:'Inspect V3 backup'});await restore.getByRole('region',{name:'Backup summary'}).waitFor();

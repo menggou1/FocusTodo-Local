@@ -91,7 +91,7 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     await q.locator('[data-testid=timer-expanded][data-state=work]').waitFor();await timer.getByRole('button',{name:t('暂停','Pause'),exact:true}).click();
     await q.locator('[data-testid=timer-expanded][data-state=pause]').waitFor();await timer.getByRole('button',{name:close,exact:true}).click();
     if(zh)await q.setViewportSize({width:375,height:720});
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByTestId('settings-page').getByRole('searchbox').fill(title);
     await q.getByRole('region',{name:t('搜索结果','Search results')}).getByRole('button',{name:title,exact:true}).click();
     const open=async()=>{await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:title,exact:true}).click()},dialog=q.getByRole('dialog',{name:title,exact:true});
@@ -124,7 +124,7 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     delete after.storage[prefix+'DarkMode'];assert.deepEqual(after.storage,stale.storage);
     await dismiss();await q.reload();await q.getByTestId('app-shell').waitFor();await q.waitForFunction(theme=>document.documentElement.dataset.theme===theme,finalTheme);
     const reloaded=await snapshot(q);assert.equal(reloaded.storage[prefix+'DarkMode'],sourceMode);assert.deepEqual(reloaded.tables.TimerSession,original.tables.TimerSession);
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByTestId('data-export-menu').click();await q.getByRole('button',{name:t('下载完整 V3 备份','Download full V3 backup'),exact:true}).click();
     const fullDialog=q.getByRole('dialog',{name:t('下载完整 V3 备份','Download full V3 backup'),exact:true});
     const [full]=await Promise.all([q.waitForEvent('download'),fullDialog.getByRole('button',{name:t('下载备份','Download backup'),exact:true}).click()]);

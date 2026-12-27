@@ -70,7 +70,7 @@ async function waitForWorkspace(page,label){
     }
 }
 async function ready(page,origin){await page.goto(origin);await waitForWorkspace(page,'navigation')}
-async function dataPage(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()}
+async function dataPage(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()}
 async function verify(page,label='initial'){
     await waitForestReady(page,prefix);
     await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
@@ -84,7 +84,7 @@ async function verify(page,label='initial'){
     assert.equal(state.rows.Subtask.find(row=>row.id==='legacy-subtask').taskId,'legacy-task');
     assert.equal(state.rows.Group[0].unrecognized,'keep');assert.equal(state.settings['Unknown.migration'],'preserved');
     for(const key of ['Portrait','Theme','lexible-custom-themes','lexible-active-custom-theme'])assert(!Object.hasOwn(state.settings,key));
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
     await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const dialog=page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
     const [file]=await Promise.all([page.waitForEvent('download'),dialog.getByRole('button',{name:'Download backup',exact:true}).click()]).catch(async error=>{
@@ -140,7 +140,7 @@ async function verify(page,label='initial'){
         await presetPage.getByRole('button',{name:'Apply selected categories'}).click();await preview.waitFor({state:'detached'});
         await normal.page.locator('[data-settings-tab=appearance]').click();
         await normal.page.getByRole('button',{name:'Legacy image',exact:true}).and(normal.page.locator('[aria-pressed=true]')).waitFor();
-        await normal.page.locator('[data-settings-tab=data]').click();await normal.page.getByTestId('data-export-menu').click();
+        await normal.page.locator('[data-settings-tab=account]').click();await normal.page.getByTestId('data-export-menu').click();
         await normal.page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
         const full=normal.page.getByRole('dialog',{name:'Download full V3 backup',exact:true});
         const [presetFile]=await Promise.all([normal.page.waitForEvent('download'),full.getByRole('button',{name:'Download backup'}).click()]);
@@ -152,7 +152,7 @@ async function verify(page,label='initial'){
         await deletePreset.getByRole('button',{name:'Confirm deletion',exact:true}).click();await deletePreset.waitFor({state:'detached'});
         await normal.page.locator('[data-settings-tab=appearance]').click();await normal.page.getByRole('button',{name:'Leaf',exact:true}).click();
         await normal.page.getByRole('button',{name:'Legacy image',exact:true}).waitFor({state:'detached'});
-        await normal.page.locator('[data-settings-tab=data]').click();
+        await normal.page.locator('[data-settings-tab=account]').click();
         await normal.page.getByRole('button',{name:'Migration storage check · Local image integrity',exact:true}).click();
         const health=normal.page.getByRole('region',{name:'Persistent image resources'});
         await health.getByRole('row',{name:/Verified orphan resources 1/}).waitFor();

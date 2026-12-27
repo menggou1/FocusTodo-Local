@@ -934,8 +934,11 @@ export function createBusinessService({ data, core, now, randomUUID, settings, t
         },
         tasksInView(view, finished = false) {
             const snapshot = state.getSnapshot();
-            if (view.type === trashProjectType) return snapshot.tasks.filter(row => row.state === -1&&!permanentTaskFence(row)).sort((a,b)=>
-                (b.trash?.deletedAt ?? 0)-(a.trash?.deletedAt ?? 0)||a.id.localeCompare(b.id));
+            if (view.type === trashProjectType) {
+                const deletedAt = row => validTrashMarker(row.trash) ? row.trash.deletedAt : -1;
+                return snapshot.tasks.filter(row => row.state === -1 && !permanentTaskFence(row))
+                    .sort((a,b) => deletedAt(b)-deletedAt(a) || a.id.localeCompare(b.id));
+            }
             // Folders aggregate their visible direct lists in the legacy workspace.
             const folderLists = view.type === 2000 ? new Set(folderProjects(snapshot.projects, view.id).map(project => project.id)) : undefined;
             const {start,end} = calendarRange(now()), tomorrow = calendarRange(end), week = calendarRange(now(),'week');

@@ -10,7 +10,7 @@ export function FocusTrash({snapshot}:{snapshot:BusinessSnapshot}){
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const [selected,setSelected]=useState<Set<string>>(new Set());
     const raw=useSyncExternalStore(services.forest.subscribe,services.forest.getSnapshot);
-    const rows=snapshot.records.filter(row=>isRecycledFocus(row)&&!isGroupedFocus(row));
+    const rows=snapshot.records.filter(isRecycledFocus).filter(row=>!isGroupedFocus(row)).sort((a,b)=>Number(b.focusTrash.deletedAt)-Number(a.focusTrash.deletedAt)||a.id.localeCompare(b.id));
     if(!rows.length)return null;
     const ledger=readFocusTrashLedger(raw),selection=rows.filter(row=>selected.has(row.id));
     const stale=selection.length!==selected.size;

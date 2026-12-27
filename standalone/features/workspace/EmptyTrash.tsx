@@ -9,15 +9,15 @@ import {useWorkspace} from './Context';
 type Review=Awaited<ReturnType<CoreServices['business']['prepareEmptyTrash']>>;
 type Selection={tasks:string[];lists:string[]};
 
-export function EmptyTrash(){
+export function EmptyTrash({selectingTasks,onCleared}:{selectingTasks:boolean;onCleared():void}){
     const {services,busy,blocked}=useWorkspace();
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const [open,setOpen]=useState(false),[selecting,setSelecting]=useState(false),[cleared,setCleared]=useState(0);
     return <>
         <button type="button" disabled={busy||blocked} onClick={()=>{setCleared(0);setOpen(true)}}>{t('清空回收站','Empty Trash')}</button>
-        <button type="button" disabled={busy||blocked} onClick={()=>{setCleared(0);setSelecting(true)}}>{t('分组选中永久删除','Permanently delete selected groups')}</button>
+        {!selectingTasks&&<button type="button" disabled={busy||blocked} onClick={()=>{setCleared(0);setSelecting(true)}}>{t('分组选中永久删除','Permanently delete selected groups')}</button>}
         {cleared>0&&<span role="status">{t(`已永久删除 ${cleared} 项。`,`${cleared} items permanently deleted.`)}</span>}
-        {open&&<EmptyTrashDialog close={count=>{setCleared(count);setOpen(false)}}/>}
+        {open&&<EmptyTrashDialog close={count=>{setCleared(count);setOpen(false);if(count)onCleared()}}/>}
         {selecting&&<SelectGroups close={count=>{setCleared(count);setSelecting(false)}}/>}
     </>;
 }

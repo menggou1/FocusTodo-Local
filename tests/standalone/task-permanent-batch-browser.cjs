@@ -125,7 +125,7 @@ async function layout(dialog){
     assert(after.tables.Task.some(row=>row.id===near)&&after.tables.Task.some(row=>row.id===live));
     await p.setViewportSize({width:1280,height:850});await p.reload();await p.getByTestId('app-shell').waitFor();await select(p,trash);
     assert.equal(await p.getByTestId('trash-total').textContent(),'2');assert.equal(await task(p,name).count(),0);
-    await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click();
+    await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click();
     const title=t('Download full V3 backup','下载完整 V3 备份');await p.getByTestId('data-export-menu').click();await p.getByRole('button',{name:title,exact:true}).click();
     const v3=p.getByRole('dialog',{name:title}),[download]=await Promise.all([p.waitForEvent('download'),v3.getByRole('button',{name:t('Download backup','下载备份'),exact:true}).click()]);
     const payload=await readV3Download(download);
@@ -136,7 +136,7 @@ async function layout(dialog){
     const [lossy]=await Promise.all([p.waitForEvent('download'),compat.getByRole('button',{name:t('Download lossy V2','下载有损 V2'),exact:true}).click()]);
     const projected=JSON.parse(fs.readFileSync(await lossy.path(),'utf8'));
     assert(!projected.indexedDB.Task.some(row=>[id,otherId].includes(row.id)));assert(!projected.indexedDB.Subtask.some(row=>[child.id,childB.id].includes(row.id)));
-    await ready(q,url);await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await ready(q,url);await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();const restore=q.getByRole('dialog',{name:'Inspect V3 backup'});
     await restore.locator('input[type=file]').setInputFiles({name:'synthetic-batch-purge.ftbackup',mimeType:'application/octet-stream',buffer:fs.readFileSync(await download.path())});
     await restore.getByRole('button',{name:'Inspect file'}).click();await restore.getByRole('region',{name:'Backup summary'}).waitFor();

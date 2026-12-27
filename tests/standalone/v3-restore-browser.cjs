@@ -10,7 +10,7 @@ const title = 'Inspect V3 backup';
 const ready = page => page.getByTestId('app-shell').waitFor();
 async function profile(page) {
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
 }
 async function read(page) {
     const result=await page.evaluate(async () => {

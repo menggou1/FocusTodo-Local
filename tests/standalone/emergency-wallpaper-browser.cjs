@@ -69,7 +69,7 @@ async function main(){
         assert.deepEqual(await source.evaluate(()=>window.wallpaperRescueWrites),[]);
         await source.screenshot({path:path.join(evidence,'wallpaper-rescue-export.png')});
 
-        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         const entry=target.getByRole('button',{name:'Restore emergency wallpaper',exact:true});
         async function openRestore(){await target.getByTestId('data-rescue-menu').click();await entry.click()}
         await openRestore();
@@ -105,7 +105,7 @@ async function main(){
         assert.deepEqual(other,before);
         await target.reload();await target.getByTestId('app-shell').waitFor();
         assert.equal((await logicalSettings(target))['lexible-custom-themes'],added);
-        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         await target.getByTestId('data-export-menu').click();await target.getByRole('button',{name:'Download full V3 backup'}).click();
         const [backup]=await Promise.all([target.waitForEvent('download'),target.getByRole('button',{name:'Download backup'}).click()]);
         assert.equal((await readV3Download(backup)).localStorage['lexible-custom-themes'],added);

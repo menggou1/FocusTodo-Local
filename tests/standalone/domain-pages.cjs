@@ -1178,15 +1178,39 @@ function snapshot(page){return page.evaluate(async()=>{
     });db.close();
    },{time,day});
    await page.clock.install({time:new Date(time)});await page.goto(url);await ready(page);
-   await entry.click();await forest.getByText('Ready 0 g · Maturing 9 g').waitFor();await expectBadge(page,0);
+   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'))?.pending?.length===3);
+   const failBackground=route=>route.fulfill({status:404,body:''});
+   await page.route('**/forest-scene-meadow-*.jpg',failBackground);
+   await page.evaluate(()=>{
+    const observer=new MutationObserver(()=>{
+     const scene=document.querySelector('.domain-forest-scene');
+     if(scene){window.firstForestSuns=scene.querySelectorAll('.legacy-forest-sun').length;observer.disconnect()}
+    });
+    observer.observe(document.body,{childList:true,subtree:true});
+   });
+   const failedBackground=page.waitForResponse(response=>response.url().includes('forest-scene-meadow-')&&response.status()===404);
+   await entry.click();await failedBackground;
+   await forest.getByText('Ready 0 g · Maturing 9 g').waitFor();await expectBadge(page,0);
+   assert.equal(await page.evaluate(()=>window.firstForestSuns),3);
+   await page.unroute('**/forest-scene-meadow-*.jpg',failBackground);
    const immature=forest.locator('[data-mature=false]');assert.equal(await immature.count(),3);
    const appearance=await immature.first().evaluate(el=>({opacity:getComputedStyle(el).opacity,number:getComputedStyle(el.querySelector('strong')).color,background:getComputedStyle(el.querySelector('small')).backgroundColor,icon:el.querySelector('small img').src}));
-   assert.equal(appearance.opacity,'0.35');assert.equal(appearance.number,'rgb(255, 255, 255)');assert.equal(appearance.background,'rgba(0, 0, 0, 0)');assert.match(appearance.icon,/sun-timer/);
+   assert.equal(appearance.opacity,'0.35');assert.equal(appearance.number,'rgb(255, 255, 255)');assert.equal(appearance.background,'rgba(0, 0, 0, 0)');assert.equal(appearance.icon,'data:image/png;base64,'+fs.readFileSync(path.join(root,'public/img/sun-timer.png')).toString('base64'));
    const beforeMaturity=await readLedger(page);
    await immature.first().click();await forest.getByRole('status').waitFor();assert.deepEqual(await readLedger(page),beforeMaturity);await capture('immature');await closePage(page);
    await page.clock.fastForward(60000);await expectBadge(page,5);await capture('mature-header');
    await entry.click();await forest.getByText('Ready 5 g · Maturing 4 g').waitFor();await capture('mixed');
-   await closePage(page);await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+   const mature=await forest.locator('[data-mature=true]').first().evaluate(el=>({
+    opacity:getComputedStyle(el).opacity,number:getComputedStyle(el.querySelector('strong')).color,
+    background:getComputedStyle(el.querySelector('small')).backgroundColor,icon:el.querySelector('small img').src,
+   }));
+   assert.equal(mature.opacity,'1');assert.equal(mature.number,'rgb(255, 255, 255)');
+   assert.equal(mature.background,'rgba(0, 0, 0, 0)');assert.equal(mature.icon,'data:image/png;base64,'+fs.readFileSync(path.join(root,'public/img/sun-hand.png')).toString('base64'));
+   await forestUI(page).drawer('Shop');
+   await forest.locator('.legacy-forest-drawer[data-drawer=shop][data-visible=true]').waitFor();
+   await forestUI(page).drawer('Sunlight log');
+   await forest.locator('.legacy-forest-drawer[data-drawer=log][data-visible=true]').waitFor();
+   await closePage(page);await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
    await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
    const exporter=page.getByRole('dialog',{name:'Download full V3 backup'});
    const [download]=await Promise.all([page.waitForEvent('download'),exporter.getByRole('button',{name:'Download backup'}).click()]);
@@ -1197,7 +1221,7 @@ function snapshot(page){return page.evaluate(async()=>{
    const restored=await contextFor(browser,origin,{locale:'en'});
    try{
     const p=restored.page;await p.clock.setFixedTime(new Date(time+61000));await p.goto(url);await ready(p);await expectBadge(p,0);
-    await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click();
+    await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click();
     await p.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
     const dialog=p.getByRole('dialog',{name:'Inspect V3 backup'});
     await dialog.getByLabel('V3 file',{exact:true}).setInputFiles({name:'e28.ftbackup',mimeType:'application/octet-stream',buffer:archive});
@@ -1343,7 +1367,7 @@ function snapshot(page){return page.evaluate(async()=>{
   await run(browser,engine,'settings search reaches each category in the Chinese interface',async({page})=>{
    await page.locator('[data-view=settings]').click();
    const search=page.getByRole('searchbox',{name:'搜索设置'}),results=page.getByRole('region',{name:'搜索结果'});
-   for(const [tab,query] of [['account','账号资料'],['data','导入数据'],['general','Language'],['pomodoro','volume'],['projects','清单排序'],['appearance','Bing'],['about','第三方声明']]){
+   for(const [tab,query] of [['account','账号资料'],['account','导入数据'],['general','Language'],['pomodoro','volume'],['projects','清单排序'],['appearance','Bing'],['about','第三方声明']]){
     await search.fill(query);await results.locator('mark').first().waitFor();
     await results.getByRole('button').first().click();
     assert.equal(await page.getByTestId('settings-page').getAttribute('data-tab'),tab);assert.equal(await search.inputValue(),'');
@@ -1360,13 +1384,12 @@ function snapshot(page){return page.evaluate(async()=>{
     console.error('Data management renderer crash',JSON.stringify({engine,locale,phase,memory}));
    });
    const settings=page.getByTestId('settings-page');
-   const openData=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()};
+   const openData=async()=>{await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()};
    const importButton=settings.getByRole('button',{name:t('Import data','导入数据'),exact:true});
    await add(page,'Unified backup fixture');await openData();
-   await page.locator('[data-settings-tab=account]').click();
-   assert.equal(await settings.getByRole('button',{name:t('Import data','导入数据'),exact:true}).count(),0);
+   assert.equal(await settings.locator('[data-settings-tab=data]').count(),0);
    await settings.locator('input[required]').waitFor();
-   await page.locator('[data-settings-tab=data]').click();
+   assert.equal(await importButton.count(),1);
    await page.screenshot({path:path.join(evidence,engine+'-data-management-'+locale+'.png')});
    assert(await settings.locator('.legacy-settings-content').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
    await settings.getByTestId('data-rescue-menu').click();
@@ -1605,7 +1628,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.waitForFunction(rendered=>[...document.querySelectorAll('.workspace-avatar')].some(el=>el.src===rendered&&el.naturalWidth===64),rendered);
 
    if(!zh){
-    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
     const archive=await downloadCompatibility(page);
     assert.equal(JSON.parse(archive).localStorage.Portrait,rendered);
     await seedSettingsFixture(page,'FocusTodoStandalone.data.',{Portrait:previous});
@@ -1844,7 +1867,7 @@ function snapshot(page){return page.evaluate(async()=>{
     assert.deepEqual(Buffer.from(maxRow.originalDataUrl.split(',')[1],'base64'),small);
    }
    if(!zh){
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
     const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
     const expected=Object.fromEntries(Object.entries(saved.library).map(([id,row])=>{
      const {originalDataUrl,crop,...portable}=row;
@@ -1964,7 +1987,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await seedSettingsFixture(page,prefix,{Portrait:fixture.original,Theme:'custom_test','lexible-active-custom-theme':'custom_test','lexible-custom-themes':JSON.stringify({custom_test:{dataUrl:fixture.crop,thumbnail:fixture.thumb,originalDataUrl:fixture.original}})});
    await page.reload();await ready(page);await add(page,'Synthetic v3 task');
    await page.waitForFunction(key=>!!localStorage.getItem(key),prefix+'FocusTodo.forestState');
-   const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
+   const openAccount=async p=>{await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
    await openAccount(page);
    await page.setViewportSize({width:375,height:720});
    const before=await snapshot(page);
@@ -2076,7 +2099,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await context.addInitScript(()=>{window.Worker=undefined;window.CompressionStream=undefined});
    await page.reload();await ready(page);
    await page.waitForFunction(()=>!!localStorage.getItem('FocusTodoStandalone.data.FocusTodo.forestState'));
-   await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click();
+   await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click();
    const before=await snapshot(page);
    const title='Download full V3 backup';
    await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:title,exact:true}).click();
@@ -2102,7 +2125,7 @@ function snapshot(page){return page.evaluate(async()=>{
     const label=t('Download full V3 backup','下载完整 V3 备份');
     const openAccount=async p=>{
      await p.locator('[data-view=settings]').click();
-     await p.locator('[data-settings-tab=data]').click();
+     await p.locator('[data-settings-tab=account]').click();
     };
     const status=p=>p.locator('.legacy-backup-save-status');
     const none=t('No confirmation yet','还没有确认记录');
@@ -2305,7 +2328,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByTestId('prototype-theme').selectOption('dark');
    await page.waitForFunction(()=>document.documentElement.dataset.theme==='dark');
    await waitLogicalSetting(page,'FocusTodoStandalone.data.DarkMode','true');
-   await page.locator('[data-settings-tab=data]').click();
+   await page.locator('[data-settings-tab=account]').click();
    await page.setViewportSize({width:375,height:720});
    const beforeDark=await snapshot(page);
    await open.click();
@@ -2325,7 +2348,7 @@ function snapshot(page){return page.evaluate(async()=>{
    await page.getByRole('button',{name:'Profile',exact:true}).click();await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).fill('Review user');await page.getByTestId('settings-page').getByLabel('Name',{exact:true}).press('Tab');await page.waitForFunction(()=>localStorage.getItem('FocusTodoStandalone.data.cookie.NAME')===btoa('Review user'));
    const buffer=await downloadCompatibility(page),backup=JSON.parse(buffer);
    assert.equal(backup.indexedDB.Task.length,1);assert.equal(backup.localStorage.WorkInterval,'1800');assert.equal(backup.localStorage.Theme,'Ocean');
-   await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=data]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
+   await add(page,'Keep on cancel');await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=account]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles({name:'generated.json',mimeType:'application/json',buffer});const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();assert.equal((await store(page,'Task')).length,2,'Inspection itself must not replace data');await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button:not(.primary)').click();await modal.getByRole('button',{name:'Replace data and import',exact:true}).waitFor({state:'visible'});assert.equal(await page.getByTestId('settings-page').isVisible(),true);assert.equal(await modal.isVisible(),true);assert.equal((await store(page,'Task')).length,2);
    await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});assert.equal((await store(page,'Task')).length,1);assert.equal((await store(page,'Task'))[0].name,'Backup original');assert.equal(await page.evaluate(()=>localStorage.getItem('FocusTodoStandalone.data.WorkInterval')),'1800');assert.equal((await logicalSettings(page))['FocusTodoStandalone.data.Theme'],'Ocean');
   });
   await run(browser,engine,'reminder read keys and latest-only update read behavior',async({page})=>{
@@ -2362,7 +2385,7 @@ function snapshot(page){return page.evaluate(async()=>{
   });
   await run(browser,engine,'review demo imports through the product UI and secondary pages return to the original task',async({page})=>{
    await add(page,'Review return selection');await page.getByRole('button',{name:'Review return selection',exact:true}).click();await page.getByRole('button',{name:'Local profile',exact:true}).click();await page.locator('.workspace-profile-menu').getByRole('menuitem').first().click();await page.locator('.legacy-settings[data-tab=account] .legacy-account-row input[required]').waitFor();await page.keyboard.press('Escape');await page.getByLabel('Name',{exact:true}).waitFor();assert.equal(await page.getByLabel('Name',{exact:true}).inputValue(),'Review return selection');
-   await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=data]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles(path.join(root,'docs/acceptance/2.0.0-dr/demo.json'));const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});
+   await page.locator('[data-view="settings"]').click();await page.locator('[data-settings-tab=account]').click();const choosing=page.waitForEvent('filechooser');await page.getByRole('button',{name:'Import data',exact:true}).click();await(await choosing).setFiles(path.join(root,'docs/acceptance/2.0.0-dr/demo.json'));const modal=page.locator('.legacy-backup-restore');await modal.locator('.legacy-backup-analysis').waitFor();await modal.getByRole('button',{name:'Replace data and import',exact:true}).click();await page.locator('.legacy-task-delete button.primary').click();await modal.waitFor({state:'hidden'});
    const focusRecords = await store(page,'Pomodoro');
    assert.equal((await store(page,'Task')).length,8);
    assert.equal(focusRecords.length,28);

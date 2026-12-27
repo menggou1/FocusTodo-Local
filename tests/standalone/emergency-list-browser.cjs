@@ -36,7 +36,7 @@ async function snapshot(page){
 }
 async function profile(page){
     await page.locator('[data-view=settings]').click();
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
 }
 async function ready(page,url){
     await page.clock.setFixedTime(clock);await page.goto(url);await page.getByTestId('app-shell').waitFor();

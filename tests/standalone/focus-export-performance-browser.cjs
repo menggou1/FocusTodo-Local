@@ -51,9 +51,10 @@ async function measure(page,action,wait){
     try{
         const p=h.page;await p.clock.setFixedTime(at);await p.goto(origin+'/index.html');await p.getByTestId('app-shell').waitFor();
         const fixture=await seed(p);await p.reload();await p.getByTestId('app-shell').waitFor();
-        await p.locator('[data-view=reports]').click();const reports=p.getByTestId('reports-page');
+        await p.locator('[data-view=reports]').click();
         const name=t('Export focus statistics CSV','导出专注统计 CSV');
-        await reports.getByRole('button',{name,exact:true}).click();const dialog=p.getByRole('dialog',{name,exact:true});
+        await p.getByRole('button',{name:t('Export','导出'),exact:true}).click();
+        await p.locator('.focus-report-menu').getByRole('button',{name,exact:true}).click();const dialog=p.getByRole('dialog',{name,exact:true});
         const period=dialog.getByRole('combobox',{name:t('Period','日期范围'),exact:true});
         const list=dialog.getByRole('combobox',{name:t('List filter','清单筛选'),exact:true});
         const start=dialog.getByLabel(t('Start date','开始日期'),{exact:true}),end=dialog.getByLabel(t('End date (inclusive)','结束日期（含当天）'),{exact:true});

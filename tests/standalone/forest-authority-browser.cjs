@@ -81,7 +81,7 @@ async function snapshot(page){
         assert.equal(ledger.pending.length,0);assert.equal(ledger.focusPaid['id:authority-focus'],30);
         await peer.screenshot({path:path.join(evidence,'authority-after-claim.png')});
         await peer.getByTestId('close-page').click();
-        await peer.locator('[data-view=settings]').click();await peer.locator('[data-settings-tab=data]').click();
+        await peer.locator('[data-view=settings]').click();await peer.locator('[data-settings-tab=account]').click();
         await peer.getByTestId('data-export-menu').click();await peer.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
         const [file]=await Promise.all([peer.waitForEvent('download'),peer.getByRole('button',{name:'Download backup',exact:true}).click()]);
         const archive=await readV3Download(file);

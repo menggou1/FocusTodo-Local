@@ -51,7 +51,7 @@ async function version(p,value){
         tx.oncomplete=()=>{db.close();resolve()};tx.onabort=()=>{db.close();reject(tx.error)};
     };q.onerror=()=>reject(q.error)}),{dbName,value});
 }
-const profile=async p=>{if(!await p.locator('[data-settings-tab=data]').isVisible())await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=data]').click()};
+const profile=async p=>{if(!await p.locator('[data-settings-tab=account]').isVisible())await p.locator('[data-view=settings]').click();await p.locator('[data-settings-tab=account]').click()};
 async function layout(p){assert(await p.locator('.migration-storage-check').evaluate(el=>{const body=el.querySelector('.migration-storage-scroll'),r=el.getBoundingClientRect(),f=el.querySelector('footer').getBoundingClientRect();return r.width<=innerWidth&&r.bottom<=innerHeight+1&&body.scrollWidth<=body.clientWidth+1&&f.bottom<=r.bottom+1}))}
 (async()=>{
  fs.mkdirSync(evidence,{recursive:true});
@@ -75,7 +75,7 @@ async function layout(p){assert(await p.locator('.migration-storage-check').eval
     await profile(p);await p.locator('[data-settings-tab=appearance]').click();
     await p.getByRole('button',{name:'Synthetic blue',exact:true}).locator('img').first().waitFor();
     assert.equal(await p.getByRole('button',{name:'Synthetic blue',exact:true}).locator('img').first().getAttribute('src'),images[1]);
-    await p.locator('[data-settings-tab=data]').click();
+    await p.locator('[data-settings-tab=account]').click();
     const title=t('Migration storage check · Local image integrity','迁移前空间预检 · 本地图片完整性'),dialog=p.getByRole('dialog',{name:title});
     const prep=dialog.getByRole('region',{name:t('Resource import preparation','资源导入准备')});
     const staging=dialog.getByRole('region',{name:t('Image staging trial','图片暂存试运行')});

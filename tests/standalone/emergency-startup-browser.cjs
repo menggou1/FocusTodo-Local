@@ -142,7 +142,7 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(await snapshot(q),emptyProtected);
     await q.getByRole('button',{name:'Close',exact:true}).click();
     await q.getByRole('link',{name:'Return to normal startup'}).click();await q.getByTestId('app-shell').waitFor();
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     for(const [title,bytes] of [['Restore emergency list',listBytes],['Restore emergency list',nestedBytes],['Restore emergency focus history',focusBytes]]){
         await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:title,exact:true}).click();
         const dialog=q.getByRole('dialog',{name:title,exact:true});
@@ -167,7 +167,7 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(restored.tables.Schedule,[schedule]);
     const forestKey=(standalone?'FocusTodoStandalone.data.':'')+'FocusTodo.forestState';
     assert.equal(restored.storage[forestKey],emptyProtected.storage[forestKey]);
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByTestId('data-export-menu').click();await q.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
     const v3=q.getByRole('dialog',{name:'Download full V3 backup'});
     const [full]=await Promise.all([q.waitForEvent('download'),v3.getByRole('button',{name:'Download backup',exact:true}).click()]);
@@ -181,7 +181,7 @@ async function layout(p){assert(await p.locator('.rescue-card').evaluate(el=>{co
     assert.deepEqual(portable.indexedDB.Pomodoro,[recoveredFocus,{...record,emergencyHistory:true}]);
     await v3.getByRole('button',{name:'Close',exact:true}).click();
     await ready(empty,url);
-    await empty.locator('[data-view=settings]').click();await empty.locator('[data-settings-tab=data]').click();
+    await empty.locator('[data-view=settings]').click();await empty.locator('[data-settings-tab=account]').click();
     await empty.getByRole('button',{name:'Inspect V3 backup',exact:true}).click();
     const inspector=empty.getByRole('dialog',{name:'Inspect V3 backup',exact:true});
     await inspector.locator('input[type=file]').setInputFiles(await full.path());

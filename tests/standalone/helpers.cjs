@@ -230,7 +230,7 @@ async function diagnoseClick(page, name, selector, click) {
 }
 
 async function downloadCompatibility(page) {
-    await page.locator('[data-settings-tab=data]').click();
+    await page.locator('[data-settings-tab=account]').click();
     await page.getByTestId('data-export-menu').click();
     await page.getByTestId('backup-v2-compat').click();
     const dialog = page.locator('.legacy-backup-export');

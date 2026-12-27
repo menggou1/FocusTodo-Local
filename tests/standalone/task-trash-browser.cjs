@@ -68,7 +68,7 @@ async function sidebarVisible(page,on){
     await page.getByTestId('close-page').click();
     await page.getByTestId('close-page').waitFor({state:'detached'});
 }
-async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=data]').click()}
+async function profile(page){await page.locator('[data-view=settings]').click();await page.locator('[data-settings-tab=account]').click()}
 async function archive(page){
     await profile(page);
     await page.getByTestId('data-export-menu').click();await page.getByRole('button',{name:'Download full V3 backup',exact:true}).click();
@@ -952,7 +952,6 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
         const box=node=>node.getBoundingClientRect();
         return {
             headingGap:box(summary).top-box(heading).bottom,
-            barInset:box(el).left-box(summary).left,
             barHeight:box(summary).height,
             barBackground:getComputedStyle(summary).backgroundColor,
             barMargin:getComputedStyle(summary).marginBottom,
@@ -974,7 +973,10 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
                 const db=open.result,tx=db.transaction(['Project','Task'],'readwrite');
                 tx.objectStore('Project').put({id:'header-reference-list',type:1000,state:0,order:1000,name:listName,parentId:'',color:'4670F6'});
                 const tasks=tx.objectStore('Task');
-                for(let i=0;i<count;i++)tasks.put({id:'header-deleted-'+i,projectId:'header-reference-list',name:'Example '+i,state:-1,isFinished:false});
+                for(let i=0;i<count;i++)tasks.put({
+                    id:'header-deleted-'+i,projectId:'header-reference-list',name:'Example '+i,state:-1,isFinished:false,order:i,
+                    ...(i<2?{trash:{version:3,id:'header-group-'+i,deletedAt:1000+i,children:[]}}:{}),
+                });
                 tx.oncomplete=()=>{db.close();resolve()};
                 tx.onabort=()=>{db.close();reject(tx.error)};
             };
@@ -999,11 +1001,45 @@ async function headerParity(browser,origin,url,locale,colorScheme,width){
             assert.equal(await bar.locator('.workspace-summary-item').count(),1);
             assert.equal(await page.locator('main .workspace-add-task').count(),0);
             assert.deepEqual(await metrics(),ordinary);
+            const center=await item.evaluate(el=>{
+                const item=el.getBoundingClientRect(),bar=el.parentElement.getBoundingClientRect();
+                return Math.abs(item.left+item.width/2-bar.left-bar.width/2);
+            });
+            assert(center<1,'Trash summary is horizontally centered');
+            if(count)assert.deepEqual(await page.locator('.trash-task-name').allTextContents().then(names=>names.slice(0,2)),['Example 1','Example 0']);
             const label=item.locator('.workspace-summary-title');
             assert(await label.evaluate(el=>el.scrollWidth<=el.clientWidth));
             const bounds=await total.boundingBox();
             assert(bounds.x>=0&&bounds.x+bounds.width<=width);
             await shot(String(count));
+        }
+        if(!zh){
+            await page.evaluate(()=>new Promise((resolve,reject)=>{
+                const open=indexedDB.open('PomodoroDB6',4);
+                open.onerror=()=>reject(open.error);
+                open.onsuccess=()=>{
+                    const db=open.result,tx=db.transaction(['Project','Task','Subtask','Schedule','Pomodoro'],'readwrite');
+                    for(const [suffix,deletedAt] of [['older',2000],['newer',3000]]){
+                        const marker={version:1,deletedAt,previousState:0};
+                        const taskId='focus-parent-'+suffix;
+                        const endDate=Date.UTC(2026,0,1);
+                        tx.objectStore('Task').put({id:taskId,projectId:'header-reference-list',state:0,name:'Focus '+suffix});
+                        tx.objectStore('Project').put({id:'list-'+suffix,state:-1,type:1000,name:'List '+suffix,projectTrash:{...marker,id:'group-'+suffix,tasks:[],edges:[]}});
+                        tx.objectStore('Subtask').put({id:'subtask-'+suffix,taskId,state:-1,name:'Subtask '+suffix,subtaskTrash:marker});
+                        tx.objectStore('Schedule').put({id:'schedule-'+suffix,state:-1,name:'Schedule '+suffix,scheduleTrash:marker,endDate,interval:60});
+                        tx.objectStore('Pomodoro').put({id:'focus-'+suffix,taskId,state:-1,focusTrash:marker,endDate,interval:60,pomodoroInterval:60});
+                    }
+                    tx.oncomplete=()=>{db.close();resolve()};
+                    tx.onabort=()=>{db.close();reject(tx.error)};
+                };
+            }));
+            await page.reload();await ready(page);await select(page,trash);
+            for(const [region,label] of [['Deleted lists and categories','List'],['Deleted subtasks','Subtask'],['Deleted schedules','Schedule'],['Deleted focus records','Focus']]){
+                const items=page.getByRole('region',{name:region,exact:true}).getByRole('listitem');
+                await items.nth(1).waitFor();
+                assert.match(await items.nth(0).innerText(),new RegExp(label+' newer'));
+                assert.match(await items.nth(1).innerText(),new RegExp(label+' older'));
+            }
         }
         assert.deepEqual(h.errors,[]);assert.deepEqual(h.external,[]);
         console.log('PASS production Trash header '+locale+' '+colorScheme+' '+width+': shared bar metrics, zero and 128 tasks, no composer');

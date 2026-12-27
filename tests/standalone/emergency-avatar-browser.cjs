@@ -70,7 +70,7 @@ async function main(){
         await source.screenshot({path:path.join(evidence,'avatar-rescue-export.png')});
 
         const target=await open(browser,origin);
-        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         await target.getByTestId('data-rescue-menu').click();
         await target.getByRole('button',{name:'Restore emergency avatar',exact:true}).click();
         const dialog=target.getByRole('dialog',{name:'Restore emergency avatar'});
@@ -99,7 +99,7 @@ async function main(){
         await dialog.getByRole('button',{name:'Close',exact:true}).click();
         await target.reload();await target.getByTestId('app-shell').waitFor();
         assert.equal((await logicalSettings(target)).Portrait,images.portrait);
-        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=data]').click();
+        await target.locator('[data-view=settings]').click();await target.locator('[data-settings-tab=account]').click();
         await target.getByTestId('data-export-menu').click();await target.getByRole('button',{name:'Download full V3 backup'}).click();
         const v3=target.getByRole('dialog',{name:'Download full V3 backup'});
         const [full]=await Promise.all([target.waitForEvent('download'),v3.getByRole('button',{name:'Download backup'}).click()]);

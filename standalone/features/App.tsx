@@ -229,9 +229,13 @@ function Workspace({storageReady}:{storageReady:boolean}) {
   useLayoutEffect(() => {
     if (searching && selected && !selectedTask) select('');
   }, [searching, selected, selectedTask]);
-  const active = searchResults ?? (project?.type === 3000 ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id))) : project && isTasks
-    ? ordered(services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, !!completedView)) : []);
-  const trashRows = trashView ? [...active] : [];
+  const projectTasks = project && isTasks
+    ? services.business.tasksInView({ id: completedView ? '' : project.id, type: completedView ? 7000 : number(project.type) }, completedView)
+    : [];
+  const trashRows = trashView ? [...projectTasks] : [];
+  const active = searchResults ?? (trashView ? trashRows : project?.type === 3000
+    ? ordered(snapshot.tasks.filter(row => row.state === 0 && !row.isFinished && String(row.tags).split(',').includes(project.id)))
+    : ordered(projectTasks));
   const listTrashMembers=useMemo(()=>new Set(snapshot.projects.filter(isRecycledProject)
     .flatMap(row=>row.projectTrash.tasks.map(task=>task.id))),[snapshot.projects]);
   const allDeletedItems=useMemo(()=>snapshot.schedules.filter(isRecycledSchedule).length+
@@ -434,11 +438,10 @@ function Workspace({storageReady}:{storageReady:boolean}) {
 
   const pointerTaskDrag = useRowDrag<TaskDrag>({
     start(source) { setDragSource(source); setDragId(source.row.id); },
-    move(source, x, y, preview) {
+    move(source, x, y) {
       const currentView = source.viewKey === dragViewKey;
       const point = document.elementFromPoint(x, y);
       const target = currentView ? sidebarDropTarget(point,source.row) : null;
-      preview.toggleAttribute('data-sidebar-target', !!target);
       if (!currentView) { clearTaskDrag(); return; }
       setSidebarTarget(target?.project.id || '');
       const group = point?.closest<HTMLElement>('.workspace-task-group');
@@ -613,7 +616,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
             </>}
           </div>}</div>
           {!searching && !completedView && <div className="workspace-summary" data-trash-summary={trashView||undefined}>
-            {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length+deletedItemCount}</span>} label={deletedItemCount?(services.language.locale.startsWith('zh')?'回收站项目':'Items in Trash'):text.trashTotal}/> : <>
+            {trashView ? <TaskSummaryItem value={<span className="workspace-summary-number" data-testid="trash-total">{trashRows.length+deletedItemCount}</span>} label={text.trashTotal}/> : <>
               <TaskSummaryItem value={duration(estimatedSeconds)} label={text.estimatedTime}/>
               <TaskSummaryItem value={<span className="workspace-summary-number">{active.filter(row => !row.isFinished).length}</span>} label={services.language.locale.startsWith('zh')?'待完成任务':'Tasks to be Completed'}/>
               {!summaryPresetOnly&&<>
@@ -661,7 +664,7 @@ function Workspace({storageReady}:{storageReady:boolean}) {
             {(trashRows.length>0||trashSelection)&&<button type="button" onClick={()=>{
               setRestoredCount(0);setPurgedCount(0);setTrashSelection(trashSelection?null:new Set());
             }}>{trashSelection?text.cancel:text.trashSelect}</button>}
-            {!trashSelection&&<EmptyTrash/>}
+            <EmptyTrash selectingTasks={!!trashSelection} onCleared={()=>setTrashSelection(null)}/>
             {trashSelection?<>
               <span role="status">{text.trashBatchSelected.replace('{count}',String(selectedTrashRows.length))}</span>
               <button type="button" ref={batchReviewButton} disabled={!selectedTrashRows.length||busy||blocked}
@@ -686,11 +689,11 @@ function Workspace({storageReady}:{storageReady:boolean}) {
           {trashView&&<ScheduleTrash snapshot={snapshot}/>}
           {trashView&&<FocusTrash snapshot={snapshot}/>}
           {trashView&&<ProjectTrash projects={snapshot.projects}/>}
-          {!completedView&&!visibleActive.length&&!finished.length&&!deletedItemCount&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
+          {!completedView&&!visibleActive.length&&!trashRows.length&&!finished.length&&!deletedItemCount&&<div className="workspace-empty" data-search={view.kind==='search'||undefined}><div className="workspace-empty-art" aria-hidden="true"/><div className="workspace-empty-title">{trashView?text.trashEmpty:services.language.legacyText(view.kind==='search'?'tsk_no_search_result':'pomo_no_task')}</div>{!trashView&&view.kind!=='search'&&<div className="workspace-empty-desc">{services.language.legacyText('tsk_empty_tip')}</div>}</div>}
           {completedSection && <div className="workspace-completed-section"><button className="workspace-completed-toggle" data-task-motion-id="completed-toggle" aria-expanded={showCompleted} onClick={() => setShowCompleted(value => !value)}>{showCompleted ? text.hideCompleted : text.showCompleted}</button>
             {completedTaskGroups(finished,services.language.locale).map(group=><section className="workspace-task-group" key={group.id}><h2 data-task-motion-id={'completed-heading:'+group.id}>{group.title}</h2><ul className="workspace-tasks" aria-label={text.completed+': '+group.title}>{group.rows.map(task=>taskRow(task,group.rows,'completed'))}</ul></section>)}</div>}
           {(completedView||project?.id==='id-deadline-today')&&<History active={completedView} openTask={openHistoryTask}/>}
-        </div> : view.kind === 'settings' ? <Settings/> : view.kind==='reports'?<Reports openTask={openTask}/>:view.kind==='forest'?<Forest/>:project?.type===7001?<Calendar startTask={(id,child)=>{void startTask(id,child)}} openTask={openTask}/>:null}
+        </div> : view.kind === 'settings' ? <Settings/> : view.kind==='forest'?<Forest/>:project?.type===7001?<Calendar startTask={(id,child)=>{void startTask(id,child)}} openTask={openTask}/>:null}
               {selectedTask && isTasks && <TaskDetails key={selectedTask.id} task={selectedTask} projects={projects} subtasks={snapshot.subtasks} close={closeTaskDetails} onStart={() => navigate({ kind: 'timer' })} />}
       </main>
       
@@ -715,6 +718,6 @@ function Workspace({storageReady}:{storageReady:boolean}) {
     }}/>}
     {taskMenu && menuTask && <TaskContextMenu remove={setDeletingTask} restore={trashView?restoreFromMenu:undefined} inspectDeletion={trashView?setInspectingTrashTask:undefined} listOwned={listTrashMembers.has(menuTask.id)} key={menuTask.id} task={menuTask} x={taskMenu.x} y={taskMenu.y} close={closeTaskMenu} />}
   {deletingTask&&<TaskDeleteDialog task={deletingTask} close={()=>{setDeletingTask(null)}}/>}
-  {overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} full={overlay==='reports'} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:overlay==='reports'?<Reports openTask={openTask}/>:<Forest/>}</PageOverlay>}
+  {overlay==='reports'?<Reports openTask={openTask} close={()=>setOverlay(null)}/>:overlay&&<PageOverlay title={overlay==='forest'?(services.language.locale.startsWith('zh')?'专注森林':'Focus forest'):text[overlay]} close={()=>setOverlay(null)}>{overlay==='settings'?<Settings initialTab={settingsTab}/>:<Forest/>}</PageOverlay>}
   </div>;
 }

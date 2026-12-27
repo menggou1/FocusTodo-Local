@@ -9,7 +9,7 @@ export function ScheduleTrash({snapshot}:{snapshot:BusinessSnapshot}){
     const {services,run,busy,blocked}=useWorkspace();
     const t=(zh:string,en:string)=>services.language.locale.startsWith('zh')?zh:en;
     const [selected,setSelected]=useState<Set<string>>(new Set());
-    const rows=snapshot.schedules.filter(isRecycledSchedule);
+    const rows=snapshot.schedules.filter(isRecycledSchedule).sort((a,b)=>Number(b.scheduleTrash.deletedAt)-Number(a.scheduleTrash.deletedAt)||a.id.localeCompare(b.id));
     const selection=rows.filter(row=>selected.has(row.id));
     const stale=selection.length!==selected.size;
     if(!rows.length)return null;

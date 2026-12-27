@@ -133,8 +133,12 @@ function pngSize(bytes,width,height) {
             const reports=page.getByTestId('reports-page');
             const cardName=t('Focus keepsake card','专注纪念卡片'),csvName=t('Export focus statistics CSV','导出专注统计 CSV');
             const card=page.getByRole('dialog',{name:cardName,exact:true}),csv=page.getByRole('dialog',{name:csvName,exact:true});
-            const openCard=reports.getByRole('button',{name:cardName,exact:true});
-            await openCard.focus();await page.keyboard.press('Enter');
+            const exportMenu=page.getByRole('button',{name:t('Export','导出'),exact:true});
+            const openExport=async name=>{await exportMenu.click();await page.locator('.focus-report-menu').getByRole('button',{name,exact:true}).click()};
+            await exportMenu.focus();await page.keyboard.press('Enter');
+            const firstFormat=page.locator('.focus-report-menu button').first();
+            assert(await firstFormat.evaluate(element=>element===document.activeElement));
+            await page.keyboard.press('Enter');
             const period=card.getByRole('combobox',{name:t('Period','日期范围'),exact:true});
             await period.focus();await page.keyboard.press('Enter');await page.keyboard.press('ArrowUp');await page.keyboard.press('Enter');
             assert.equal(await period.inputValue(),'year');
@@ -239,11 +243,10 @@ function pngSize(bytes,width,height) {
             pngSize(await download(page,pngButton),900,960);
             await card.getByText(t('No records for this period','该区间没有记录'),{exact:true}).waitFor({state:'attached'});
             await page.keyboard.press('Escape');await card.waitFor({state:'detached'});
-            assert(await openCard.evaluate(el=>el===document.activeElement));
+            assert(await exportMenu.evaluate(el=>el===document.activeElement));
 
             await page.setViewportSize({width:375,height:720});
-            const openCsv=reports.getByRole('button',{name:csvName,exact:true});
-            await openCsv.click();
+            await openExport(csvName);
             await csv.getByRole('combobox',{name:t('Period','日期范围'),exact:true}).selectOption('custom');
             await setDates(csv,'2026-03-07','2026-03-08');
             await list(csv).selectOption('list:projection');
@@ -266,17 +269,23 @@ function pngSize(bytes,width,height) {
             let cancelledDownloads=0;page.on('download',()=>cancelledDownloads++);
             await page.keyboard.press('Escape');await csv.waitFor({state:'detached'});
             assert.equal(cancelledDownloads,0);
-            assert(await openCsv.evaluate(el=>el===document.activeElement),'Escape restores focus to the CSV opener');
+            assert(await exportMenu.evaluate(el=>el===document.activeElement),'Escape restores focus to the CSV opener');
 
             const jsonName=t('Export focus records JSON','导出专注记录 JSON');
-            const openJson=reports.getByRole('button',{name:jsonName,exact:true});
-            const actions=reports.locator('.focus-report-actions button');
-            assert.equal(await actions.count(),3);
-            for(const action of await actions.all()){
-                const box=await action.boundingBox();
-                assert(box&&box.x>=0&&box.x+box.width<=375,JSON.stringify(box));
+            const box=await exportMenu.boundingBox(),closeBox=await page.getByTestId('close-page').boundingBox();
+            assert(box&&closeBox&&box.x>=0&&box.x+box.width<=closeBox.x,JSON.stringify({box,closeBox}));
+            await exportMenu.click();
+            const menu=page.locator('.focus-report-menu');
+            assert.equal(await menu.getByRole('button').count(),3);
+            for(const action of await menu.getByRole('button').all()){
+                const actionBox=await action.boundingBox();
+                assert(actionBox&&actionBox.x>=0&&actionBox.x+actionBox.width<=375,JSON.stringify(actionBox));
             }
-            await openJson.click();
+            await page.keyboard.press('Escape');
+            await menu.waitFor({state:'detached'});
+            assert(await exportMenu.evaluate(el=>el===document.activeElement));
+            await exportMenu.click();
+            await menu.getByRole('button',{name:jsonName,exact:true}).click();
             const json=page.getByRole('dialog',{name:jsonName,exact:true});
             const jsonButton=json.getByRole('button',{name:t('Download JSON','下载 JSON'),exact:true});
             await json.getByRole('combobox',{name:t('Period','日期范围'),exact:true}).selectOption('custom');
@@ -342,7 +351,7 @@ function pngSize(bytes,width,height) {
             await page.evaluate(()=>window.restoreJsonDownload());
             assert.equal((await download(page,jsonButton,fileName)).toString('utf8'),'[]');
             await page.keyboard.press('Escape');await json.waitFor({state:'detached'});
-            assert(await openJson.evaluate(el=>el===document.activeElement),'Escape restores focus to the JSON opener');
+            assert(await exportMenu.evaluate(el=>el===document.activeElement),'Escape restores focus to the JSON opener');
             assert.equal(await reports.getByTestId('report-total').count(),1);
             const after=await persisted(page);
             const changed=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])]

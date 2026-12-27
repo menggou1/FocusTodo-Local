@@ -18,6 +18,10 @@
 
 - 2026-12-06 · 将试用发现的森林、签到奖励、备份、预设、弹窗、裁剪及拖放体验一并纳入 [3.0.0 计划](plan/3.0.0.md#体验反馈继续建设与修正已有功能)；与其他未完成项同级。同日补记回收站顶部和普通清单的对齐，以及精确构建的独立验收要求。本条仅更新计划，下面早期记录是当时的实现与证据，不代表已经完成新要求。
 
+## 工作区交互与设置调整
+
+本批范围为回收站布局、删除时间排序和清空入口，工作区任务拖放，报表导出入口，账号内的数据管理，以及森林阳光与抽屉交互。验收覆盖实际拖放、清空确认、三种导出、账号设置搜索，以及森林首帧和背景加载失败时的阳光显示。
+
 ## 历史开发与验收记录
 
 - 2026-12-24 · 发布阻断修复批次从 `f9c1991` 实施受保护的关联回收组独立／受限批量永久删除，保留 50 组及 2,000 条写入预算，维护清单剩余成员和暂停阳光账本。在原严格阈值下复跑 E28 108 对，12 项明确批准差异，未批准差异 0。Windows Firefox 图鉴保留原 12 级和布局断言，替换重复崩溃的定位器量测调用并同步图片实际加载等待。性能交替复测及 DOM 时序诊断见[最终阻断修复证据](https://github.com/menggou1/FocusTodo-Local/blob/dev/docs/acceptance/3.0.0-final-blockers.md)。 Verified linked Trash selections reuse the complete-empty atomic settlement. The E28 review is scoped to the exact approved property values, and the Firefox guide retains its original artwork and checks.

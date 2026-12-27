@@ -122,6 +122,8 @@ html,body,#root{height:100%;width:100%}body{overflow:auto}.workspace-shell{width
 .workspace-layout.has-details .workspace-sidebar{padding-top:0}
 
 /* R1: the two-statistic presets keep equal halves, as in StatisticsRegion. */
+.workspace-summary[data-trash-summary]{justify-content:center}
+.workspace-summary[data-trash-summary]>.workspace-summary-item{max-width:100%}
 .workspace-summary:has(>.workspace-summary-item:last-child:nth-child(2))>.workspace-summary-item{max-width:50%}
 .workspace-task>input[data-repeat]{background-image:url('../../public/img/task_repeat_no_priority.png')}
 .workspace-task[data-priority='1']>input[data-repeat]{background-image:url('../../public/img/task_repeat_low_priority.png')}

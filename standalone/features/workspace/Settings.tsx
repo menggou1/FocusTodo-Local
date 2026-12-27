@@ -80,8 +80,8 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     return()=>{active=false};
   },[modal,services]);
   useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspectImport(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
-  const labels:Record<string,string>={account:legacy('usr_acct'),data:t('数据管理','Data management'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),presets:t(...presetLabel),about:legacy('abt')};
-  const navIcons:Record<string,string>={account:'account',data:'general',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
+  const labels:Record<string,string>={account:legacy('usr_acct'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),presets:t(...presetLabel),about:legacy('abt')};
+  const navIcons:Record<string,string>={account:'account',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
   const minuteOptions=useMemo(()=>Array.from({length:480},(_,i)=><option key={i+1} value={i+1} data-search-value={(i+1)*60}>{legacy('pomo_min',i+1)}</option>),[legacy,services.language.locale]);
   const duration=(key:'workInterval'|'shortBreakInterval'|'longBreakInterval',label:string,accessible:string)=><div className="domain-setting" key={key}><span>{label}</span><SettingsSelect aria-label={accessible} value={prefs[key]/60} disabled={busy||blocked} onChange={e=>{void change(key,Math.round(Number(e.target.value)*60))}}>{minuteOptions}{!Number.isInteger(prefs[key]/60)&&<option value={prefs[key]/60}>{legacy('pomo_min',prefs[key]/60)}</option>}</SettingsSelect></div>;
@@ -165,9 +165,9 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     <button type="button" disabled={busy||blocked} onClick={()=>avatarInput.current?.click()}>{legacy('usr_upload')}</button>
     <input ref={avatarInput} type="file" hidden accept="image/png,image/jpeg,image/gif" aria-label={legacy('usr_portrait')} disabled={busy||blocked} onChange={event=>{
       const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)setAvatarFile(file);
-    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label></>}
-    {tab==='data'&&<><h2 className="workspace-sr">{labels.data}</h2>
-      <h3 className="legacy-settings-category">{t('备份与恢复','Backup and restore')}</h3>
+    }}/></div></div><label className="legacy-account-row"><span>{legacy('usr_username')}</span><input aria-label={text.name} required maxLength={50} value={name} onChange={e=>setName(e.target.value)} onBlur={()=>{void saveName()}} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();e.currentTarget.blur()}}}/></label>
+      <section className="legacy-account-data" aria-label={t('数据管理','Data management')}>
+      <hr/><h3 className="legacy-settings-category">{t('备份与恢复','Backup and restore')}</h3>
       <div className="legacy-account-row"><span>V1 JSON · V2 Gzip · V3</span><button type="button" onClick={()=>openBackup('restore')} disabled={busy||blocked}>{t('导入数据','Import data')}</button></div>
       <div className="legacy-account-row"><span>{t('完整或兼容备份','Full or compatibility backup')}</span><button type="button" data-testid="data-export-menu" onClick={()=>setDataMenu('export')}>{t('导出数据','Export data')}</button></div>
       <div className="legacy-account-row"><span>{t('只读备份检查','Read-only backup checks')}</span><div className="legacy-account-actions"><button type="button" onClick={()=>setCheckingBackup(true)}>{t('检查历史备份','Check historical backup')}</button><button type="button" onClick={()=>setV3Backup('inspect')}>{t('检查 V3 备份','Inspect V3 backup')}</button></div></div>
@@ -184,6 +184,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
       <div className="legacy-account-row"><span>{t('按数据类别救援','Rescue by data category')}</span><button type="button" data-testid="data-rescue-menu" onClick={()=>setDataMenu('rescue')}>{t('选择操作','Choose action')}</button></div>
       <hr/><h3 className="legacy-settings-category">{t('危险操作','Danger zone')}</h3>
       <div className="legacy-account-row"><span>{t('删除全部数据','Delete all data')}</span><button type="button" className="danger" onClick={()=>openBackup('reset')} disabled={busy||blocked}>{t('删除数据','Delete data')}</button></div>
+      </section>
     </>}
     {tab==='about'&&<section className="legacy-about" aria-label={labels.about}>
       <div className="legacy-account-row">

@@ -116,7 +116,7 @@ async function main() {
             };
         });
         await page.locator('[data-view=settings]').click();
-        await page.locator('[data-settings-tab=data]').click();
+        await page.locator('[data-settings-tab=account]').click();
         const restoreTimes=[];
         async function restore() {
             const [chooser]=await Promise.all([

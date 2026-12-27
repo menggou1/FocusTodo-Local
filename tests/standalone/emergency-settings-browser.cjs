@@ -94,7 +94,7 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     await timer.getByRole('button',{name:t('暂停','Pause'),exact:true}).click();await q.locator('[data-testid=timer-expanded][data-state=pause]').waitFor();
     await timer.getByRole('button',{name:close,exact:true}).click();
     if(zh)await q.setViewportSize({width:375,height:720});
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     const open=async()=>{await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:title,exact:true}).click()};
     const dialog=q.getByRole('dialog',{name:title,exact:true}),load=async data=>dialog.locator('input[type=file]').setInputFiles({name:'source.ftrescue',mimeType:'application/octet-stream',buffer:data});
     const preview=async()=>{await load(bytes);await dialog.getByRole('region',{name:summary}).waitFor()};
@@ -146,7 +146,7 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
 
     await set(q,{AutoWork:'false',AutoBreak:'true',BanBreak:'false',Countdown:'true'});
     const behaviorBefore=await snapshot(q);
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:behaviorTitle,exact:true}).click();
     const behavior=q.getByRole('dialog',{name:behaviorTitle,exact:true});
     const chooseBehavior=data=>behavior.locator('input[type=file]').setInputFiles({name:'behavior.ftrescue',mimeType:'application/octet-stream',buffer:data});
@@ -191,7 +191,7 @@ async function layout(p,selector='.rescue-card'){assert(await p.locator(selector
     await shot(p,'sound-download');
     await set(q,{BgMusic:'bgm_Rain'});
     const soundBefore=await snapshot(q);
-    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=data]').click();
+    await q.locator('[data-view=settings]').click();await q.locator('[data-settings-tab=account]').click();
     await q.getByTestId('data-rescue-menu').click();await q.getByRole('button',{name:soundTitle,exact:true}).click();
     const sound=q.getByRole('dialog',{name:soundTitle,exact:true});
     const showSound=async()=>{
