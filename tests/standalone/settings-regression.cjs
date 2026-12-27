@@ -38,7 +38,7 @@ const engines=(process.env.FOCUS_STANDALONE_ENGINES||'chromium').split(',');
   // Keep Firefox chooser interception enabled between selections.
   p.on('filechooser',()=>{});
   async function openImportChooser(){
-   await open('data');
+   await open('account');
    const [chooser]=await Promise.all([p.waitForEvent('filechooser'),importButton.click()]);
    return chooser;
   }

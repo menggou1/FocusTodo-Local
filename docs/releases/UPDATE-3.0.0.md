@@ -22,4 +22,6 @@ Windows Chromium、Firefox、WebKit 通过合成资料的账本切换、关联�
 
 首个正式候选 `01f6dd7` 的三项 Node 24 作业都因旧测试要求拖放预览降为 42% 透明度而失败。现有交互要求预览不闪烁，修正后的回归断言核对整个拖放过程保持全不透明，以及投放后向目标中心移动并淡出的几何和时序。Chromium、Firefox、WebKit 定向复验通过。最终候选重新执行完整矩阵。[首轮失败记录](https://github.com/menggou1/FocusTodo-Local/actions/runs/52091178226)
 
+第二个候选 `d3695a8` 通过了拖放回归，后续设置用例因仍尝试打开已迁移的独立数据标签而失败。导入测试现从账号进入，保留文件取消、错误、正常导入和安全备份断言。Chromium、Firefox、WebKit 的设置回归均通过。[第二轮失败记录](https://github.com/menggou1/FocusTodo-Local/actions/runs/52092658169)
+
 固定 4 GiB 整机专项延期至 3.1.0。真实 Safari 专项延期至有对应设备时。两项均未验收，均不阻断 3.0.0 冻结。受限整机上接近备份上限时的实际内存余量及恢复表现、真实 Safari 的兼容性和系统集成仍未证实。现有 Playwright WebKit 证据只覆盖自动化范围。性能阈值、32 MiB 备份限制、完整性校验、事务回滚、内存不足保护及既有应急救援范围继续适用。未完成事项统一见 [BACKLOG](../BACKLOG.md)。
