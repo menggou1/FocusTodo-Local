@@ -25,8 +25,10 @@ NODE_24_STEPS = {
     'Test extracted ZIP and tar.gz without dependencies',
     'Browser acceptance',
     'Standalone Chromium and both extracted preview archives',
+    'Official 2.2.1 and 3.0.0 compatibility paths',
 }
-LINUX_BROWSER_STEPS = {'Capability fallback in Firefox and WebKit', 'Standalone Firefox and WebKit'}
+LINUX_BROWSER_STEPS = {'Capability fallback in Firefox and WebKit', 'Standalone Firefox and WebKit',
+                       'Official maintenance compatibility in Firefox and WebKit'}
 
 
 def timestamp(value):

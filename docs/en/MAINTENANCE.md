@@ -1,5 +1,7 @@
 # Development and release maintenance
 
+See [independent 2.x maintenance releases](#independent-2x-maintenance-releases) for the maintenance branch publication policy.
+
 [Home](../../README_en.md) · [Architecture](ARCHITECTURE.md) · [Testing](TESTING.md) · [中文](../MAINTENANCE.md)
 
 ## Environment and entry points
@@ -130,3 +132,7 @@ A source must be a completed successful run from the same repository and CI work
 A run that skipped its matrix only consumes evidence. Each reuse resolves directly to the run that executed all six matrix jobs and its original artifact. Unfinished runs and reuse pointers supply no original test evidence and cannot create a dependency cycle.
 
 Preflight still validates generated files, builds, metadata, Pages provenance and release gates. It restores the original tested archives only after checking the Actions artifact digest, portable checksums and byte-for-byte contents against a fresh build, then smoke-tests extraction/startup. Missing or unverifiable evidence falls back to full tests. An independent validation job rechecks evidence. Failures, cancellation and unverified skips block deployment and publication. Preflight and the independent gate record the original ref, SHA, run number, artifact ID and SHA-256 in the Actions Step Summary.
+
+## Independent 2.x maintenance releases
+
+The maintenance/2.x branch starts at the official 2.2.1 commit and carries 2.99.x. It is not merged into main or dev. Candidates execute the six original matrix jobs plus compatibility checks against official packages. Publication requires separate authorization, a matching release/x.x.x branch at the tested candidate SHA and the unchanged tag, source and CI evidence checks. Maintenance releases are Stable with Latest explicitly disabled. Existing Pages deployment continues from 3.x main.

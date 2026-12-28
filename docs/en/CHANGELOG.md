@@ -2,7 +2,14 @@
 
 [Documentation](README.md) · [Maintenance](MAINTENANCE.md) · [Backlog](BACKLOG.md)
 
-Current application: **2.2.1**, author Lexible.
+Current application: **2.99.0**, author Lexible.
+
+## 2.99.0 · 2026-12-28
+
+- Import 3.0.0 V3 backups with a lossy downgrade preview.
+- Retain the native 2.x database and V2 export format.
+
+[English report](releases/UPDATE-2.99.0.md).
 
 ## 2.2.1 · 2026-11-28
 

@@ -1,6 +1,7 @@
 import { createDataService } from './data.mjs';
 import { createTimerCore } from '../domain/timer-core.mjs';
 import { createBackupCodec } from './backup-codec.mjs';
+import { createCompatibilityImport } from './v3-import/index.mjs';
 import { createThemeJournal } from './theme-journal.mjs';
 import { createScopedStorage, dataDatabaseName, dataStoragePrefix } from './scoped-storage.mjs';
 import { createTimerService } from './timer.mjs';
@@ -23,13 +24,15 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
     appVersion, databaseName = dataDatabaseName, storagePrefix = dataStoragePrefix, releaseConfig: metadataSource = releaseConfig, encodeBase64, decodeBase64 = value => decodeURIComponent(escape(atob(value))),
     compression, locks, channel, saveBackup, translate, languages = ['en'],
     origin = 'http://127.0.0.1', fetch: transport = () => Promise.reject(new Error('Network transport unavailable')),
-    createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), notification, notificationIcon,
+    createAudio, image = () => Promise.reject(new Error('Image converter unavailable')), validateBackupImage, notification, notificationIcon,
     visible = () => true, focus = () => {}, setTimeout: schedule = setTimeout, clearTimeout: cancel = clearTimeout,
     observe = () => () => {}, onEvent = () => {}, onError = () => {}, fault }) {
     const storage = createScopedStorage(physicalStorage, storagePrefix), releases = releaseMetadata(metadataSource);
     invariant(!appVersion || appVersion === releases.version, 'Application/release metadata mismatch');
     const report = error => { try { onError(error); } catch (_) { /* Observer. */ } };
     const core = createTimerCore({ translate }), codec = createBackupCodec({ compression, translate });
+    const decodeImport = createCompatibilityImport({ crypto: globalThis.crypto, compression, timerCore: core, codec, now, translate, validateBackupImage });
+    const inspectedV3 = new WeakMap();
     const themeFactory = createThemeJournal({ now, random, translate });
     let timer, data, settings, business, audio, reminders, ready = false, disposed = false, halted = false, poll;
     let lastWallpaperCheck = null;
@@ -138,9 +141,21 @@ export async function createCoreServices({ storage: physicalStorage, indexedDB, 
                 config: settings.timerConfig(task), expectedSession: timer.getSnapshot()?.sessionId });
         },
         backup: Object.freeze({ export: async options => codec.encode(await data.snapshot(), options),
-            async inspect(input) { const decoded = await codec.decode(input); data.validate(decoded.data); return decoded; },
+            async inspect(input) {
+                const decoded = await decodeImport(input);
+                data.validate(decoded.data);
+                if (decoded.compatibility) inspectedV3.set(input, JSON.stringify(decoded.compatibility));
+                return decoded;
+            },
             async reset() { wallpaper.cancel();network.cancel();audio?.suspend();try { const backup=await data.reset();await refresh();return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
-            async restore(input, options) { const decoded = await codec.decode(input); wallpaper.cancel(); network.cancel(); audio?.suspend();
+            async restore(input, options) {
+                const decoded = await decodeImport(input);
+                data.validate(decoded.data);
+                if (decoded.compatibility) {
+                    invariant(inspectedV3.get(input) === JSON.stringify(decoded.compatibility), 'V3 conversion changed or was not reviewed. Reopen the import preview.', 'validation');
+                    options = { ...options, backup: true };
+                }
+                wallpaper.cancel(); network.cancel(); audio?.suspend();
                 try { const backup = await data.replace(decoded.data, options); await refresh(); return backup; } finally { if (!data.maintenance && !halted) audio?.resume(); } },
         }),
         dispose,

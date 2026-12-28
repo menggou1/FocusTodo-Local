@@ -52,7 +52,22 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
   useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(timer)},[notice]);
   useEffect(()=>{if(modal!=='reset')return;setCountdown(5);const timer=setInterval(()=>setCountdown(n=>Math.max(0,n-1)),1000);return()=>clearInterval(timer)},[modal]);
   useEffect(()=>{if(modal!=='export')return;let active=true;setPrepared(null);void services.backup.export({format:'json',includeWallpapers:scope}).then(result=>{if(active)setPrepared(result)},report);return()=>{active=false}},[modal,scope,services]);
-  useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspect(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+(error as Error).message+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
+  const backupFailure=(error:unknown)=>{
+    const failure=error as Error & {code?:string;field?:string};
+    const messages:Record<string,string>={
+      'v3-format':t('不支持的 V3 容器格式。','Unsupported V3 container format.'),
+      'v3-checksum':t('V3 文件完整性校验失败。','V3 file integrity check failed.'),
+      'v3-content':t('V3 数据契约或资源校验失败。','V3 data or resource validation failed.'),
+      'v3-size':t('V3 文件超过大小限制。','V3 backup exceeds the size limit.'),
+      'v3-chunks':t('V3 文件块结构无效。','Invalid V3 block structure.'),
+      'v3-gzip-unavailable':t('当前浏览器无法解压 V3 Gzip 记录。','This browser cannot decompress V3 Gzip records.'),
+      'v3-unavailable':t('当前浏览器无法校验 V3 文件。','This browser cannot verify V3 files.'),
+      'v3-forest-conflict':t('森林权益无法安全转换，已拒绝本次导入。','Forest entitlements cannot be converted safely. The import was refused.')
+    };
+    if(!messages[failure.code||''])return failure.message;
+    return messages[failure.code||'']+(failure.code==='v3-forest-conflict'?' '+failure.message:failure.field?' '+failure.field:'');
+  };
+  useEffect(()=>{if(modal!=='restore'||!file)return;let active=true;setInspection(null);setBackupError('');setBackupStatus(lt('正在识别、解压和校验文件…'));void services.backup.inspect(file).then(result=>{if(active){setInspection(result);setBackupStatus('')}},error=>{if(active){setBackupStatus('');setBackupError(lt('导入失败：')+backupFailure(error)+lt('。当前数据未被覆盖。'))}});return()=>{active=false}},[modal,file,services]);
   const labels:Record<string,string>={account:legacy('usr_acct'),general:legacy('gen'),pomodoro:legacy('pomo'),projects:legacy('gen_project_management'),appearance:legacy('apr'),about:legacy('abt')};
   const navIcons:Record<string,string>={account:'account',general:'general',pomodoro:'pomo',projects:'projects',appearance:'theme',about:'about'};
   const toggle=(key:WritablePreference,label:string)=><label className="domain-setting" key={key}><span>{label}</span><input className="legacy-switch" type="checkbox" checked={!!prefs[key]} disabled={busy||blocked} onChange={e=>{void change(key,e.target.checked as never)}}/></label>;
@@ -136,7 +151,7 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     </section>}
   </div>
   {notice&&<div className="legacy-settings-notice" role="status">{notice}</div>}
-  <input ref={importInput} type="file" hidden accept=".json,.gz,.gzip,application/json,application/gzip" aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
+  <input ref={importInput} type="file" hidden accept=".json,.gz,.gzip,.ftbackup,application/json,application/gzip,application/octet-stream" aria-label={lt('导入数据')} onChange={e=>{const picked=e.target.files?.[0];if(picked){setFile(picked);setInspection(null);setModal('restore')}e.target.value=''}}/>
   {modal&&<Dialog appTile={modal==='reset'} className={'legacy-backup-dialog legacy-backup-'+modal} title={lt(modal==='export'?'导出数据备份':modal==='restore'?'导入数据备份':'删除本地数据')} close={()=>setModal(null)}>{dismiss=>{
   const scrollable=modal==='restore'||modal==='export';
   const form=<form tabIndex={scrollable?0:undefined} data-local-scroll={scrollable||undefined}
@@ -151,7 +166,22 @@ export function Settings({initialTab='pomodoro'}:{initialTab?:string}) {
     else if(modal==='restore'&&file)await services.backup.restore(file);
     else if(modal==='reset')await services.backup.reset();
   })&&modal!=='export') {dismiss();setVersion(v=>v+1);setAvatarDraft('');setName(services.settings.profile().name)}}}>
-    {modal==='export'?<><label className="workspace-check legacy-backup-scope"><input type="checkbox" checked={scope} disabled={busy} onChange={e=>setScope(e.target.checked)}/>{lt('包含壁纸图片（完整备份，默认）')}</label><p className="legacy-meta">{lt(scope?'保留全部任务、历史、设置和壁纸。':'不含壁纸：任务和专注明细保留；导入后使用默认 Leaf 主题。导入前和删除前自动备份始终包含全部壁纸。')}</p><fieldset className="legacy-backup-formats"><legend>{lt('文件格式')}</legend><label className="workspace-check"><input type="radio" name="format" value="gzip" checked={format==='gzip'} disabled={busy||typeof CompressionStream==='undefined'} onChange={()=>setFormat('gzip')}/>{lt('Gzip 压缩（.json.gz，推荐）')}</label><label className="workspace-check"><input type="radio" name="format" value="json" checked={format==='json'} disabled={busy} onChange={()=>setFormat('json')}/>{lt('普通紧凑 JSON（.json，兼容旧版）')}</label></fieldset><p className="legacy-meta">{lt(typeof CompressionStream==='undefined'?'当前浏览器不支持压缩 API，将导出普通 JSON。':'新版可读取旧 JSON；旧版需先解压 .json.gz，或使用普通 JSON。')}</p>{prepared&&<BackupAnalysis data={prepared.data} totalBytes={prepared.rawBytes}/>}<p className="legacy-meta" role="status">{backupStatus||(prepared?lt('数据快照已准备，可选择范围和格式后生成文件。'):lt('正在读取一致数据快照…'))}</p></>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）')+'。':'')}</p>{inspection&&<><BackupAnalysis data={inspection.data} totalBytes={inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
+    {modal==='export'?<><label className="workspace-check legacy-backup-scope"><input type="checkbox" checked={scope} disabled={busy} onChange={e=>setScope(e.target.checked)}/>{lt('包含壁纸图片（完整备份，默认）')}</label><p className="legacy-meta">{lt(scope?'保留全部任务、历史、设置和壁纸。':'不含壁纸：任务和专注明细保留；导入后使用默认 Leaf 主题。导入前和删除前自动备份始终包含全部壁纸。')}</p><fieldset className="legacy-backup-formats"><legend>{lt('文件格式')}</legend><label className="workspace-check"><input type="radio" name="format" value="gzip" checked={format==='gzip'} disabled={busy||typeof CompressionStream==='undefined'} onChange={()=>setFormat('gzip')}/>{lt('Gzip 压缩（.json.gz，推荐）')}</label><label className="workspace-check"><input type="radio" name="format" value="json" checked={format==='json'} disabled={busy} onChange={()=>setFormat('json')}/>{lt('普通紧凑 JSON（.json，兼容旧版）')}</label></fieldset><p className="legacy-meta">{lt(typeof CompressionStream==='undefined'?'当前浏览器不支持压缩 API，将导出普通 JSON。':'新版可读取旧 JSON；旧版需先解压 .json.gz，或使用普通 JSON。')}</p>{prepared&&<BackupAnalysis data={prepared.data} totalBytes={prepared.rawBytes}/>}<p className="legacy-meta" role="status">{backupStatus||(prepared?lt('数据快照已准备，可选择范围和格式后生成文件。'):lt('正在读取一致数据快照…'))}</p></>:modal==='restore'?<><p className="legacy-meta" role="status">{backupStatus||(inspection?(inspection.compatibility?inspection.compatibility.format:inspection.format==='gzip'?lt('Gzip 压缩文件'):lt('JSON 文件'))+lt('，解码后 ')+formatBytes(inspection.decodedBytes)+lt('。范围：')+lt(inspection.scope==='full'?'完整备份（含壁纸）':'不含壁纸（恢复后使用默认 Leaf 主题）')+'。':'')}</p>{inspection&&<>{inspection.compatibility&&<section data-testid="v3-downgrade-preview">
+      <strong>{t('V3 兼容降级（有损）','V3 compatibility downgrade (lossy)')}</strong>
+      <p>{inspection.compatibility.format} · {inspection.compatibility.created}</p>
+      <p>{t('此操作将覆盖当前数据。请妥善保存原始 V3 备份。','This operation replaces current data. Keep the original V3 backup.')}</p>
+      <p>{t('当前阳光 / 累计阳光 / 转换后旧版成长值','Current sunlight / lifetime sunlight / native growth')}: {inspection.compatibility.forest.current} / {inspection.compatibility.forest.cumulative} / {inspection.compatibility.forest.nativeSunlight}</p>
+      <p>{t('旧版成长值采用累计阳光，余额语义改变。无法保留独立徽章、补签卡、账本与专属成就。','Lifetime sunlight becomes the old growth value, changing balance semantics. Independent badges, makeup cards, ledger and V3-only achievements are lost.')}</p>
+      <p>{t('徽章 / 补签卡 / 账本记录 / 新版成就','Badges / makeup cards / ledger entries / V3-only achievements')}: {inspection.compatibility.forest.badges} / {inspection.compatibility.forest.makeupCards} / {inspection.compatibility.forest.ledgerEntries} / {inspection.compatibility.forest.achievementsLost}</p>
+      <p>{t('保留 / 无法保留的未领取权益','Pending entitlements retained / lost')}: {inspection.compatibility.forest.pendingRetained} ({inspection.compatibility.forest.pendingRetainedGrams}g) / {inspection.compatibility.forest.pendingLost} ({inspection.compatibility.forest.pendingLostGrams}g)</p>
+      <p>{t('保留权益中的成熟 / 未成熟数量','Mature / immature retained entitlements')}: {inspection.compatibility.forest.matureRetained} / {inspection.compatibility.forest.immatureRetained}</p>
+      <p>{t('无法保留的暂停权益 / 已放弃阳光','Lost paused entitlements / previously forfeited sunlight')}: {inspection.compatibility.forest.pausedLost} ({inspection.compatibility.forest.pausedLostGrams}g) / {inspection.compatibility.forest.forfeitedGrams}g</p>
+      <p>{t('旧版无独立来源账本和签到日历','The old version has no separate source ledger or check-in calendar')}: {inspection.compatibility.forest.ledgerSources} / {inspection.compatibility.forest.calendarDays}</p>
+      <p>{t('移除记录','Removed records')}: {JSON.stringify(inspection.compatibility.losses.rows)}</p>
+      <p>{t('无法保留字段','Omitted fields')}: {JSON.stringify(inspection.compatibility.losses.fields)}</p>
+      <p>{t('无法保留设置','Omitted settings')}: {inspection.compatibility.losses.settings.join(', ')||'0'}</p>
+      <p>{t('省略图片 / 头像原图 / 解除关联','Omitted images / avatar originals / detached links')}: {inspection.compatibility.losses.images} / {inspection.compatibility.losses.avatarOriginal} / {inspection.compatibility.losses.detachedLinks}</p>
+    </section>}<BackupAnalysis data={inspection.data} totalBytes={inspection.decodedBytes}/><p>{lt('将覆盖当前任务、专注记录和设置。导入前会发起完整安全备份下载，请确认下载文件已保存。计时快照不会自动运行。')}</p></>}</>:<><p>{lt('将删除所有任务、专注记录和设置，并重置为默认状态。')}</p><p>{lt('删除前会生成完整备份，请检查浏览器下载文件。此操作无需密码。')}</p></>}
     <p className="legacy-backup-error" role="alert" data-selectable>{backupError}</p><footer><button type="button" disabled={busy} onClick={dismiss}>{modal==='export'?text.close:text.cancel}</button><button className="primary" disabled={busy||blocked||(modal==='export'&&!prepared)||(modal==='restore'&&!inspection)||(modal==='reset'&&countdown>0)}>{modal==='reset'?countdown>0?lt('确认删除（')+countdown+lt(' 秒）'):lt('确认删除'):modal==='export'?lt('生成并下载'):lt('确认覆盖并导入')}</button></footer>
   </form>;
   return scrollable?<div className="legacy-backup-scroll">{form}</div>:form;

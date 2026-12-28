@@ -146,7 +146,9 @@
         screen.dataset.failedStep = step;
         screen.dataset.pendingSteps = Object.keys(labels).filter(name => !completed.has(name)).join(' ');
         const label = labels[step];
-        summary.textContent = step === 'timeout'
+        summary.textContent = step === 'data' && error?.name === 'VersionError'
+          ? (zh ? '当前数据库属于较新版本。请在新版导出 V3 完整备份，再使用独立干净的 2.x 环境导入。请保留原数据库。' : 'This database belongs to a newer version. Export a full V3 backup in that version, then import it in a separate clean 2.x environment. Keep the original database.')
+          : step === 'timeout'
           ? (zh ? '启动超时。请重试。' : 'Startup timed out. Please retry.')
           : navigator.onLine === false
             ? (zh ? '当前处于离线状态，无法读取启动资源。请重试。' : 'Startup resources are unavailable offline. Please retry.')

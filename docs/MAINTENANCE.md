@@ -2,6 +2,8 @@
 
 [首页](../README.md) · [架构](ARCHITECTURE.md) · [测试](TESTING.md) · [English](en/MAINTENANCE.md)
 
+本维护分支的版本发布例外见 [独立 2.x 维护发布](#独立-2x-维护发布)。
+
 ## 环境与正式入口
 
 FocusTodo 2.0.0 是 React / TypeScript / Vite standalone 应用。开发需要 Node.js 22.12+、npm 和 Python 3.12+，使用 npm ci 安装锁定依赖。便携包无需 npm 安装，Python 备用服务只用标准库。
@@ -144,3 +146,7 @@ main 预检和 Pages 部署前均核对远端版本 Tag。当前提交上所有�
 中文正式文档在 docs，英文在 docs/en，版本报告使用 releases。历史报告保留当时事实；未完成工程、人工验收与发布后检查只维护在 docs/BACKLOG.md。文档移动同步更新链接、元信息和打包清单。
 
 开发开始时在[当前开发批次](NEXT-UPDATE.md)明确主题、范围和验收要求，并记录本批次的有效改动。发布准备时将这些改动纳入对应的中英文版本报告，并恢复空白模板。未完成事项只维护在 [BACKLOG](BACKLOG.md)，已发布的历史报告和发行记录保留原文。
+
+## 独立 2.x 维护发布
+
+maintenance/2.x 从正式 2.2.1 分支维护 2.99.x，不合并至 main 或 dev。候选提交运行完整六项矩阵和正式版本兼容专项。正式发布需另行授权，从相同已核验候选 SHA 创建 release/x.x.x，保持原 Tag、附件来源和独立 CI 证据门禁。维护版只允许 Stable 发布，明确指定不设为 Latest。现有 Pages 继续由 3.x main 部署。

@@ -69,6 +69,19 @@ export function createBrowserServices(scope: PersistenceScope) {
         image: createImageConverter({ createImage: () => new Image(), createCanvas: () => document.createElement('canvas'),
             createObjectURL: blob => URL.createObjectURL(blob), revokeObjectURL: url => URL.revokeObjectURL(url),
             setTimeout: (callback, delay) => window.setTimeout(callback, delay), clearTimeout: handle => window.clearTimeout(handle as number) }),
+        validateBackupImage: value => new Promise<void>((resolve, reject) => {
+            const image = new Image();
+            const finish = (error?: Error) => {
+                window.clearTimeout(timeout);
+                image.onload = image.onerror = null;
+                image.removeAttribute('src');
+                if (error) reject(error); else resolve();
+            };
+            const timeout = window.setTimeout(() => finish(new Error('Image validation timed out')), 20000);
+            image.onload = () => finish(image.naturalWidth > 0 && image.naturalHeight > 0 ? undefined : new Error('Invalid image dimensions'));
+            image.onerror = () => finish(new Error('Invalid backup image'));
+            image.src = value;
+        }),
         async saveBackup(snapshot, prefix) {
             const url = URL.createObjectURL(new Blob([JSON.stringify(snapshot)], { type: 'application/json' }));
             try { const link = document.createElement('a'); link.href = url; link.download = prefix + '-' + Date.now() + '.json';

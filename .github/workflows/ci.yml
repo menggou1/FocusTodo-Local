@@ -11,7 +11,7 @@ on:
       release_channel:
         description: 'Release channel for a version tag'
         type: choice
-        options: [stable, prerelease]
+        options: [stable]
         default: stable
 
 permissions:
@@ -272,6 +272,26 @@ jobs:
           FOCUS_TEST_BUNDLED_BROWSER: '1'
           FOCUS_STANDALONE_ENGINES: chromium
           FOCUS_ACCEPTANCE_DIR: ${{ runner.temp }}/acceptance/standalone-chromium
+      - name: Official 2.2.1 and 3.0.0 compatibility paths
+        if: matrix.node == '24'
+        shell: bash
+        run: |
+          python tests/release/maintenance-fetch-releases.py
+          node tests/standalone/maintenance-v3-real.cjs
+          node tests/standalone/maintenance-roundtrip.cjs
+          node tests/standalone/maintenance-restart.cjs
+        env:
+          FOCUS_TEST_BUNDLED_BROWSER: '1'
+      - name: Official maintenance compatibility in Firefox and WebKit
+        if: runner.os == 'Linux' && matrix.node == '24'
+        shell: bash
+        run: |
+          for engine in firefox webkit; do
+            FOCUS_MAINTENANCE_ENGINE="$engine" node tests/standalone/maintenance-v3-real.cjs
+            FOCUS_MAINTENANCE_ENGINE="$engine" node tests/standalone/maintenance-roundtrip.cjs
+          done
+        env:
+          HOME: /root
       - name: Capability fallback in Firefox and WebKit
         if: runner.os == 'Linux' && matrix.node == '24'
         shell: bash
@@ -435,6 +455,7 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
           CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || 'stable' }}
         run: |
+          if [[ ! "$RELEASE_TAG" =~ ^2\.99\.[0-9]+$ || "$CHANNEL" != stable ]]; then echo "Maintenance releases must be stable 2.99.x versions"; exit 1; fi
           if gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/existing-release.json" 2> "$RUNNER_TEMP/release-error"; then
             if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || "$CHANNEL" != stable ]] || ! python -c "import json,sys; r=json.load(open(sys.argv[1])); sys.exit(not (r['prerelease'] and not r['draft']))" "$RUNNER_TEMP/existing-release.json"; then
               echo 'Release already exists; refusing to overwrite it.'; exit 1
@@ -442,11 +463,10 @@ jobs:
             mkdir "$RUNNER_TEMP/published-assets"
             gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/published-assets"
             python scripts/verify-release-workflows.py "$RELEASE_TAG" "$RUNNER_TEMP/published-assets" --reference dist
-            gh release edit "$RELEASE_TAG" --prerelease=false --latest
+            gh release edit "$RELEASE_TAG" --prerelease=false --latest=false
           else
             if ! grep -q 'HTTP 404' "$RUNNER_TEMP/release-error"; then cat "$RUNNER_TEMP/release-error"; exit 1; fi
-            flags=(--latest)
-            if [[ "$CHANNEL" == prerelease ]]; then flags=(--prerelease --latest=false); fi
+            flags=(--latest=false)
             release_source=$(python scripts/verify-release-workflows.py "$RELEASE_TAG" --check-release-head)
             printf '%s\n' "$release_source" >> "$GITHUB_STEP_SUMMARY"
             gh release create "$RELEASE_TAG" dist/*.zip dist/*.tar.gz dist/SHA256SUMS.txt \

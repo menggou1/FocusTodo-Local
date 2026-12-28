@@ -37,6 +37,9 @@ export interface BackupSnapshot {
 export interface BackupOptions { format?: 'json' | 'gzip'; includeWallpapers?: boolean }
 export interface BackupInspection {
     data: BackupSnapshot; format: 'json' | 'gzip'; scope: 'full' | 'without-wallpapers'; decodedBytes: number;
+    compatibility?: { format: string; fingerprint: string; created: string; losses: { rows: Record<string,number>; fields: Record<string,number>; settings: string[];
+        images: number; avatarOriginal: number; detachedLinks: number }; forest: { current: number; cumulative: number; nativeSunlight: number;
+        badges: number; makeupCards: number; claims: number; pendingLost: number; pendingRetained: number; pendingLostGrams: number; pendingRetainedGrams: number; ledgerEntries: number; pausedLost: number; pausedLostGrams: number; forfeitedGrams: number; ledgerSources: number; calendarDays: number; matureRetained: number; immatureRetained: number; achievementsLost: number } };
 }
 export interface EncodedBackup {
     data: BackupSnapshot; bytes: Uint8Array; rawBytes: number; size: number;
@@ -180,6 +183,7 @@ export interface CoreCapabilities {
     decodeBase64?(value: string): string; languages?: readonly string[];
     origin?: string; fetch?: typeof fetch; createAudio?(file: string): HTMLAudioElement;
     image?(blob: Blob, options?: {thumbnailFromCompressed?: boolean}): Promise<{dataUrl: string; thumbnail: string}>; notification?: typeof Notification; notificationIcon?: string;
+    validateBackupImage?(value: string): Promise<void>;
     visible?(): boolean; focus?(): void;
     setTimeout?(callback: () => void, delay: number): unknown; clearTimeout?(handle: unknown): void;
     observe?(handlers: {refresh(): void; suspend(): void; resume(): void; visibility(): void}): () => void;

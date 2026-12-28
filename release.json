@@ -1,10 +1,25 @@
 {
   "officialVersion": "7.1.1",
-  "localVersion": "2.2.1",
+  "localVersion": "2.99.0",
   "author": "Lexible",
-  "date": "2026-11-28",
+  "date": "2026-12-28",
   "repositoryRemote": "Focustodo-local",
   "updates": [
+    {
+      "version": "2.99.0",
+      "date": "2026-12-28",
+      "title": "2.x 兼容维护版",
+      "titleEn": "2.x compatibility maintenance",
+      "items": [
+        "增加 3.0.0 V3 备份有损导入，提供明确降级预览。",
+        "保留原生 2.x 数据库和 V2 导出格式。"
+      ],
+      "itemsEn": [
+        "Import 3.0.0 V3 backups with a lossy downgrade preview.",
+        "Retain the native 2.x database and V2 export format."
+      ],
+      "report": "docs/releases/UPDATE-2.99.0.md"
+    },
     {
       "version": "2.2.1",
       "date": "2026-11-28",
